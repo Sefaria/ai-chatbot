@@ -64,6 +64,7 @@ class MessageContext:
     personalization_meta: dict[str, Any] | None = None
     # Lab only: the answering prompt asks for the `<profile_used>` line.
     ask_profile_used: bool = False
+    sdk_resume_session_id: str | None = None  # SDK session to resume (native multi-turn)
 
 
 @dataclass
@@ -91,6 +92,7 @@ class AgentResponse:
     span_export: str | None = None
     # The line the model wrote about what the Profile changed (lab only); never part of `content`.
     profile_used: str | None = None
+    sdk_session_id: str | None = None  # SDK session to resume next turn
 
 
 ProgressCallback = Callable[[AgentProgressUpdate], None]

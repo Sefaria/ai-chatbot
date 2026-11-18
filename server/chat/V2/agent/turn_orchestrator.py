@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -25,7 +26,7 @@ from .contracts import (
 from .guardrail_gate import DefaultGuardrailGate
 from .metrics_mapper import build_agent_response, build_braintrust_metrics, map_usage
 from .progress import ProgressEmitter
-from .prompt_pipeline import build_turn_prompt
+from .prompt_pipeline import build_native_turn_prompt, build_turn_prompt
 from .response_link_validator import ResponseLinkValidator, format_link_validation_issues
 from .router import Router
 from .sdk_options_builder import SDKOptionsBuilder
@@ -33,6 +34,8 @@ from .sdk_runner import ClaudeSDKRunner
 from .tool_runtime import ToolRuntime
 from .tool_schemas import get_tools_for_labs
 from .trace_logger import BraintrustTraceLogger
+
+logger = logging.getLogger("chat.agent")
 
 MAX_RESPONSE_LINK_REPAIR_ATTEMPTS = 1
 LINK_REPAIR_INSTRUCTION = """The draft response below contains links that failed deterministic validation.
@@ -68,6 +71,7 @@ class TurnOrchestrator:
         router: Router,
         trace_logger: BraintrustTraceLogger,
         logging_enabled: bool = True,
+        session_store: Any = None,
     ):
         self.model = model
         self.mcp_server_name = mcp_server_name
@@ -80,6 +84,7 @@ class TurnOrchestrator:
         self.router = router
         self.trace_logger = trace_logger
         self.logging_enabled = logging_enabled
+        self.session_store = session_store
 
     async def run_turn(
         self,
@@ -148,11 +153,31 @@ class TurnOrchestrator:
             build_vars={"response_format": response_format.text},
         )
 
-        prompt_result = build_turn_prompt(
-            messages=messages,
-            core_prompt=core_prompt.text,
-            context=context,
-        )
+        # Native multi-turn: resume the stored SDK session so the model sees the
+        # full prior conversation, tool results included.
+        resume = context.sdk_resume_session_id if self.session_store else None
+        # Spike-only: where Profile/Instructions go on native turns (see build_native_turn_prompt).
+        profile_placement = getattr(settings, "PERSONALIZATION_PROFILE_PLACEMENT", "system")
+
+        def native_prompt(include_summary: bool):
+            return build_native_turn_prompt(
+                messages=messages,
+                core_prompt=core_prompt.text,
+                context=context,
+                include_summary=include_summary,
+                profile_placement=profile_placement,
+            )
+
+        if self.session_store:
+            # A resumed session already holds the history; the summary is only
+            # needed when starting fresh.
+            prompt_result = native_prompt(include_summary=resume is None)
+        else:
+            prompt_result = build_turn_prompt(
+                messages=messages,
+                core_prompt=core_prompt.text,
+                context=context,
+            )
 
         tool_calls_list: list[dict[str, Any]] = []
         tools = get_tools_for_labs(context.labs)
@@ -173,11 +198,16 @@ class TurnOrchestrator:
 
         system_prompt = prompt_result.full_prompt
 
-        options, system_prompt_in_options = self.options_builder.build(
-            system_prompt=system_prompt,
-            mcp_server=mcp_server,
-            allowed_tools=allowed_tools,
-        )
+        def build_options(resume: str | None) -> tuple[Any, bool]:
+            return self.options_builder.build(
+                system_prompt=system_prompt,
+                mcp_server=mcp_server,
+                allowed_tools=allowed_tools,
+                session_store=self.session_store,
+                resume=resume,
+            )
+
+        options, system_prompt_in_options = build_options(resume)
         self.trace_logger.log_prompt_metadata(
             bt_span=bt_span,
             core_prompt_id=core_prompt.prompt_id,
@@ -185,7 +215,10 @@ class TurnOrchestrator:
             system_prompt_in_options=system_prompt_in_options,
             summary_included=prompt_result.summary_included,
             route=route,
+            sdk_resumed=resume is not None,
         )
+        if self.session_store:
+            bt_span.log(metadata={"profile_placement": profile_placement})
 
         # Avoid sending the full prompt text if it's already included in the options
         # (e.g. via a system prompt) to save tokens and improve trace clarity.
@@ -213,15 +246,40 @@ class TurnOrchestrator:
             # Stream every delta, narration included.
             emitter.emit(AgentProgressUpdate(type="content_delta", text=delta))
 
+        sdk_start_time = time.time()
         try:
-            sdk_start_time = time.time()
-            sdk_result = await self.sdk_runner.run(
-                options=options,
-                prompt_text=prompt_text,
-                on_text_delta=emit_content_delta,
-                on_first_final_text_delta=emit_synthesis_status_once,
-                should_cancel=should_cancel,
-            )
+            try:
+                sdk_result = await self.sdk_runner.run(
+                    options=options,
+                    prompt_text=prompt_text,
+                    on_text_delta=emit_content_delta,
+                    on_first_final_text_delta=emit_synthesis_status_once,
+                    should_cancel=should_cancel,
+                )
+            except TurnCancelled:
+                raise
+            except Exception:
+                if resume is None:
+                    raise
+                # A lost or unreadable transcript must not break the conversation:
+                # fall back to a fresh session (the summary still carries context).
+                logger.warning(
+                    "Resuming SDK session %s failed; starting a fresh session",
+                    resume,
+                    exc_info=True,
+                )
+                bt_span.log(metadata={"sdk_resume_failed": True})
+                fallback = native_prompt(include_summary=True)
+                system_prompt = fallback.full_prompt
+                options, _ = build_options(None)
+                prompt_text = fallback.conversation_text
+                sdk_result = await self.sdk_runner.run(
+                    options=options,
+                    prompt_text=prompt_text,
+                    on_text_delta=emit_content_delta,
+                    on_first_final_text_delta=emit_synthesis_status_once,
+                    should_cancel=should_cancel,
+                )
         except TurnCancelled:
             # A user stopping the turn is not a failure; don't log it as one.
             raise
@@ -229,6 +287,9 @@ class TurnOrchestrator:
             latency_ms = int((time.time() - start_time) * 1000)
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
+        sdk_session_id = sdk_result.session_id if self.session_store else None
+        if sdk_result.compaction_count:
+            bt_span.log(metadata={"sdk_compactions": sdk_result.compaction_count})
 
         emit_synthesis_status_once()
         # The streamed answer text is complete; link validation and saving
@@ -271,16 +332,20 @@ class TurnOrchestrator:
 
             repair_attempts += 1
             emitter.emit(AgentProgressUpdate(type="status", text="Repairing response links..."))
-            repair_prompt = (
-                prompt_text
-                + SECTION_SEPARATOR
-                + LINK_REPAIR_INSTRUCTION.format(
-                    issues=format_link_validation_issues(validation_result.issues),
-                    draft_response=output,
-                )
+            repair_instruction = LINK_REPAIR_INSTRUCTION.format(
+                issues=format_link_validation_issues(validation_result.issues),
+                draft_response=output,
             )
+            if sdk_session_id:
+                # Continue the session so the stored transcript ends with the
+                # repaired answer the user actually sees.
+                repair_options, _ = build_options(sdk_session_id)
+                repair_prompt = repair_instruction
+            else:
+                repair_options = options
+                repair_prompt = prompt_text + SECTION_SEPARATOR + repair_instruction
             repair_result = await self.sdk_runner.run(
-                options=options,
+                options=repair_options,
                 prompt_text=repair_prompt,
                 on_first_final_text_delta=emit_synthesis_status_once,
                 should_cancel=should_cancel,
@@ -298,6 +363,8 @@ class TurnOrchestrator:
                 )
             if repair_result.trace_id:
                 sdk_result.trace_id = repair_result.trace_id
+            if sdk_session_id and repair_result.session_id:
+                sdk_session_id = repair_result.session_id
 
         if not validation_result.is_valid:
             output = ERROR_FALLBACK_MESSAGE
@@ -340,6 +407,7 @@ class TurnOrchestrator:
             total_cost_usd=sdk_result.total_cost_usd,
             narration_segments=sdk_result.narration_segments,
             profile_used=profile_used,
+            sdk_session_id=sdk_session_id,
         )
         try:
             response.span_export = bt_span.export()

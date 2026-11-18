@@ -27,6 +27,8 @@ class SDKRunResult:
     # the final answer, in the order it was superseded -- i.e. the narration
     # rounds that preceded the real answer.
     narration_segments: list[str] = field(default_factory=list)
+    session_id: str | None = None
+    compaction_count: int = 0
 
 
 #: Ends each streamed text block so passages split by a tool call don't run
@@ -98,6 +100,8 @@ class ClaudeSDKRunner:
         llm_call_count = 0
         usage: dict[str, Any] | None = None
         total_cost_usd: float | None = None
+        session_id: str | None = None
+        compaction_count = 0
         pending_first_text_delta_elapsed_s: float | None = None
         final_text_delta_candidate_elapsed_s: float | None = None
         first_final_text_delta_elapsed_s: float | None = None
@@ -131,11 +135,14 @@ class ClaudeSDKRunner:
             async for message in self._receive(client, should_cancel):
                 if isinstance(message, self.assistant_message_cls):
                     llm_call_count += 1
+                if getattr(message, "subtype", None) == "compact_boundary":
+                    compaction_count += 1
                 if isinstance(message, self.result_message_cls):
                     if final_text_delta_candidate_elapsed_s is not None:
                         notify_first_final_text_delta()
                     usage = message.usage
                     total_cost_usd = message.total_cost_usd
+                    session_id = getattr(message, "session_id", None)
                     first_final_text_delta_elapsed_s = final_text_delta_candidate_elapsed_s
                 elif isinstance(message, self.stream_event_cls):
                     delta = self.extract_text_delta_from_stream_event(message)
@@ -201,6 +208,8 @@ class ClaudeSDKRunner:
             total_cost_usd=total_cost_usd,
             first_final_text_delta_elapsed_s=first_final_text_delta_elapsed_s,
             narration_segments=narration_segments,
+            session_id=session_id,
+            compaction_count=compaction_count,
         )
 
     @staticmethod

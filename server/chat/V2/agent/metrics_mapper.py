@@ -75,6 +75,7 @@ def build_agent_response(
     total_cost_usd: float | None,
     narration_segments: list[str] | None = None,
     profile_used: str | None = None,
+    sdk_session_id: str | None = None,
 ) -> AgentResponse:
     return AgentResponse(
         content=content,
@@ -90,4 +91,5 @@ def build_agent_response(
         total_cost_usd=total_cost_usd,
         narration_segments=narration_segments or [],
         profile_used=profile_used,
+        sdk_session_id=sdk_session_id,
     )

@@ -926,7 +926,7 @@ def test_a_logged_out_visitor_cannot_run_a_load_test(client, agent):
         )
         answered(response)
 
-    get_agent.assert_called_once_with(is_load_test=False)
+    get_agent.assert_called_once_with(is_load_test=False, session_store=None)
 
 
 @override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
@@ -946,7 +946,7 @@ def test_a_logged_in_user_can_still_run_a_load_test(client, agent):
         )
         answered(response)
 
-    get_agent.assert_called_once_with(is_load_test=True)
+    get_agent.assert_called_once_with(is_load_test=True, session_store=None)
 
 
 # ── Feedback ──────────────────────────────────────────────────────────────

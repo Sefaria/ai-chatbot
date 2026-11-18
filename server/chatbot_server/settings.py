@@ -176,6 +176,15 @@ ENVIRONMENT = os.environ.get("ENVIRONMENT", "dev")
 # Braintrust logging toggle — set to "false" to disable all tracing
 BRAINTRUST_LOGGING_ENABLED = os.environ.get("BRAINTRUST_LOGGING_ENABLED", "true").lower() == "true"
 
+# Native multi-turn: resume the Claude Agent SDK session each turn (transcripts in
+# Postgres via PostgresSessionStore) instead of relying on the rolling summary alone.
+NATIVE_MULTI_TURN_ENABLED = os.environ.get("NATIVE_MULTI_TURN_ENABLED", "false").lower() == "true"
+# Context size (tokens, e.g. "200k") at which resumed sessions auto-compact; empty = CLI default.
+NATIVE_MULTI_TURN_COMPACT_WINDOW = os.environ.get("NATIVE_MULTI_TURN_COMPACT_WINDOW", "")
+# Spike-only (native multi-turn x personalization): where Profile/Instructions go on native turns,
+# "system" (with the core prompt) or "user_turn" (leading the user message). Not for deployment.
+PERSONALIZATION_PROFILE_PLACEMENT = os.environ.get("PERSONALIZATION_PROFILE_PLACEMENT", "system")
+
 
 def _read_env_float(name: str, default: float) -> float:
     """Read an environment variable as float; fall back to default on invalid values."""

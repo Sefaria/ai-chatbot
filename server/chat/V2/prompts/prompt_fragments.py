@@ -59,6 +59,32 @@ PAGE_CONTEXT_SECTION = (
 )
 
 
+def personalization_parts(
+    *,
+    instructions_text: str | None = None,
+    profile_text: str | None = None,
+    ask_profile_used: bool = False,
+) -> list[str]:
+    """The personalization chapter plus the Instructions and Profile blocks, or [] when both are
+    empty. Shared by build_prompt and the native multi-turn system prompt."""
+    # Whatever the caller passes, the texts can never close or open a tag.
+    blocks = [
+        USER_INSTRUCTIONS_SECTION.format(text=text) + "\n" + USER_INSTRUCTIONS_NOTE
+        for text in [escape_block(instructions_text or "")]
+        if text
+    ] + [
+        USER_PROFILE_SECTION.format(text=text)
+        for text in [escape_block(profile_text or "")]
+        if text
+    ]
+    if not blocks:
+        return []
+    parts = [load_chapter("personalization_answering")]
+    if ask_profile_used and profile_text:
+        parts.append(load_chapter("personalization_profile_used"))
+    return parts + blocks
+
+
 def build_prompt(
     user_message: str,
     *,
@@ -90,21 +116,13 @@ def build_prompt(
         parts.append(core_prompt)
     summary_included = False
 
-    # Whatever the caller passes, the texts can never close or open a tag.
-    blocks = [
-        USER_INSTRUCTIONS_SECTION.format(text=text) + "\n" + USER_INSTRUCTIONS_NOTE
-        for text in [escape_block(instructions_text or "")]
-        if text
-    ] + [
-        USER_PROFILE_SECTION.format(text=text)
-        for text in [escape_block(profile_text or "")]
-        if text
-    ]
-    if blocks:
-        parts.append(load_chapter("personalization_answering"))
-        if ask_profile_used and profile_text:
-            parts.append(load_chapter("personalization_profile_used"))
-        parts.extend(blocks)
+    parts.extend(
+        personalization_parts(
+            instructions_text=instructions_text,
+            profile_text=profile_text,
+            ask_profile_used=ask_profile_used,
+        )
+    )
     if summary_text:
         parts.append(CONVERSATION_SUMMARY_SECTION.format(summary_text=summary_text))
         summary_included = True
