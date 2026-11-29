@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cleanHebrew, detectLang, isCancel, isExit, normalizeForSpeech, refFromHref, replaceDivineName,
-  replyToOffer, splitSentences,
+  replyToOffer, splitSentences, withoutUnfinishedMarkup,
 } from '../src/lib/voice/speechText.js';
 import { HANGING_MS, QUESTION_MARK_MS, SILENCE_MS, silenceToSend } from '../src/lib/voice/endpointing.js';
 import { capSegments, fetchSource, speakableSegments } from '../src/lib/voice/sourceText.js';
@@ -93,4 +93,12 @@ test('fetchSource asks the texts API for the right version and titles it', async
   assert.match(requested, /\/api\/v3\/texts\/Genesis\.12\.1\?version=english&return_format=text_only$/);
   assert.deepEqual(source, { title: 'Genesis 12, 1', segments: ['God said to Abram.'], truncated: false });
   await assert.rejects(fetchSource('Nothing.1', 'he', async () => ({ ok: true, json: async () => ({ versions: [] }) })));
+});
+
+test('streamed text: a tag or link still being written is left out', () => {
+  assert.equal(withoutUnfinishedMarkup('See <a href="https://www.sef'), 'See ');
+  assert.equal(withoutUnfinishedMarkup('See <a href="x">Genesis 1:1</a'), 'See <a href="x">Genesis 1:1');
+  assert.equal(withoutUnfinishedMarkup('See [Genesis 1:1](https://www.sefaria.org/Gen'), 'See ');
+  assert.equal(withoutUnfinishedMarkup('See [Genesis 1'), 'See ');
+  assert.equal(withoutUnfinishedMarkup('See [Genesis 1:1](https://x/Genesis.1.1). Next'), 'See [Genesis 1:1](https://x/Genesis.1.1). Next');
 });

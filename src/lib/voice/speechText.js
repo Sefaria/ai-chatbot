@@ -116,6 +116,14 @@ export function replyToOffer(transcript) {
   return null;
 }
 
+/**
+ * Streamed text without a tag or markdown link that's still being written: half a tag or
+ * link would read as text, and its URL's dots as sentence ends.
+ */
+export function withoutUnfinishedMarkup(text) {
+  return text.replace(/<[^>]*$/, '').replace(/\[[^\]]*(\]\([^)]*)?$/, '');
+}
+
 /** "cancel" / "never mind" / "בטל" on its own: throw away what was heard. */
 export function isCancel(transcript) {
   return /^(cancel|never ?mind|בטל|עזוב)\.?$/i.test(transcript.trim());

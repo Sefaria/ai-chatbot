@@ -20,7 +20,7 @@ const ANSWER = [
 test.describe('Voice mode', () => {
   test.beforeEach(async ({ page, context }) => {
     await installFakeSpeech(page);
-    await mockChatServer(context, { answer: () => ANSWER });
+    await mockChatServer(context, { answer: () => ANSWER, streamed: true });
     await context.route('https://www.sefaria.org/api/v3/texts/**', (route) => {
       const ref = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop());
       const texts = {
@@ -113,6 +113,42 @@ test.describe('Voice mode', () => {
 
     await expect(assistant.voiceCaption).toContainText(t('assistant.voice.speech_off'));
     await expect(assistant.voiceCaption).toContainText('(service-not-allowed: Speech recognition service is not available)');
+  });
+
+  test('a streaming answer is said once, in order, each sentence as soon as it is complete', async ({ page }) => {
+    const assistant = new AssistantPage(page);
+    await assistant.goto();
+    const answers = [
+      ANSWER,
+      'Rashi asks why the Torah starts with creation. See [Rashi on Genesis 1:1](https://www.sefaria.org/Rashi_on_Genesis.1.1.1). He answers with the land.',
+      'Rashi asks why. See <a class="response-link" href="https://www.sefaria.org/Genesis.12.1">Genesis 12:1</a> for the call. Then more.',
+    ];
+    const results = await page.evaluate(async (texts) => {
+      const { speechScript } = await import('/src/lib/voice/speechScript.js');
+      const { renderMarkdown } = await import('/src/lib/markdown.js');
+      const { withoutUnfinishedMarkup } = await import('/src/lib/voice/speechText.js');
+      const script = (text, complete) => {
+        const root = document.createElement('div');
+        root.innerHTML = renderMarkdown(complete ? text : withoutUnfinishedMarkup(text));
+        return speechScript(root, { complete }).map((i) => (i.kind === 'say' ? i.text : `offer ${i.ref}`));
+      };
+      return texts.map((text) => {
+        const whole = script(text, true);
+        let firstSaidAt = null;
+        for (let n = 1; n < text.length; n++) {
+          const sofar = script(text.slice(0, n), false);
+          // What's been said so far is always the start of the whole answer's script
+          if (sofar.some((item, i) => item !== whole[i])) return { brokeAt: n, sofar, whole };
+          if (firstSaidAt === null && sofar.length) firstSaidAt = n;
+        }
+        return { stable: true, firstSaidAt, length: text.length };
+      });
+    }, answers);
+    for (const result of results) {
+      expect(result).toMatchObject({ stable: true });
+      // The first sentence is said long before the answer is finished
+      expect(result.firstSaidAt).toBeLessThan(result.length * 0.6);
+    }
   });
 
   test('closing the assistant ends voice mode', async ({ page }) => {

@@ -1,6 +1,7 @@
 /**
- * Voice mode: listen for a question, send it when the user stops, read the answer aloud,
- * offer to read each source it links to, and listen again. Half-duplex: the mic is never
+ * Voice mode: listen for a question, send it when the user stops, read the answer aloud as
+ * it streams in (each sentence once it's complete), offer to read each source it links to,
+ * and listen again. Half-duplex: the mic is never
  * open while speech is playing (on iOS an open mic sends speech to the earpiece, and the mic
  * would hear the assistant). See docs/plans/2026-11-29-voice-mode.md.
  *
@@ -8,8 +9,9 @@
  */
 import { IDLE_MS, MAX_SPEECH_MS, NUDGE_MS, silenceToSend } from './endpointing.js';
 import { fetchSource } from './sourceText.js';
-import { speechScript } from './speechScript.js';
-import { detectLang, isCancel, isExit, replyToOffer, splitSentences } from './speechText.js';
+import { leafBlocks, speechScript } from './speechScript.js';
+import { renderMarkdown } from '../markdown.js';
+import { detectLang, isCancel, isExit, replyToOffer, splitSentences, withoutUnfinishedMarkup } from './speechText.js';
 import { keepScreenOn, speak, startRecognition, stopSpeaking, tone, unlockAudio } from './speechIO.js';
 
 export const OFFER_MS = 3000;
@@ -44,7 +46,9 @@ export class VoiceMode {
   offerCount = $state(0);
   offerCounting = $state(false);
 
-  #ask; #t; #track; #setDraft;
+  #ask; #t; #track; #setDraft; #answerElement;
+  // The answer to the question voice mode last sent: { run, text, html, done, started, wake }
+  #stream = null;
   // Bumped whenever the current flow is abandoned (exit, interrupt); async steps check it.
   #run = 0;
   #recognizer = null;
@@ -64,13 +68,15 @@ export class VoiceMode {
    *   t: (key: string, lang?: string, values?: object) => string,
    *   track: (action: string, params?: object) => void,
    *   setDraft: (text: string) => void,  words heard but not sent, on exit
+   *   answerElement: () => Element|null, the answer on screen, for highlighting what's read
    * }} deps
    */
-  constructor({ ask, t, track, setDraft }) {
+  constructor({ ask, t, track, setDraft, answerElement }) {
     this.#ask = ask;
     this.#t = t;
     this.#track = track;
     this.#setDraft = setDraft;
+    this.#answerElement = answerElement;
   }
 
   /** Call from the mic button's click handler: iOS needs the gesture. */
@@ -96,6 +102,7 @@ export class VoiceMode {
     if (!this.active) return;
     const draft = this.phase === 'listening' ? this.heard : '';
     this.#run++;
+    this.#dropStream();
     this.#stopListening();
     stopSpeaking();
     this.#clearTimers();
@@ -128,6 +135,7 @@ export class VoiceMode {
     }
     if (this.phase === 'speaking' || this.phase === 'reading' || this.phase === 'idle') {
       this.#run++;
+      this.#dropStream();
       stopSpeaking();
       this.#highlight(null);
       this.#listen();
@@ -153,23 +161,75 @@ export class VoiceMode {
     }
   }
 
-  /** The answer to the question voice mode sent is on screen, rendered in `root`. */
-  async answerReady(root) {
-    if (!this.active || this.phase !== 'thinking' || !root) return;
+  /** More of the answer's raw text has streamed in. Speaking starts with its first sentence. */
+  answerDelta(text) {
+    const stream = this.#stream;
+    if (!stream || stream.run !== this.#run || !text) return;
+    stream.text += text;
+    stream.wake?.();
+    if (!stream.started) this.#speakAnswer(stream);
+  }
+
+  /** The whole answer is in, and on screen in `root`. */
+  answerReady(root) {
+    const stream = this.#stream;
+    if (!stream || stream.run !== this.#run) return;
+    // Nothing streamed (e.g. a recovered answer): read what's on screen.
+    if (!stream.text && root) stream.html = root.innerHTML;
+    stream.done = true;
+    stream.wake?.();
+    if (!stream.started) this.#speakAnswer(stream);
+  }
+
+  /** The question couldn't be answered (error, stop, limit). */
+  async answerFailed() {
+    const stream = this.#stream;
+    if (!stream || stream.run !== this.#run) return;
+    if (stream.started) {
+      // Part of it came: finish saying that.
+      stream.done = true;
+      stream.wake?.();
+      return;
+    }
+    const run = this.#run;
+    this.#stream = null;
+    this.#clearTimers();
+    stopSpeaking();
+    await speak(this.#t('assistant.voice.answer_failed', this.lang), this.lang);
+    if (run === this.#run) this.#listen();
+  }
+
+  /**
+   * Say the answer item by item as it streams in: each pass re-reads the text so far, says
+   * the next item, and waits for more text when it has caught up. Items already said never
+   * change as the text grows (see speechScript), so they're taken by index.
+   */
+  async #speakAnswer(stream) {
+    stream.started = true;
     const run = this.#run;
     this.#clearTimers();
     stopSpeaking();
-    const lang = detectLang(root.textContent);
-    const items = speechScript(root);
-    for (const item of items) if (item.kind === 'offer') this.#source(item.ref, lang);
-    const offered = new Set();
     this.phase = 'speaking';
-    for (const item of items) {
-      if (run !== this.#run) return;
+    const offered = new Set();
+    let next = 0;
+    let lang = null;
+    while (run === this.#run) {
+      const root = document.createElement('div');
+      root.innerHTML = stream.html ?? renderMarkdown(stream.done ? stream.text : withoutUnfinishedMarkup(stream.text));
+      const items = speechScript(root, { complete: stream.done });
+      if (next >= items.length) {
+        if (stream.done) break;
+        await new Promise((resolve) => { stream.wake = resolve; });
+        stream.wake = null;
+        continue;
+      }
+      lang ??= detectLang(root.textContent);
+      for (const item of items) if (item.kind === 'offer') this.#source(item.ref, lang);
+      const item = items[next++];
       if (item.kind === 'say') {
         this.phase = 'speaking';
         this.caption = item.text;
-        this.#highlight(item.block);
+        this.#highlightBlock(item.blockIndex);
         await speak(item.text, lang);
       } else if (!offered.has(item.ref)) {
         offered.add(item.ref);
@@ -177,19 +237,16 @@ export class VoiceMode {
       }
     }
     if (run !== this.#run) return;
+    this.#stream = null;
     this.#highlight(null);
     await tone('done');
     if (run === this.#run) this.#listen();
   }
 
-  /** The question couldn't be answered (error, stop, limit). */
-  async answerFailed() {
-    if (!this.active || this.phase !== 'thinking') return;
-    const run = this.#run;
-    this.#clearTimers();
-    stopSpeaking();
-    await speak(this.#t('assistant.voice.answer_failed', this.lang), this.lang);
-    if (run === this.#run) this.#listen();
+  #dropStream() {
+    const stream = this.#stream;
+    this.#stream = null;
+    stream?.wake?.();
   }
 
   // Listening for a question
@@ -269,6 +326,7 @@ export class VoiceMode {
     this.heard = '';
     this.phase = 'thinking';
     this.caption = this.#t('assistant.voice.thinking');
+    this.#stream = { run, text: '', html: null, done: false, started: false, wake: null };
     if (!this.#ask(text)) {
       this.answerFailed();
       return;
@@ -388,6 +446,12 @@ export class VoiceMode {
   }
 
   // Plumbing
+
+  /** Highlight the answer's block on screen, if it's there yet (the screen lags the stream). */
+  #highlightBlock(index) {
+    const element = this.#answerElement?.();
+    this.#highlight(element ? leafBlocks(element)[index] || null : null);
+  }
 
   #highlight(block) {
     this.#highlighted?.classList.remove('lc-voice-reading');

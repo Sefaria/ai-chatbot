@@ -142,7 +142,9 @@
     ask: askByVoice,
     t: (key, lang, values) => get(_)(key, { locale: lang || interfaceLang, values }),
     track: (action, params = {}) => track('assistant_voice', { action, ...params }),
-    setDraft: (text) => { inputText = text; }
+    setDraft: (text) => { inputText = text; },
+    // While the answer streams, the streaming element; once it's in, the answer's message
+    answerElement: () => (isCurrentSessionSending ? streamEl : lastAnswerElement())
   });
 
   $effect(() => {
@@ -1727,6 +1729,7 @@
         },
         onPartial: (delta) => {
           if (request.stopping || !delta) return;
+          if (request.fromVoice) voice.answerDelta(delta.split(TOOL_WAIT_MARKER).join(''));
           queueStreamDelta(delta);
         },
         onError: (error) => {
