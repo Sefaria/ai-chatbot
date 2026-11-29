@@ -1310,7 +1310,7 @@ class TestApiKeyHeader:
 
         from chat.V2.agent import sefaria_client as sefaria_client_module
 
-        monkeypatch.setattr(sefaria_client_module, "_warned_bad_api_key", False)
+        monkeypatch.setattr(sefaria_client_module, "_warned_bad_keys", set())
         monkeypatch.setenv("SEFARIA_API_KEY", bad_key)
         chat_logs.set_level(logging.DEBUG)
 
@@ -1330,7 +1330,7 @@ class TestApiKeyHeader:
 
         from chat.V2.agent import sefaria_client as sefaria_client_module
 
-        monkeypatch.setattr(sefaria_client_module, "_warned_bad_api_key", False)
+        monkeypatch.setattr(sefaria_client_module, "_warned_bad_keys", set())
         monkeypatch.setenv("SEFARIA_API_KEY", "bad key")
         chat_logs.set_level(logging.WARNING)
 
@@ -1400,7 +1400,7 @@ class TestApiKeyHeader:
 
         from chat.V2.agent import sefaria_client as sefaria_client_module
 
-        monkeypatch.setattr(sefaria_client_module, "_warned_bad_mcp_api_key", False)
+        monkeypatch.setattr(sefaria_client_module, "_warned_bad_keys", set())
         monkeypatch.setenv("MCP_SEFARIA_API_KEY", bad_key)
         chat_logs.set_level(logging.DEBUG)
 

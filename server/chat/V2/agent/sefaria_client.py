@@ -84,7 +84,7 @@ def _get_default_sefaria_base_url() -> str:
 
 
 _API_KEY_PATTERN = re.compile(r"[A-Za-z0-9_\-]{8,256}")
-_warned_bad_api_key = False
+_warned_bad_keys: set[str] = set()
 
 # x-api-key is sent only over https, and only to an exact host allowlist: the host of the
 # client's Sefaria API base URL plus its www/apex counterpart (when that host is in one of
@@ -96,45 +96,33 @@ _warned_bad_api_key = False
 _SEFARIA_DOMAINS = ("sefaria.org", "sefaria.org.il", "sefariapreprod.org", "sefariapreprod-il.org")
 
 
-def _get_sefaria_api_key() -> str:
-    """Return the Sefaria API key from SEFARIA_API_KEY, or "" when unset, blank or malformed.
+def _read_api_key(env_var: str) -> str:
+    """Return the key in ``env_var``, or "" when unset, blank or malformed.
 
     A key that is not a plain token (letters, digits, ``_``, ``-``; 8-256 characters) is
-    dropped with a constant warning, so a stray CR/LF or space can never reach a header.
-    Never log the value.
+    dropped with a constant warning, once per variable, so a stray CR/LF or space can never
+    reach a header. Never log the value.
     """
-    global _warned_bad_api_key
-    key = os.environ.get("SEFARIA_API_KEY", "").strip()
-    if not key:
-        return ""
-    if _API_KEY_PATTERN.fullmatch(key):
+    key = os.environ.get(env_var, "").strip()
+    if not key or _API_KEY_PATTERN.fullmatch(key):
         return key
-    if not _warned_bad_api_key:
-        _warned_bad_api_key = True
-        logger.warning("SEFARIA_API_KEY is malformed; requests are sent without x-api-key")
+    if env_var not in _warned_bad_keys:
+        _warned_bad_keys.add(env_var)
+        logger.warning("%s is malformed; requests are sent without x-api-key", env_var)
     return ""
 
 
-_warned_bad_mcp_api_key = False
+def _get_sefaria_api_key() -> str:
+    """The chatbot's key, from SEFARIA_API_KEY."""
+    return _read_api_key("SEFARIA_API_KEY")
 
 
 def _get_mcp_sefaria_api_key() -> str | None:
-    """Return the MCP server's key from MCP_SEFARIA_API_KEY, or None when unset, blank or malformed.
+    """The MCP server's key, from MCP_SEFARIA_API_KEY; None when there is none.
 
-    Same format check and constant warning as _get_sefaria_api_key(). The two variables are
-    read separately: the chatbot never sees MCP_SEFARIA_API_KEY and the MCP process never
-    sees SEFARIA_API_KEY. Never log the value.
+    The chatbot never sends MCP_SEFARIA_API_KEY and the MCP process never sends SEFARIA_API_KEY.
     """
-    global _warned_bad_mcp_api_key
-    key = os.environ.get("MCP_SEFARIA_API_KEY", "").strip()
-    if not key:
-        return None
-    if _API_KEY_PATTERN.fullmatch(key):
-        return key
-    if not _warned_bad_mcp_api_key:
-        _warned_bad_mcp_api_key = True
-        logger.warning("MCP_SEFARIA_API_KEY is malformed; requests are sent without x-api-key")
-    return None
+    return _read_api_key("MCP_SEFARIA_API_KEY") or None
 
 
 def _validated(key: str | None) -> str:
