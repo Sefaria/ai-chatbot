@@ -173,7 +173,7 @@ Built on `la-voice`, against this design, with these differences (decided while 
 - **Hebrew strings are in `he.json` directly**, so Hebrew users hear Hebrew prompts in the POC. Weblate owns them if this ships.
 - The Divine Name: "השם" / "Hashem" (open question 1's default). No first-use privacy line yet (open question 4).
 - The question is sent with `source: 'voice'` (Braintrust context), and `assistant_message_sent` gains `input_method`.
-- Tests: `tests/voice.test.js` (pure modules) and `e2e/voice-mode.spec.js` with fake speech (`e2e/support/fakeSpeech.js`). The e2e passed in Chromium; WebKit couldn't be downloaded in the build session, so Safari runs in CI.
+- Tests: `tests/voice.test.js` (pure modules) and `e2e/voice-mode.spec.js` with fake speech (`e2e/support/fakeSpeech.js`). The e2e passes in Chromium, locally and in CI. The Safari engine is untested: CI runs Playwright in Chrome only, and WebKit couldn't be downloaded in the build session.
 
 ## Phase 2 (only if usage earns it)
 
