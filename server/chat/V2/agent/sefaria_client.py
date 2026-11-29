@@ -144,13 +144,16 @@ def _base_url_key_hosts(base_url: str) -> set[str]:
 
 
 def _api_key_host_approved(url: httpx.URL, base_url: str) -> bool:
-    if url.scheme != "https":
+    """https only, no userinfo, and the base URL's port (443 unless it names one)."""
+    if url.scheme != "https" or url.userinfo:
+        return False
+    if (url.port or 443) != (urlsplit(base_url).port or 443):
         return False
     host = (url.host or "").lower().rstrip(".")
     if not host or host in MANUSCRIPT_IMAGE_HOSTS:
         return False
     extra = {
-        h.strip().lower()
+        h.strip().lower().rstrip(".")
         for h in os.environ.get("SEFARIA_API_KEY_EXTRA_HOSTS", "").split(",")
         if h.strip()
     }

@@ -1212,6 +1212,66 @@ class TestApiKeyHeader:
             "other.cauldron.sefaria.org": False,
         }
 
+    async def test_key_only_goes_to_the_base_url_port(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "sefaria.internal.test")
+
+        async def call(client):
+            http = await client._get_client()
+            for url in (
+                "https://www.sefaria.org/api/calendars",
+                "https://www.sefaria.org:443/api/calendars",
+                "https://www.sefaria.org:8443/api/calendars",
+                "https://www.sefaria.org:80/api/calendars",
+            ):
+                await http.get(url)
+
+        seen = await self._run(monkeypatch, call)
+        assert ["x-api-key" in r.headers for r in seen] == [True, True, False, False]
+
+        async def call_internal(client):
+            http = await client._get_client()
+            await http.get("https://sefaria.internal.test:8443/api/calendars")
+            await http.get("https://sefaria.internal.test/api/calendars")
+
+        seen = await self._run(
+            monkeypatch, call_internal, base_url="https://sefaria.internal.test:8443"
+        )
+        assert ["x-api-key" in r.headers for r in seen] == [True, False]
+
+    async def test_url_with_userinfo_never_carries_the_key(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+
+        async def call(client):
+            http = await client._get_client()
+            await http.get("https://user:pass@www.sefaria.org/api/calendars")
+            await http.get("https://user@www.sefaria.org/api/calendars")
+
+        seen = await self._run(monkeypatch, call)
+
+        assert len(seen) == 2
+        for request in seen:
+            assert "x-api-key" not in request.headers, request.url
+
+    async def test_trailing_dot_hosts_are_normalised(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "sefaria.internal.test.")
+
+        async def call(client):
+            http = await client._get_client()
+            for host in ("www.sefaria.org.", "sefaria.org", "evil.example.com."):
+                await http.get(f"https://{host}/api/calendars")
+
+        seen = await self._run(monkeypatch, call, base_url="https://www.sefaria.org.")
+        assert ["x-api-key" in r.headers for r in seen] == [True, True, False]
+
+        seen = await self._run(
+            monkeypatch,
+            lambda c: c._get_json("api/calendars"),
+            base_url="https://sefaria.internal.test",
+        )
+        assert seen[0].headers["x-api-key"] == self.FAKE_KEY
+
     async def test_extra_hosts_env_adds_an_approved_host(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
         monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "sefaria.internal.test, other.test")
