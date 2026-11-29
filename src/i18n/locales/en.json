@@ -188,5 +188,8 @@
     "assistant.voice.mic_blocked": "The microphone is blocked. Allow it in your browser settings.",
     "assistant.voice.orb.send": "Send now",
     "assistant.voice.orb.stop_listening": "Stop listening",
-    "assistant.voice.orb.interrupt": "Stop reading and listen"
+    "assistant.voice.orb.interrupt": "Stop reading and listen",
+    "assistant.voice.speech_off": "Speech recognition is off on this device. On iPhone, turn on Dictation in Settings › General › Keyboard, then tap the mic.",
+    "assistant.voice.no_mic": "The microphone isn't available. Another app may be using it.",
+    "assistant.voice.language_unsupported": "Listening in this language isn't supported here. Try switching the language."
 }

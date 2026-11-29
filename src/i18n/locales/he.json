@@ -187,5 +187,8 @@
     "assistant.voice.mic_blocked": "המיקרופון חסום. אפשר לאשר אותו בהגדרות הדפדפן.",
     "assistant.voice.orb.send": "לשלוח עכשיו",
     "assistant.voice.orb.stop_listening": "להפסיק להקשיב",
-    "assistant.voice.orb.interrupt": "להפסיק להקריא ולהקשיב"
+    "assistant.voice.orb.interrupt": "להפסיק להקריא ולהקשיב",
+    "assistant.voice.speech_off": "זיהוי הדיבור כבוי במכשיר. באייפון, הפעילו הכתבה בהגדרות › כללי › מקלדת, ואז הקישו על המיקרופון.",
+    "assistant.voice.no_mic": "המיקרופון לא זמין. ייתכן שאפליקציה אחרת משתמשת בו.",
+    "assistant.voice.language_unsupported": "אין כאן תמיכה בהקשבה בשפה הזו. נסו להחליף שפה."
 }

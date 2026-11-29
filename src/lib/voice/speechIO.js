@@ -15,6 +15,7 @@ export function isVoiceSupported() {
 /**
  * Listen until stopped. onText(transcript, isFinal) gets everything heard by this recognizer.
  * Android ends a recognizer by itself after a silence; the caller restarts it from onEnd.
+ * onError(code, message) gets the browser's error code and message.
  * Returns { abort } or null if the browser refused to start (e.g. not in a user gesture).
  */
 export function startRecognition({ lang, onText, onAudioStart, onSpeechStart, onEnd, onError }) {
@@ -33,12 +34,12 @@ export function startRecognition({ lang, onText, onAudioStart, onSpeechStart, on
   };
   recognition.onaudiostart = () => onAudioStart?.();
   recognition.onspeechstart = () => onSpeechStart?.();
-  recognition.onerror = (event) => onError?.(event.error);
+  recognition.onerror = (event) => onError?.(event.error, event.message);
   recognition.onend = () => onEnd?.();
   try {
     recognition.start();
   } catch (error) {
-    onError?.(error.name || 'start-failed');
+    onError?.(error.name || 'start-failed', error.message);
     return null;
   }
   return {

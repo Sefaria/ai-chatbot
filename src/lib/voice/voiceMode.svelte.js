@@ -21,6 +21,15 @@ const LOOKING_MS = 3000;
 const TICK_MS = 6000;
 // A recognizer that ends this soon after starting, twice in a row, isn't going to work.
 const QUICK_END_MS = 400;
+// Recognition errors that won't go away by retrying, and what to tell the user.
+// service-not-allowed: the speech service itself is unavailable; on iPhone, Safari's recognition
+// runs on Siri/Dictation, so it's off when Dictation is.
+const RECOGNITION_ERRORS = {
+  'not-allowed': 'assistant.voice.mic_blocked',
+  'service-not-allowed': 'assistant.voice.speech_off',
+  'audio-capture': 'assistant.voice.no_mic',
+  'language-not-supported': 'assistant.voice.language_unsupported',
+};
 
 export class VoiceMode {
   active = $state(false);
@@ -236,12 +245,15 @@ export class VoiceMode {
           current = '';
           start();
         },
-        onError: (error) => {
+        onError: (error, message) => {
           if (run !== this.#run) return;
-          if (error === 'not-allowed' || error === 'service-not-allowed') {
-            this.#goIdle(this.#t('assistant.voice.mic_blocked'));
-          }
           // no-speech, aborted, network: onEnd follows and restarts (or gives up).
+          const key = RECOGNITION_ERRORS[error];
+          if (!key) return;
+          console.warn('[lc-chatbot] voice: speech recognition error', error, message);
+          this.#track('mic_error', { error });
+          // POC: the browser's code and message are shown, to diagnose devices we can't reach.
+          this.#goIdle(`${this.#t(key)} (${error}${message ? `: ${message}` : ''})`);
         },
       });
     };

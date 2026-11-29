@@ -16,6 +16,14 @@ export async function installFakeSpeech(page) {
         voice.recognizers.push(this);
       }
       start() {
+        if (voice.failWith) {
+          const { error, message } = voice.failWith;
+          setTimeout(() => {
+            this.onerror?.({ error, message });
+            this.onend?.();
+          }, 30);
+          return;
+        }
         this.active = true;
         setTimeout(() => this.active && this.onaudiostart?.(), 30);
       }
@@ -59,6 +67,11 @@ export async function installFakeSpeech(page) {
       return true;
     };
   });
+}
+
+/** Make every recognizer fail to start with this browser error, as a phone with speech off does. */
+export async function failRecognition(page, error, message = '') {
+  await page.evaluate(([e, m]) => { window.__fakeSpeech.failWith = { error: e, message: m }; }, [error, message]);
 }
 
 /** Say `text` into the mic, waiting until the assistant is listening. */

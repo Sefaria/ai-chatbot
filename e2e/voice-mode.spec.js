@@ -6,7 +6,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { mockChatServer } from './support/mockChatServer.js';
-import { installFakeSpeech, say, spoken, waitToHear } from './support/fakeSpeech.js';
+import { failRecognition, installFakeSpeech, say, spoken, waitToHear } from './support/fakeSpeech.js';
 import { AssistantPage, t } from './pages/assistantPage.js';
 
 const PHONE = { width: 375, height: 740 };
@@ -101,6 +101,18 @@ test.describe('Voice mode', () => {
     await expect(assistant.input).toBeVisible();
     await expect(assistant.input).toHaveValue('what does Rashi say about');
     await expect(assistant.userMessages).toHaveCount(0);
+  });
+
+  test('when the speech service is off, it says so (not "microphone blocked") with the browser\'s code', async ({ page }) => {
+    const assistant = new AssistantPage(page);
+    await assistant.logIn();
+    await assistant.open();
+    await failRecognition(page, 'service-not-allowed', 'Speech recognition service is not available');
+
+    await assistant.voiceButton.click();
+
+    await expect(assistant.voiceCaption).toContainText(t('assistant.voice.speech_off'));
+    await expect(assistant.voiceCaption).toContainText('(service-not-allowed: Speech recognition service is not available)');
   });
 
   test('closing the assistant ends voice mode', async ({ page }) => {

@@ -169,6 +169,7 @@ Built on `la-voice`, against this design, with these differences (decided while 
 - **Speaks the final answer when it arrives, not the stream.** The `partial` stream interleaves the model's narration ("Let me look…") with the answer, separated only by tool-wait markers, and nothing marks where the final answer starts. Streamed speech needs that signal from the server first. Meanwhile the thinking cue covers the wait.
 - **No Pause button.** `speechSynthesis.pause()` is unreliable on Android. Tapping the orb stops the speech and listens.
 - **"Still listening" is shown, not spoken**: speaking it would mean closing the mic.
+- **Recognition errors that retrying won't fix get their own message, with the browser's code and message shown** (POC, to diagnose phones we can't reach). First phone test (iPhone, Safari, microphone allowed for the site) got "microphone blocked" because `not-allowed` and `service-not-allowed` shared one message. `service-not-allowed` means the speech service itself is unavailable; on iPhone, Safari's recognition runs on Siri/Dictation.
 - **If the browser won't reopen the mic without a tap** (to check on iOS), voice mode falls back to "Tap to talk" rather than failing; an offer can still be accepted with the button.
 - **Hebrew strings are in `he.json` directly**, so Hebrew users hear Hebrew prompts in the POC. Weblate owns them if this ships.
 - The Divine Name: "השם" / "Hashem" (open question 1's default). No first-use privacy line yet (open question 4).
