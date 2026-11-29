@@ -34,6 +34,7 @@ def env(monkeypatch, settings):
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
     settings.PERSONALIZATION_JEV_GATE = "off"
     settings.PERSONALIZATION_LIVE_TRIGGERS = True  # these tests cover the live triggers
+    monkeypatch.setenv("PERSONALIZATION_LAB_SEED", "true")  # the every-message switch is a lab tool
 
 
 @pytest.fixture
@@ -240,7 +241,7 @@ def test_every_message_switch_queues_one_job_per_reply(queued):
     send("sess-1", "m1")
     send("sess-1", "m2")
     send("sess-1", "m3")
-    assert queued == [(USER, "new_chat"), (USER, "every_message"), (USER, "every_message")]
+    assert queued == [(USER, "every_message")] * 3
 
 
 def test_the_plain_arm_queues_nothing(queued):

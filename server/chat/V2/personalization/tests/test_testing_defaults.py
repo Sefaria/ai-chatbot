@@ -2,9 +2,8 @@
 
 import pytest
 
-from chat.V2.personalization import runtime
-
 from chat.V2.personalization import profile_store as store
+from chat.V2.personalization import runtime
 
 pytestmark = pytest.mark.django_db
 
@@ -29,11 +28,14 @@ def test_row_created_by_saving_instructions_gets_both_switches_on():
     assert s.update_every_message is True
 
 
-def test_every_message_switch_does_nothing_while_live_triggers_are_off(settings):
-    settings.PERSONALIZATION_LIVE_TRIGGERS = False
-    assert runtime.update_every_message("new-user") is False
-    settings.PERSONALIZATION_LIVE_TRIGGERS = True
+@pytest.mark.parametrize("live", [False, True])
+def test_every_message_switch_works_whatever_the_live_triggers(monkeypatch, settings, live):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("PERSONALIZATION_LAB_SEED", "true")
+    settings.PERSONALIZATION_LIVE_TRIGGERS = live
     assert runtime.update_every_message("new-user") is True
+    store.set_testing("new-user", update_every_message=False)
+    assert runtime.update_every_message("new-user") is False
 
 
 def test_live_triggers_default_to_off():

@@ -3,6 +3,7 @@
 import io
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
@@ -127,17 +128,19 @@ def test_sweep_is_a_no_op_while_live_triggers_are_off(llm, settings):
     assert ProfileWriterRun.objects.count() == 0 and llm.calls == []
 
 
+@pytest.mark.parametrize("switch", [False, True])
 @pytest.mark.parametrize("first_in_session", [True, False])
 @pytest.mark.parametrize("live", [False, True])
-def test_new_chat_and_every_message_start_a_job_only_when_live_triggers_are_on(
-    monkeypatch, settings, first_in_session, live
-):
+def test_which_trigger_a_reply_queues(monkeypatch, settings, first_in_session, live, switch):
+    """The tester's every-message switch works with live triggers off; new_chat needs them on."""
     from types import SimpleNamespace
 
     from chat.models import ChatMessage
 
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("PERSONALIZATION_LAB_SEED", "true")
     settings.PERSONALIZATION_LIVE_TRIGGERS = live
-    store.set_testing(USER, update_every_message=True)
+    store.set_testing(USER, update_every_message=switch)
     started = []
     monkeypatch.setattr(runtime, "_get_pool", lambda: pytest.fail("a job was queued"))
     monkeypatch.setattr(runtime, "queue_job", lambda user_id, trigger: started.append(trigger))
@@ -148,14 +151,56 @@ def test_new_chat_and_every_message_start_a_job_only_when_live_triggers_are_on(
         first_in_session=first_in_session,
         response_message=SimpleNamespace(status=ChatMessage.Status.SUCCESS),
     )
-    expected = ["new_chat" if first_in_session else "every_message"] if live else []
+    if switch:
+        expected = ["every_message"]
+    elif first_in_session and live:
+        expected = ["new_chat"]
+    else:
+        expected = []
     assert started == expected
 
 
-def test_queue_job_itself_does_nothing_while_off(monkeypatch, settings):
+def test_outside_a_lab_deployment_the_hidden_switch_queues_nothing(monkeypatch, settings):
+    """The switch defaults on, but its testing tools show only on lab deployments; elsewhere it must do nothing."""
+    from chat.models import ChatMessage
+
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.delenv("PERSONALIZATION_LAB_SEED", raising=False)
+    monkeypatch.setattr(views.personalization_gate, "enabled_for", lambda user_id: True)
+    settings.PERSONALIZATION_LIVE_TRIGGERS = False
+    started = []
+    monkeypatch.setattr(runtime, "queue_job", lambda user_id, trigger: started.append(trigger))
+    for first in (True, False):
+        views._queue_personalization_job(
+            SimpleNamespace(is_anonymous=False),
+            USER,
+            plain=False,
+            first_in_session=first,
+            response_message=SimpleNamespace(status=ChatMessage.Status.SUCCESS),
+        )
+    assert started == []
+
+
+def test_queue_job_itself_drops_live_triggers_while_off(monkeypatch, settings):
     settings.PERSONALIZATION_LIVE_TRIGGERS = False
     monkeypatch.setattr(runtime, "_get_pool", lambda: pytest.fail("a job was queued"))
     runtime.queue_job(USER, "new_chat")
+
+
+def test_queue_job_takes_the_every_message_switch_while_off(monkeypatch, settings):
+    settings.PERSONALIZATION_LIVE_TRIGGERS = False
+    submitted = []
+    pending_before = runtime._pending
+    monkeypatch.setattr(
+        runtime, "_get_pool", lambda: SimpleNamespace(submit=lambda fn, uid: submitted.append(uid))
+    )
+    try:
+        runtime.queue_job(USER, "every_message")
+        assert submitted == [USER]
+    finally:
+        runtime._user_queues.pop(USER, None)
+        with runtime._idle:
+            runtime._pending = pending_before
 
 
 def test_the_seed_helper_writes_prompts_the_update_reads(llm):

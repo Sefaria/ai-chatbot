@@ -92,11 +92,15 @@ def context_for_request(
         return PersonalizationContext()
 
 
+EVERY_MESSAGE = "every_message"
+
+
 def update_every_message(user_id: str) -> bool:
-    """The user's lab testing switch: run the job after every reply. Only matters while
-    `PERSONALIZATION_LIVE_TRIGGERS` is on."""
+    """The user's lab testing switch: run the job after every reply. A tester's own choice, so it works
+    whether or not `PERSONALIZATION_LIVE_TRIGGERS` is on, but only where the testing tools are shown
+    (`gate.lab_enabled()`): elsewhere the switch, which defaults on, is invisible and must do nothing."""
     try:
-        return bool(settings.PERSONALIZATION_LIVE_TRIGGERS) and bool(profile_store.get_settings(user_id).update_every_message)
+        return gate.lab_enabled() and bool(profile_store.get_settings(user_id).update_every_message)
     except Exception:
         return False
 
@@ -188,10 +192,10 @@ def _drain(user_id: str) -> None:
 
 def queue_job(user_id: str, trigger: str) -> None:
     """Queue a Profile job on a small background pool (2 workers). One user's jobs run one at a
-    time, in the order queued. Never blocks the reply and never raises. Does nothing while
-    `PERSONALIZATION_LIVE_TRIGGERS` is off."""
+    time, in the order queued. Never blocks the reply and never raises. While
+    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch) is queued."""
     global _pending
-    if not settings.PERSONALIZATION_LIVE_TRIGGERS:
+    if not settings.PERSONALIZATION_LIVE_TRIGGERS and trigger != EVERY_MESSAGE:
         return
     try:
         if not profile_store.get_settings(user_id).profile_enabled:
