@@ -387,6 +387,32 @@
   let chatIsPersonalized = $derived(messages.some((m) => m.role === 'assistant'
     && (m.personalizationNotice === true || (typeof m.profileUsed === 'string' && m.profileUsed.startsWith('From your profile')))));
   let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed);
+  // The toast floats over the bottom of the list, and the list gains room under its last message. If the reader was at
+  // the bottom when it appears, keep them there, so the end of the conversation isn't left under the toast.
+  $effect(() => {
+    if (!showPersonalizationToast || !messageListRef) return;
+    const el = messageListRef;
+    const wasAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    if (wasAtBottom) tick().then(() => { el.scrollTop = el.scrollHeight; });
+  });
+  // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
+  // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
+  let listScrollbarWidth = $state(0);
+  $effect(() => {
+    if (!showPersonalizationToast || !messageListRef) return;
+    const el = messageListRef;
+    const measure = () => { listScrollbarWidth = el.offsetWidth - el.clientWidth; };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    const mutations = new MutationObserver(() => {
+      measure();
+      for (const child of el.children) observer.observe(child);
+    });
+    mutations.observe(el, { childList: true });
+    return () => { observer.disconnect(); mutations.disconnect(); };
+  });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
     personalizationToastDismissed = true;
@@ -2946,6 +2972,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        class:has-p13n-toast={showPersonalizationToast && !loginRequired}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -3145,7 +3172,9 @@
         <p class="stop-error" role="alert">{$_('assistant.stop.error')}</p>
       {/if}
       {#if showPersonalizationToast && !loginRequired}
-        <!-- Personalization toast: sits on the text box, dismissable (see showPersonalizationToast) -->
+        <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
+             its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
+        <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
         <div class="p13n-toast" role="status" data-testid="personalization-toast"
           transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
           <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
@@ -3154,6 +3183,7 @@
             onclick={() => dismissPersonalizationToast()}>
             <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           </button>
+        </div>
         </div>
       {/if}
       <!-- Input Footer -->
@@ -5185,12 +5215,37 @@
 
   /* Personalization toast: a white card resting on the text box. Tokens from @sefaria/design-system;
      the shadow and corner radius have no semantic token yet. */
+  /* A zero-height anchor between the message list and the text box: the toast hangs above it, over the list. */
+  .p13n-toast-anchor {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  /* Room under the last message, so it can scroll clear of the toast (toast height plus its gap). */
+  .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + 50px);
+  }
+
+  .mode-fullscreen .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + 62px);
+  }
+
   .p13n-toast {
     /* One line: text, action, Dismiss. In a too-narrow panel the text wraps, the buttons stay put. */
+    position: absolute;
+    bottom: var(--spacing-small);
+    /* The scrollbar's side of the list (the end side, in both directions) gives up its width */
+    inset-inline: 0 var(--p13n-scrollbar, 0px);
     display: flex;
     align-items: center;
     column-gap: var(--spacing-xsmall);
-    margin: 0 var(--spacing-medium) var(--spacing-small);
+    /* Desktop: 12px from the conversation's edges (the scrollbar's width is left free above) and 12px inside on both
+       sides, so the toast reads roomy rather than the gaps around it (Penina, 2026-11-29). Inside, the space after
+       the ✕ icon is the button's own 8px (32px - 16px icon) / 2 plus 4px of padding, matching the 12px before the
+       text. Manage has no side padding, so "Answers are personalized." stays on one line in the 300px panel even
+       beside a 15px scrollbar. Phones: below. */
+    margin: 0 var(--spacing-medium);
     padding-block: var(--spacing-xsmall);
     padding-inline: var(--spacing-medium) var(--spacing-xsmall);
     background: var(--surface-page);
@@ -5215,7 +5270,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 32px;
-    padding: 0 var(--spacing-xsmall);
+    padding: 0;
     color: var(--text-link);
     font-weight: 600;
     text-decoration: underline;
@@ -5263,6 +5318,13 @@
   .mode-fullscreen .p13n-toast-close {
     width: 44px;
     height: 44px;
+  }
+
+  /* Phones: 16px from the screen's edges. The ✕ button is 44px, so its icon sits 14px in with no padding after it;
+     the text starts 14px in to match. */
+  .mode-fullscreen .p13n-toast {
+    margin: 0 var(--spacing-large);
+    padding-inline: calc((44px - 16px) / 2) 0;
   }
 
   /* The two answers stack (Personalized, then Plain) and sit side by side only when the panel,
