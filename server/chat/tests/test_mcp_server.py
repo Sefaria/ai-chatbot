@@ -521,3 +521,23 @@ async def test_mcp_never_sends_library_assistant_key(monkeypatch):
     assert len(seen) == 1
     assert seen[0].headers["x-api-key"] == "sfr_mcpkey123"
     assert "sfr_lakey456" not in str(seen[0].headers)
+
+
+def test_mcp_server_never_builds_a_client_that_reads_sefaria_api_key():
+    """A bare SefariaClient() or SefariaToolExecutor() would send SEFARIA_API_KEY from the MCP."""
+    import ast
+
+    mcp_dir = Path(app_module.__file__).resolve().parent
+    offenders = []
+    for path in sorted(mcp_dir.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            keywords = {k.arg for k in node.keywords}
+            if name == "SefariaClient" and "api_key" not in keywords:
+                offenders.append(f"{path.name}:{node.lineno}")
+            if name == "SefariaToolExecutor" and not node.args and "client" not in keywords:
+                offenders.append(f"{path.name}:{node.lineno}")
+
+    assert offenders == [], f"pass api_key=_get_mcp_sefaria_api_key(): {offenders}"
