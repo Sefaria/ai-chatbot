@@ -98,7 +98,9 @@ def test_the_limit_comes_from_the_requests_sefaria_cached_per_sefaria():
 def test_the_la_voice_cauldron_has_no_limit():
     from chat import sefaria_base_url
 
-    token = sefaria_base_url._request_sefaria_base_url.set("https://www.la-voice.cauldron.sefaria.org")
+    token = sefaria_base_url._request_sefaria_base_url.set(
+        "https://www.la-voice.cauldron.sefaria.org"
+    )
     try:
         with sefaria_returns({REMOTE_CONFIG_KEY: 2}) as get:
             assert get_anon_answer_limit() is None
