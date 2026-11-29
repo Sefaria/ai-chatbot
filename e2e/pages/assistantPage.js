@@ -265,6 +265,33 @@ export class AssistantPage {
     await expect(this.answers).toHaveCount(before + 1, { timeout: ANSWER_TIMEOUT_MS });
   }
 
+  // Voice mode (phones): the mic button, and the voice bar that replaces the input bar
+
+  get voiceButton() {
+    return this.host.getByRole('button', { name: t('assistant.voice.start'), exact: true });
+  }
+
+  get voiceBar() {
+    return this.host.getByRole('region', { name: t('assistant.voice.region') });
+  }
+
+  get voiceCaption() {
+    return this.host.locator('[data-testid="la-voice-caption"]');
+  }
+
+  get voiceExitButton() {
+    return this.voiceBar.getByRole('button', { name: t('assistant.voice.exit'), exact: true });
+  }
+
+  get readItButton() {
+    return this.voiceBar.getByRole('button', { name: t('assistant.voice.read_it'), exact: true });
+  }
+
+  /** The answer block being read aloud. */
+  get blockBeingRead() {
+    return this.messageList.locator('.lc-voice-reading');
+  }
+
   // Login prompt (shown in place of the text box once the free answers are used)
 
   get loginPrompt() {

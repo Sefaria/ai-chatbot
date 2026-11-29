@@ -23,6 +23,7 @@
  * Options:
  * - longAnswers: answers taller than the message list, for scrolling checks.
  *   The last paragraph of answer n is `End of answer n.`
+ * - answer: (n) => the markdown/HTML of answer n, in place of `Answer n.`
  */
 
 import { getFreeAnswerLimit } from './freeAnswerLimit.js';
@@ -31,9 +32,9 @@ const LONG_ANSWER_PARAGRAPHS = 30;
 
 /**
  * @param {import('@playwright/test').BrowserContext} context
- * @param {{ longAnswers?: boolean }} [options]
+ * @param {{ longAnswers?: boolean, failedClaims?: number, answer?: (n: number) => string }} [options]
  */
-export async function mockChatServer(context, { longAnswers = false, failedClaims = 0 } = {}) {
+export async function mockChatServer(context, { longAnswers = false, failedClaims = 0, answer: customAnswer = null } = {}) {
   // failedClaims: how many claims fail (500) before claims work again.
   let claimsToFail = failedClaims;
   const limit = getFreeAnswerLimit();
@@ -42,6 +43,9 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
   const sessions = new Map();
 
   function answerText(n) {
+    if (customAnswer) {
+      return customAnswer(n);
+    }
     if (!longAnswers) {
       return `Answer ${n}.`;
     }
