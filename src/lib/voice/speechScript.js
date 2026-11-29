@@ -1,0 +1,46 @@
+/**
+ * Voice mode: what to say for a rendered answer. Walks the answer's blocks in order and
+ * yields one item per sentence, plus an offer to read each source after the sentence that
+ * links to it.
+ *
+ *   { kind: 'say', text, block }       block: the element to highlight
+ *   { kind: 'offer', ref, title, named } named: the sentence links to more than one source
+ */
+import { normalizeForSpeech, refFromHref, splitSentences } from './speechText.js';
+
+const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, blockquote';
+
+function textOffset(block, node) {
+  const range = document.createRange();
+  range.setStart(block, 0);
+  range.setEndBefore(node);
+  return range.toString().length;
+}
+
+/** "Genesis 12 — The Call to Avraham" → "Genesis 12" */
+function sourceTitle(label) {
+  return normalizeForSpeech(label.split(/\s[—–-]\s/)[0]);
+}
+
+export function speechScript(root) {
+  const leaves = [...root.querySelectorAll(BLOCKS)].filter((el) => !el.querySelector(BLOCKS));
+  const blocks = leaves.length ? leaves : [root];
+  const items = [];
+  for (const block of blocks) {
+    const text = block.textContent;
+    const links = [...block.querySelectorAll('a[href]')]
+      .map((a) => ({ ref: refFromHref(a.getAttribute('href')), title: sourceTitle(a.textContent), at: textOffset(block, a) }))
+      .filter((link) => link.ref);
+    const sentences = splitSentences(text);
+    sentences.forEach((sentence, i) => {
+      const spoken = normalizeForSpeech(sentence.text);
+      if (spoken) items.push({ kind: 'say', text: spoken, block });
+      const isLast = i === sentences.length - 1;
+      const inSentence = links.filter((l) => l.at >= sentence.start && (isLast || l.at < sentence.end));
+      for (const link of inSentence) {
+        items.push({ kind: 'offer', ref: link.ref, title: link.title, named: inSentence.length > 1 });
+      }
+    });
+  }
+  return items;
+}
