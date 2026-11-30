@@ -4,6 +4,8 @@ Served at ``https://chat.sefaria.org/mcp`` alongside the old standalone server o
 ``mcp.sefaria.org``, which keeps running unchanged until it is deprecated. See
 ``docs/plans/2026-10-18-mcp-consolidation.md``.
 
+Every path is also served with a trailing slash (``/mcp/``, ``/mcp/user/``, ...).
+
 - ``/mcp``  Streamable HTTP, stateless. No SSE: SSE clients stay on the old server.
 - ``/mcp/healthz``  liveness/readiness probe.
 - ``/.well-known/oauth-protected-resource/mcp``  only when ``SEFARIA_MCP_DISCOVERY=stub``.
@@ -31,6 +33,7 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -222,6 +225,25 @@ def build_admin_server(auth_settings: dict[str, str]) -> FastMCP:
     return mcp
 
 
+class StripTrailingSlash:
+    """Serve "/mcp/" and the like as "/mcp": clients paste either form of the URL.
+
+    Rewritten in place rather than redirected, because MCP clients do not reliably
+    follow a redirect on POST.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and len(path) > 1 and path.endswith("/"):
+            scope = {**scope, "path": path.rstrip("/") or "/"}
+            if scope.get("raw_path"):
+                scope["raw_path"] = scope["raw_path"].rstrip(b"/") or b"/"
+        await self.app(scope, receive, send)
+
+
 async def healthz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
@@ -300,6 +322,8 @@ def build_app(executor: SefariaToolExecutor | None = None) -> Starlette:
                 await stack.enter_async_context(sub_app.lifespan(app))
             yield
 
-    app = Starlette(routes=routes, lifespan=lifespan)
+    app = Starlette(
+        routes=routes, lifespan=lifespan, middleware=[Middleware(StripTrailingSlash)]
+    )
     app.router.redirect_slashes = False
     return app
