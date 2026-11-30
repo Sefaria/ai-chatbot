@@ -329,3 +329,16 @@ async def test_unknown_admin_tool_arguments_are_rejected_cleanly(executor, sefar
     assert result["result"]["isError"]
     assert "Invalid arguments for list_topic_prompts" in result["result"]["content"][0]["text"]
     assert not sefaria
+
+
+@pytest.mark.parametrize("path", ["/mcp/user/", "/mcp/admin/"])
+async def test_signed_in_endpoints_serve_trailing_slash(executor, path):
+    token = access_token() if path == "/mcp/user/" else admin_token()
+    async with http(executor) as client:
+        response, body = await rpc(client, "initialize", INIT, token=token, path=path)
+        metadata = await client.get(
+            f"/.well-known/oauth-protected-resource{path}", headers={"Host": "chat.test"}
+        )
+    assert response.status_code == 200
+    assert "serverInfo" in body["result"]
+    assert metadata.status_code == 200

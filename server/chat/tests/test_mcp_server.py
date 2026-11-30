@@ -350,12 +350,20 @@ async def test_no_sse_transport(executor):
         assert (await client.post("/messages/", json={})).status_code == 404
 
 
-async def test_mcp_does_not_redirect_trailing_slash(executor):
+async def test_mcp_serves_trailing_slash_without_redirect(executor):
+    """Users paste https://chat.sefaria.org/mcp/; clients don't reliably follow POST redirects."""
     async with http_client(executor) as client:
         r = await client.post(
             "/mcp/", json=INIT, headers={**MCP_HEADERS, "Host": "chat.sefaria.org"}
         )
-    assert r.status_code == 404
+    assert r.status_code == 200
+    assert "serverInfo" in r.text
+
+
+async def test_healthz_serves_trailing_slash(executor):
+    async with http_client(executor) as client:
+        r = await client.get("/mcp/healthz/")
+    assert r.status_code == 200
 
 
 async def test_healthz_is_unguarded(executor):
