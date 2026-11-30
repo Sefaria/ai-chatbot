@@ -322,8 +322,6 @@ def build_app(executor: SefariaToolExecutor | None = None) -> Starlette:
                 await stack.enter_async_context(sub_app.lifespan(app))
             yield
 
-    app = Starlette(
-        routes=routes, lifespan=lifespan, middleware=[Middleware(StripTrailingSlash)]
-    )
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(StripTrailingSlash)])
     app.router.redirect_slashes = False
     return app
