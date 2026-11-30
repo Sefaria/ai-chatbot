@@ -16,6 +16,7 @@ import asyncio
 import base64
 import html
 import json
+import logging
 import os
 import re
 from datetime import datetime
@@ -32,6 +33,8 @@ from .source_sheet_serializer import (
     prepare_source_sheet_sources,
     serialize_source_sheet_payload,
 )
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Base URL configuration — supports both public Sefaria and local k8s service
@@ -78,6 +81,86 @@ def _get_default_sefaria_base_url() -> str:
     """The current request's Sefaria when it has an allowed one (see
     chat/sefaria_base_url.py), else the deployment's."""
     return request_sefaria_base_url() or _get_configured_sefaria_base_url()
+
+
+_API_KEY_PATTERN = re.compile(r"[A-Za-z0-9_\-]{8,256}")
+_warned_bad_keys: set[str] = set()
+
+# x-api-key is sent only over https, and only to an exact host allowlist: the host of the
+# client's Sefaria API base URL plus its www/apex counterpart (when that host is in one of
+# _SEFARIA_DOMAINS), plus SEFARIA_API_KEY_EXTRA_HOSTS (comma-separated exact hostnames, e.g. an
+# in-cluster service). The base URL follows the request's allowed Sefaria (see
+# chat/sefaria_base_url.py), so the Hebrew and preprod sites get the key too. Other subdomains
+# get no key. A plain-http URL, or a redirect to one, never carries the key. Hosts in
+# MANUSCRIPT_IMAGE_HOSTS are never approved.
+_SEFARIA_DOMAINS = ("sefaria.org", "sefaria.org.il", "sefariapreprod.org", "sefariapreprod-il.org")
+
+
+def _read_api_key(env_var: str) -> str:
+    """Return the key in ``env_var``, or "" when unset, blank or malformed.
+
+    A key that is not a plain token (letters, digits, ``_``, ``-``; 8-256 characters) is
+    dropped with a constant warning, once per variable, so a stray CR/LF or space can never
+    reach a header. Never log the value.
+    """
+    key = os.environ.get(env_var, "").strip()
+    if not key or _API_KEY_PATTERN.fullmatch(key):
+        return key
+    if env_var not in _warned_bad_keys:
+        _warned_bad_keys.add(env_var)
+        logger.warning("%s is malformed; requests are sent without x-api-key", env_var)
+    return ""
+
+
+def _get_sefaria_api_key() -> str:
+    """The chatbot's key, from SEFARIA_API_KEY."""
+    return _read_api_key("SEFARIA_API_KEY")
+
+
+def _get_mcp_sefaria_api_key() -> str | None:
+    """The MCP server's key, from MCP_SEFARIA_API_KEY; None when there is none.
+
+    The chatbot never sends MCP_SEFARIA_API_KEY and the MCP process never sends SEFARIA_API_KEY.
+    """
+    return _read_api_key("MCP_SEFARIA_API_KEY") or None
+
+
+def _validated(key: str | None) -> str:
+    key = (key or "").strip()
+    return key if _API_KEY_PATTERN.fullmatch(key) else ""
+
+
+def _base_url_key_hosts(base_url: str) -> set[str]:
+    """The base URL's host and its www/apex counterpart; empty unless it is a Sefaria host.
+
+    A base URL outside _SEFARIA_DOMAINS (local, in-cluster, staging) gets the key only via
+    SEFARIA_API_KEY_EXTRA_HOSTS.
+    """
+    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    if not any(host == d or host.endswith("." + d) for d in _SEFARIA_DOMAINS):
+        return set()
+    apex = host[4:] if host.startswith("www.") else host
+    return {host, apex, "www." + apex}
+
+
+def _api_key_host_approved(url: httpx.URL, base_url: str) -> bool:
+    """https only, no userinfo, and the base URL's port (443 unless it names one)."""
+    if url.scheme != "https" or url.userinfo:
+        return False
+    if (url.port or 443) != (urlsplit(base_url).port or 443):
+        return False
+    host = (url.host or "").lower().rstrip(".")
+    if not host or host in MANUSCRIPT_IMAGE_HOSTS:
+        return False
+    extra = {
+        h.strip().lower().rstrip(".")
+        for h in os.environ.get("SEFARIA_API_KEY_EXTRA_HOSTS", "").split(",")
+        if h.strip()
+    }
+    return host in extra or host in _base_url_key_hosts(base_url)
+
+
+_UNSET: Any = object()
 
 
 # Mapping from Sefaria search filter paths to human-friendly dictionary names.
@@ -173,7 +256,14 @@ class SefariaClient:
     (e.g. asyncio.run in a new thread), a fresh client is created.
     """
 
-    def __init__(self, base_url: str | None = None, timeout: float = 30.0):
+    def __init__(
+        self,
+        base_url: str | None = None,
+        timeout: float = 30.0,
+        api_key: str | None = _UNSET,
+    ):
+        """``api_key`` defaults to SEFARIA_API_KEY; pass ``None`` to never send one (MCP)."""
+        self._api_key = _get_sefaria_api_key() if api_key is _UNSET else _validated(api_key)
         self.base_url = (base_url or _get_default_sefaria_base_url()).rstrip("/")
         self.timeout = timeout
         self._client: httpx.AsyncClient | None = None
@@ -199,6 +289,11 @@ class SefariaClient:
             self._client = None
             self._client_loop = None
 
+    async def _attach_api_key(self, request: httpx.Request) -> None:
+        request.headers.pop("x-api-key", None)
+        if self._api_key and _api_key_host_approved(request.url, self.base_url):
+            request.headers["x-api-key"] = self._api_key
+
     async def _get_client(self) -> httpx.AsyncClient:
         """Get an AsyncClient bound to the current event loop.
 
@@ -215,8 +310,12 @@ class SefariaClient:
             except Exception:
                 pass
 
+        # The key is attached per request, only for approved hosts. The hook runs again
+        # for every redirect hop and removes a header copied from the earlier request.
         self._client = httpx.AsyncClient(
-            timeout=self.timeout, headers={"User-Agent": _user_agent()}
+            timeout=self.timeout,
+            headers={"User-Agent": _user_agent()},
+            event_hooks={"request": [self._attach_api_key]},
         )
         self._client_loop = loop
         return self._client
@@ -370,29 +469,6 @@ class SefariaClient:
         if not isinstance(data, list):
             raise ValueError("Expected api/index to return a top-level list")
         return data
-
-    async def get_author_indexes(
-        self,
-        author_slug: str,
-        include_aggregations: bool = False,
-        include_descriptions: bool = False,
-    ) -> dict[str, Any]:
-        """Get authored works for a Sefaria author slug."""
-        encoded_slug = quote(author_slug)
-        params = {
-            "include_aggregations": "1" if include_aggregations else None,
-            "include_descriptions": "1" if include_descriptions else None,
-        }
-        try:
-            data = await self._get_json(f"api/authors/{encoded_slug}/indexes", params)
-            return self._optimize_author_indexes_response(data)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                return {
-                    "error": f"Author slug '{author_slug}' was not found.",
-                    "suggestion": "Use clarify_name_argument to find the correct author slug, then try get_author_indexes again.",
-                }
-            raise
 
     async def clarify_name_argument(
         self, name: str, limit: int | None = None, type_filter: str | None = None
@@ -1369,20 +1445,6 @@ class SefariaClient:
             return ""
         text = re.sub(r"<[^>]+>", " ", value)
         return re.sub(r"\s+", " ", html.unescape(text)).strip()
-
-    def _optimize_author_indexes_response(self, data: Any) -> dict[str, Any]:
-        """Preserve the main payload shape for now; placeholder for future trimming."""
-        if not isinstance(data, dict):
-            return data
-
-        essential_fields = {
-            "author",
-            "indexes",
-            "total",
-            "aggregations",
-        }
-
-        return {k: v for k, v in data.items() if k in essential_fields}
 
     def _format_search_results(
         self,
