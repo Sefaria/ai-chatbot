@@ -215,10 +215,13 @@ def _signed_in_auth(
 ) -> RemoteAuthProvider:
     """Checks access tokens issued by mcp_auth for this one resource, which must carry ``scope``.
 
-    The resource's optional scopes (``assets`` on /mcp/user) are advertised too, so clients ask
-    for them; tools that need one check it themselves (``SefariaTool.required_scopes``).
+    The resource's optional scopes (``assets`` on /mcp/user) are advertised too, and the 401
+    challenge asks for them: MCP clients such as Claude request exactly the challenge's scope, so
+    one listed only in the metadata never reaches the token. Tokens still need only ``scope``;
+    tools that need an optional one check it themselves (``SefariaTool.required_scopes``).
     """
     parts = urlsplit(resource)
+    offered = list(access_tokens.RESOURCE_SCOPES[scope])
     verifier = JWTVerifier(
         public_key=auth_settings["signing_key"],
         algorithm=access_tokens.ALGORITHM,
@@ -230,7 +233,8 @@ def _signed_in_auth(
         token_verifier=verifier,
         authorization_servers=[auth_settings["issuer"]],
         base_url=f"{parts.scheme}://{parts.netloc}",
-        scopes_supported=list(access_tokens.RESOURCE_SCOPES[scope]),
+        scopes_supported=offered,
+        challenge_scopes=offered,
         resource_name=name,
     )
 

@@ -147,10 +147,12 @@ async def test_unauthenticated_requests_get_the_oauth_challenge(executor):
     assert (
         f'resource_metadata="{ISSUER}/.well-known/oauth-protected-resource/mcp/user"' in challenge
     )
-    assert 'scope="sheets"' in challenge
+    # The challenge asks for the optional `assets` scope too: Claude requests exactly the
+    # challenge's scope, so without it no token would carry `assets` and save_asset stays hidden.
+    assert 'scope="sheets assets"' in challenge
     assert metadata.json()["resource"] == RESOURCE
     assert metadata.json()["authorization_servers"] == [ISSUER]
-    # The optional `assets` scope is advertised so clients ask for it; only `sheets` is required.
+    # Only `sheets` is required of a token; `assets` is optional.
     assert metadata.json()["scopes_supported"] == ["sheets", "assets"]
 
 
