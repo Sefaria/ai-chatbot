@@ -23,6 +23,9 @@
  * Options:
  * - longAnswers: answers taller than the message list, for scrolling checks.
  *   The last paragraph of answer n is `End of answer n.`
+ * - answer: (n) => the markdown/HTML of answer n, in place of `Answer n.`
+ * - streamed: send each answer as `partial` text deltas before the final message, like
+ *   the real server.
  */
 
 import { getFreeAnswerLimit } from './freeAnswerLimit.js';
@@ -31,9 +34,9 @@ const LONG_ANSWER_PARAGRAPHS = 30;
 
 /**
  * @param {import('@playwright/test').BrowserContext} context
- * @param {{ longAnswers?: boolean }} [options]
+ * @param {{ longAnswers?: boolean, failedClaims?: number, answer?: (n: number) => string, streamed?: boolean }} [options]
  */
-export async function mockChatServer(context, { longAnswers = false, failedClaims = 0 } = {}) {
+export async function mockChatServer(context, { longAnswers = false, failedClaims = 0, answer: customAnswer = null, streamed = false } = {}) {
   // failedClaims: how many claims fail (500) before claims work again.
   let claimsToFail = failedClaims;
   const limit = getFreeAnswerLimit();
@@ -42,6 +45,9 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
   const sessions = new Map();
 
   function answerText(n) {
+    if (customAnswer) {
+      return customAnswer(n);
+    }
     if (!longAnswers) {
       return `Answer ${n}.`;
     }
@@ -119,8 +125,17 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
     return route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
-      body: sseEvent('progress', { type: 'status', text: 'Thinking...' }) + sseEvent('message', message),
+      body: sseEvent('progress', { type: 'status', text: 'Thinking...' })
+        + (streamed ? partials(message.markdown) : '')
+        + sseEvent('message', message),
     });
+  }
+
+  // The answer as text deltas of a few characters, then content_done, as the server streams it.
+  function partials(text) {
+    const chunks = text.match(/[\s\S]{1,7}/g) || [];
+    return chunks.map((chunk) => sseEvent('partial', { text: chunk })).join('')
+      + sseEvent('progress', { type: 'content_done' });
   }
 
   function claim(route, body) {
