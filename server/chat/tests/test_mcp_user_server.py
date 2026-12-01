@@ -209,6 +209,38 @@ async def test_sheet_tools_send_a_fresh_mcp_token_for_the_signed_in_user(executo
     )
 
 
+async def test_signed_in_tools_never_send_the_sefaria_api_key(executor, sefaria, monkeypatch):
+    monkeypatch.delenv("MCP_SEFARIA_API_KEY", raising=False)
+    monkeypatch.setenv("SEFARIA_API_KEY", "sfr_test_fake_key")
+    async with http(executor) as client:
+        await rpc(
+            client,
+            "tools/call",
+            {"name": "search_user_source_sheets", "arguments": {}},
+            token=access_token(user_id=42),
+        )
+    assert sefaria
+    for request in sefaria:
+        assert "x-api-key" not in request.headers
+        assert "sfr_test_fake_key" not in str(request.headers)
+
+
+async def test_user_tool_sends_mcp_key(executor, sefaria, monkeypatch):
+    monkeypatch.setenv("SEFARIA_API_KEY", "sfr_lakey456")
+    monkeypatch.setenv("MCP_SEFARIA_API_KEY", "sfr_mcpkey123")
+    async with http(executor) as client:
+        await rpc(
+            client,
+            "tools/call",
+            {"name": "search_user_source_sheets", "arguments": {}},
+            token=access_token(user_id=42),
+        )
+    assert sefaria
+    for request in sefaria:
+        assert request.headers["x-api-key"] == "sfr_mcpkey123"
+        assert "sfr_lakey456" not in str(request.headers)
+
+
 async def test_concurrent_users_never_share_a_session(executor, sefaria):
     async with http(executor) as client:
         await asyncio.gather(
@@ -329,3 +361,16 @@ async def test_unknown_admin_tool_arguments_are_rejected_cleanly(executor, sefar
     assert result["result"]["isError"]
     assert "Invalid arguments for list_topic_prompts" in result["result"]["content"][0]["text"]
     assert not sefaria
+
+
+@pytest.mark.parametrize("path", ["/mcp/user/", "/mcp/admin/"])
+async def test_signed_in_endpoints_serve_trailing_slash(executor, path):
+    token = access_token() if path == "/mcp/user/" else admin_token()
+    async with http(executor) as client:
+        response, body = await rpc(client, "initialize", INIT, token=token, path=path)
+        metadata = await client.get(
+            f"/.well-known/oauth-protected-resource{path}", headers={"Host": "chat.test"}
+        )
+    assert response.status_code == 200
+    assert "serverInfo" in body["result"]
+    assert metadata.status_code == 200
