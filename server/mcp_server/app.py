@@ -4,6 +4,8 @@ Served at ``https://chat.sefaria.org/mcp`` alongside the old standalone server o
 ``mcp.sefaria.org``, which keeps running unchanged until it is deprecated. See
 ``docs/plans/2026-10-18-mcp-consolidation.md``.
 
+Every path is also served with a trailing slash (``/mcp/``, ``/mcp/user/``, ...).
+
 - ``/mcp``  Streamable HTTP, stateless. No SSE: SSE clients stay on the old server.
 - ``/mcp/healthz``  liveness/readiness probe.
 - ``/.well-known/oauth-protected-resource/mcp``  only when ``SEFARIA_MCP_DISCOVERY=stub``.
@@ -33,11 +35,13 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.transforms import ResourcesAsTools
 from fastmcp.skills.provider import SkillCatalogProvider
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import skills_catalog
+from chat.V2.agent.sefaria_client import SefariaClient, _get_mcp_sefaria_api_key
 from chat.V2.agent.tool_executor import SefariaToolExecutor
 from chat.V2.agent.tool_schemas import get_tools_for_surface
 from mcp_auth import access_tokens
@@ -171,6 +175,11 @@ def port() -> int:
     return _env_int("SEFARIA_MCP_PORT", DEFAULT_PORT)
 
 
+def build_mcp_executor() -> SefariaToolExecutor:
+    """The executor for the MCP process. Its client sends MCP_SEFARIA_API_KEY, never SEFARIA_API_KEY."""
+    return SefariaToolExecutor(client=SefariaClient(api_key=_get_mcp_sefaria_api_key()))
+
+
 def _add_skills(mcp: FastMCP, catalog: skills_catalog.Catalog | None = None) -> None:
     """Serve the authorized skills over the MCP Skills extension (SEP-2640).
 
@@ -192,7 +201,7 @@ def build_server(
     executor: SefariaToolExecutor | None = None, catalog: skills_catalog.Catalog | None = None
 ) -> FastMCP:
     """Build the FastMCP server with every tool marked for the MCP surface, and the skills."""
-    executor = executor or SefariaToolExecutor()
+    executor = executor or build_mcp_executor()
     mcp = FastMCP(SERVER_NAME, version=server_version(), instructions=SKILLS_INSTRUCTIONS)
 
     for schema in get_tools_for_surface(SURFACE):
@@ -270,6 +279,25 @@ def build_admin_server(auth_settings: dict[str, str]) -> FastMCP:
     return mcp
 
 
+class StripTrailingSlash:
+    """Serve "/mcp/" and the like as "/mcp": clients paste either form of the URL.
+
+    Rewritten in place rather than redirected, because MCP clients do not reliably
+    follow a redirect on POST.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and len(path) > 1 and path.endswith("/"):
+            scope = {**scope, "path": path.rstrip("/") or "/"}
+            if scope.get("raw_path"):
+                scope["raw_path"] = scope["raw_path"].rstrip(b"/") or b"/"
+        await self.app(scope, receive, send)
+
+
 async def healthz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
@@ -299,7 +327,7 @@ def build_app(executor: SefariaToolExecutor | None = None) -> Starlette:
             _env_list("SEFARIA_MCP_ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS) if protect else None
         ),
     }
-    executor = executor or SefariaToolExecutor()
+    executor = executor or build_mcp_executor()
     mcp_app = build_server(executor).http_app(path=HTTP_PATH, **transport_options)
     sub_apps = [mcp_app]
 
@@ -348,6 +376,6 @@ def build_app(executor: SefariaToolExecutor | None = None) -> Starlette:
                 await stack.enter_async_context(sub_app.lifespan(app))
             yield
 
-    app = Starlette(routes=routes, lifespan=lifespan)
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(StripTrailingSlash)])
     app.router.redirect_slashes = False
     return app

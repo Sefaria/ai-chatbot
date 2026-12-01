@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator
 from mcp.types import TextContent, ToolAnnotations
 
 from chat.V2.agent.contracts import MessageContext
-from chat.V2.agent.sefaria_client import SefariaClient
+from chat.V2.agent.sefaria_client import SefariaClient, _get_mcp_sefaria_api_key
 from chat.V2.agent.tool_executor import SefariaToolExecutor
 from mcp_auth import sefaria_tokens
 
@@ -153,7 +153,8 @@ class UserSefariaTool(SefariaTool):
                 "and approve saving to your Sefaria account."
             )
 
-        client = SefariaClient()
+        # The MCP process sends only MCP_SEFARIA_API_KEY, never SEFARIA_API_KEY.
+        client = SefariaClient(api_key=_get_mcp_sefaria_api_key())
         executor = SefariaToolExecutor(client=client)
         executor.set_message_context(
             MessageContext(
