@@ -52,3 +52,23 @@ class FindingRef(models.Model):
 
     def __str__(self):
         return f"{self.segment_ref} ({self.role})"
+
+
+class UserSkill(models.Model):
+    """A skill a signed-in user saved with ``save_skill``: unpublished until staff publish it.
+
+    Its findings are recorded like any other, but stay out of public lists, search and the
+    reader sidebar (those show only skills in the catalog). Publishing means adding the skill to
+    the catalog by pull request, after which its findings show without any change here.
+    """
+
+    name = models.SlugField(max_length=64, unique=True)
+    sefaria_user_id = models.IntegerField(db_index=True)
+    description = models.CharField(max_length=1024)
+    skill_md = models.TextField()
+    version = models.PositiveIntegerField(default=1)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} (user {self.sefaria_user_id}, unpublished)"

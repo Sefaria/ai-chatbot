@@ -106,7 +106,7 @@ def test_an_mcp_access_token_is_not_a_write_token(client, sheets):
 @pytest.mark.parametrize(
     "overrides, status, message",
     [
-        ({"skill": "nope"}, 403, "not authorized"),
+        ({"skill": "nope"}, 403, "Unknown skill"),
         ({"title": ""}, 400, "`title` is required"),
         ({"title": "x" * 161}, 400, "at most 160"),
         ({"conclusion": None}, 400, "`conclusion` is required"),
