@@ -1,0 +1,22 @@
+{% extends "findings/base.html" %}
+{% load findings_tags %}
+{% block title %}{{ s.name }} (unpublished){% endblock %}
+{% block description %}{{ s.description }}{% endblock %}
+{% block content %}
+<nav class="crumbs" aria-label="Breadcrumb"><a href="{% url 'findings:home' %}">Findings</a> <span aria-hidden="true">›</span> Unpublished skill</nav>
+<header class="page-head">
+  <p class="unpublished-banner"><strong>Unpublished.</strong> A learner saved this skill; Sefaria has not reviewed or published it. Its findings are not listed or shown beside the text. Anyone with this link can open it.</p>
+  <h1><code class="h-code">{{ s.name }}</code></h1>
+  <p class="lede">{{ s.description }}</p>
+  <p class="muted">Version {{ s.version }} · updated {{ s.updated|date:"j F Y" }}</p>
+</header>
+
+<details class="instructions">
+  <summary>Read the skill's instructions</summary>
+  <div class="prose">{{ s.skill_md|markdown }}</div>
+</details>
+<section aria-labelledby="list-h">
+  <h2 id="list-h">Findings made with this skill</h2>
+  {% include "findings/_list.html" %}
+</section>
+{% endblock %}
