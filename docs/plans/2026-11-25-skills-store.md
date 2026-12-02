@@ -417,6 +417,17 @@ instead of through the public host; a CODEOWNERS rule so only staff change
    `/mcp/user`) and `save_asset`. [ ] Live check: needs Sefaria's MCP route to
    `/api/social/token` deployed and Social's save route (spec 060) built.
 
+6. **Users' own skills, unpublished** (branch `feat/user-skills-unpublished`, off
+   `feat/mcp-linked-assets`). [x] `save_skill` on `/mcp/user` stores a SKILL.md the user wrote
+   as a `UserSkill` they own (`POST /api/skills`, same write token as findings). [x]
+   `save_finding` accepts a published skill or the caller's own saved skill. [x] Findings of an
+   unpublished skill are recorded with their sheet but are not listed, searched or shown in the
+   sidebar (`visible()` is unchanged: catalog skills only); they open by link at
+   `/findings/<id>/`, and the skill at `/findings/skills/<name>/`, both marked unpublished and
+   `noindex`. [x] The server instructions name `save_skill`, so a client that wrote its own
+   method saves it before saving findings. [ ] Publishing stays a pull request to the catalog;
+   once a skill of the same name is authorized there, its findings show with no data change.
+
 ### Decisions made while building
 
 | Decision | Why |
@@ -440,6 +451,9 @@ instead of through the public host; a CODEOWNERS rule so only staff change
 | The linked-asset shim ships as `references/shim.js`, not a fenced block in Markdown. | The model copies it verbatim; a real `.js` file is checked by `node --check` and run against a fake reader in the tests. The exception is narrow: system skills only, `references/` only, and the link and tool-name checks still apply. Nothing on the server or the host runs it. |
 | `assets` is an optional second scope on `/mcp/user`, not a new resource. | Sheets and assets are both "act as me"; one connector, one consent screen. Clients that ask for no scope get both; old `sheets`-only grants keep working without `save_asset` until the user reconnects. |
 | Re-saving a finding brings it back if sync hid it (sheet deleted or changed owner), never if staff hid it. | |
+| A user's own skill is a database row, never served over `skills/list`. | The catalog stays files with stable digests; the user already has the skill in their client. |
+| Unpublished findings open by link (like unlisted sheets), but a finding whose *catalog* skill was withdrawn stays closed. | Withdrawal is a takedown; an unpublished skill is not. |
+| User skill names are global and may not reuse a catalog name; at most 50 per user. | A finding records its skill by name, so one name must mean one skill. |
 
 ## Open questions
 
