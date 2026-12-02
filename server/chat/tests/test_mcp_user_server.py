@@ -122,6 +122,7 @@ SHEET_TOOLS = {
     "get_source_sheet",
     "create_source_sheet",
     "update_source_sheet",
+    "save_skill",
     "save_finding",
 }
 # Served on /mcp/user only to a sign-in that granted the `assets` scope.
