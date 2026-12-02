@@ -304,8 +304,10 @@ def _queue_personalization_job(
     actor, user_id: str, *, plain: bool, first_in_session: bool, response_message
 ) -> None:
     """After a saved, successful reply on a personalized-eligible turn, queue at most one Profile
-    job: `new_chat` for the first message of a new session, else `every_message` when the user's
-    testing switch is on. Never raises and never waits."""
+    job: `every_message` when the user's testing switch is on (a tester's own choice, so it works
+    with live triggers off), else `new_chat` for the first message of a new session, only when
+    `PERSONALIZATION_LIVE_TRIGGERS` is on (default off: the nightly update and Run Now build the
+    Profile). Never raises and never waits."""
     try:
         if (
             plain
@@ -314,10 +316,10 @@ def _queue_personalization_job(
             or not personalization_gate.enabled_for(user_id)
         ):
             return
-        if first_in_session:
+        if personalization_runtime.update_every_message(user_id):
+            trigger = personalization_runtime.EVERY_MESSAGE
+        elif first_in_session and settings.PERSONALIZATION_LIVE_TRIGGERS:
             trigger = "new_chat"
-        elif personalization_runtime.update_every_message(user_id):
-            trigger = "every_message"
         else:
             return
         personalization_runtime.queue_job(user_id, trigger)

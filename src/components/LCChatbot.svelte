@@ -3,7 +3,7 @@
 <script>
   import { designSystemCss, fetchPreviewCss } from '../lib/designSystem.js';
   import { waitForTurn } from '../lib/turnOutcome.js';
-  import { hideProfileUsed, isProfileUsedLine } from '../lib/profileUsed.js';
+  import { hideProfileUsed, isProfileUsedLine, chatIsPersonalized as hasPersonalizedAnswer } from '../lib/profileUsed.js';
   import { settingsHref } from '../lib/settingsLink.js';
   import { resyncPlayback } from '../lib/playbackSync.js';
   import { withStoppedTurns } from '../lib/stoppedTurns.js';
@@ -384,16 +384,28 @@
   // Manage closes it for good. Left alone, it stays up and comes back with the first personalized answer of the
   // next chat. Kept in this browser for now (an account setting later).
   let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
-  let chatIsPersonalized = $derived(messages.some((m) => m.role === 'assistant'
-    && (m.personalizationNotice === true || (typeof m.profileUsed === 'string' && m.profileUsed.startsWith('From your profile')))));
+  let chatIsPersonalized = $derived(hasPersonalizedAnswer(messages));
   let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed);
-  // The toast floats over the bottom of the list, and the list gains room under its last message. If the reader was at
-  // the bottom when it appears, keep them there, so the end of the conversation isn't left under the toast.
+  // The toast is a layout block below the message list: when it mounts it shrinks the list. A reader at the
+  // end of the answer stays there (measured before the DOM changes, scrolled after).
+  // A new non-streamed answer is the exception: the response handler sets toastLeavesScroll, and its
+  // scrollToResponseStart() decides where the reader lands.
+  let toastKeepsEnd = false;
+  let toastWasShown = false;
+  let toastLeavesScroll = false;
+  $effect.pre(() => {
+    const shown = showPersonalizationToast;
+    if (shown && !toastWasShown && messageListRef && !toastLeavesScroll) {
+      toastKeepsEnd = messageListRef.scrollHeight - messageListRef.scrollTop - messageListRef.clientHeight < 80;
+    }
+    toastWasShown = shown;
+    toastLeavesScroll = false;
+  });
   $effect(() => {
-    if (!showPersonalizationToast || !messageListRef) return;
-    const el = messageListRef;
-    const wasAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
-    if (wasAtBottom) tick().then(() => { el.scrollTop = el.scrollHeight; });
+    if (showPersonalizationToast && toastKeepsEnd) {
+      toastKeepsEnd = false;
+      scrollToBottom({ instant: true });
+    }
   });
   // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
   // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
@@ -417,7 +429,8 @@
   function dismissPersonalizationToast({ focusInput = true } = {}) {
     personalizationToastDismissed = true;
     setStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, true);
-    if (focusInput) inputRef?.focus();
+    // On phones focusing the text box would open the keyboard over the answer: the panel takes focus instead
+    if (focusInput) isFullscreen ? panelRef?.focus({ preventScroll: true }) : inputRef?.focus();
   }
   // Feedback modal state
   let showFeedbackModal = $state(false);
@@ -523,6 +536,8 @@
     clearLoggedInChatWhenLoggedOut(!!userId);
     // Logged out after a logged-in user hid the Ask button: that cleared it, so show it again
     if (untrack(() => hideLauncherAttr) == null) launcherHidden = getStorage(STORAGE_KEYS.HIDE_LAUNCHER, false);
+    // Logout cleared the toast's dismissal too: the next user on this browser sees it again
+    personalizationToastDismissed = !!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false);
     const { sessionId: sid, isNew } = getOrCreateSession(false, !!userId);
     sessionId = sid;
     isNewSession = isNew;
@@ -1909,7 +1924,10 @@
 
       const completedMessages = [...sentMessages, ...narrationMessages, assistantMessage];
       if (sessionId === sendingSessionId) {
+        toastLeavesScroll = !didStream;
         messages = completedMessages;
+        // The flag is for this update only (the toast may not appear with this answer)
+        tick().then(() => (toastLeavesScroll = false));
         saveMessagesToStorage();
         // A streamed answer is already in view; jumping to its start would be jarring.
         if (!didStream) scrollToResponseStart();
@@ -2282,11 +2300,6 @@
 
     const href = anchor.getAttribute('href');
     if (!href) return;
-
-    // The personalization notice's links go to Sefaria's settings pages, which are server-rendered,
-    // not routes of the host's React app: the host's in-app router ignores them, so the browser
-    // follows the href (same tab), like the menu item.
-    if (anchor.closest('.personalization-notice')) return;
 
     e.preventDefault();
 
@@ -3171,21 +3184,24 @@
       {#if stopErrors[sessionId]}
         <p class="stop-error" role="alert">{$_('assistant.stop.error')}</p>
       {/if}
-      {#if showPersonalizationToast && !loginRequired}
-        <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
-             its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
-        <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
-        <div class="p13n-toast" role="status" data-testid="personalization-toast"
-          transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
-          <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
-          <a class="p13n-toast-action" href={settingsHref('personalization')} onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.configure')}</a>
-          <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss_aria')}
-            onclick={() => dismissPersonalizationToast()}>
-            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          </button>
-        </div>
-        </div>
-      {/if}
+      <!-- Live region: always present (empty), so a screen reader announces the toast inserted into it -->
+      <div role="status" data-testid="personalization-live-region">
+        {#if showPersonalizationToast && !loginRequired}
+          <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
+               its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
+          <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
+            <div class="p13n-toast" data-testid="personalization-toast"
+              transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
+              <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
+              <a class="p13n-toast-action" href={settingsHref('personalization')} onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.configure')}</a>
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss_aria')}
+                onclick={() => dismissPersonalizationToast()}>
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
       <!-- Input Footer -->
       {#if loginRequired}
         <!-- The free answers are used up: the login prompt replaces the text box.
