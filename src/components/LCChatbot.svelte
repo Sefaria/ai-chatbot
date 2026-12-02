@@ -3208,8 +3208,9 @@
             <div class="p13n-toast" data-testid="personalization-toast"
               transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
               <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
-              <a class="p13n-toast-action" href={settingsHref('personalization')} onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.configure')}</a>
-              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss_aria')}
+              <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
+                onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.manage.link')}</a>
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')}
                 onclick={() => dismissPersonalizationToast()}>
                 <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
               </button>
