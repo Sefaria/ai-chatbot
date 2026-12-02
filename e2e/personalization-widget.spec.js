@@ -15,11 +15,11 @@ async function signedIn(page, context, personalization) {
   return assistant;
 }
 
-test('the toast reads "Responses are personalized." and its Manage link carries from=', async ({ page, context }) => {
+test('the toast reads "Answers are personalized." and its Manage link carries from=', async ({ page, context }) => {
   const assistant = await signedIn(page, context, { noticeOnAnswers: [1] });
   await assistant.ask('What is a mitzvah?');
   const toast = assistant.toast;
-  await expect(toast).toContainText('Responses are personalized.');
+  await expect(toast).toContainText('Answers are personalized.');
   const manage = toast.getByRole('link', { name: 'Manage' });
   await expect(manage).toHaveAttribute('href', /^\/settings\/library-assistant\?from=.+#personalization$/);
 });

@@ -39,7 +39,7 @@
   import TopicAppetizer from './TopicAppetizer.svelte';
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
-  import { setLocale, _, getThinkingMessageKeys } from '../i18n/index.js';
+  import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
   const DEFAULT_MAX_PROMPTS = 100;
@@ -50,7 +50,9 @@
   const THINKING_MESSAGE_MIN_MS = 4500;
   const THINKING_MESSAGE_MAX_MS = 6500;
   const THINKING_MESSAGE_FADE_MS = 600;
-  const THINKING_MESSAGE_KEYS = getThinkingMessageKeys();
+  // Hanukkah: the dreidel replaces the ✦ and the thinking lines switch to the Hanukkah set.
+  // Set to false after Hanukkah 2026.
+  const HANUKKAH_ON = true;
   // The release version of the deployed chatbot, used to tag analytics events with the build that produced them.
   // CI passes the version into the Docker build, and Vite bakes it in at build time.
   // In local dev there is no version, so fall back to null and gtag omits the field instead of sending an empty value.
@@ -250,6 +252,7 @@
 
   let thinkingMessageKey = $state('assistant.loading.initial');
   let thinkingMessageIndex = $state(-1);
+  let thinkingMessageKeys = []; // filled by startThinkingMessages()
   let isThinkingMessageFading = $state(false);
   let thinkingMessageTimeout = null;
   let thinkingMessageFadeTimeout = null;
@@ -406,6 +409,24 @@
       toastKeepsEnd = false;
       scrollToBottom({ instant: true });
     }
+  });
+  // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
+  // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
+  let listScrollbarWidth = $state(0);
+  $effect(() => {
+    if (!showPersonalizationToast || !messageListRef) return;
+    const el = messageListRef;
+    const measure = () => { listScrollbarWidth = el.offsetWidth - el.clientWidth; };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    const mutations = new MutationObserver(() => {
+      measure();
+      for (const child of el.children) observer.observe(child);
+    });
+    mutations.observe(el, { childList: true });
+    return () => { observer.disconnect(); mutations.disconnect(); };
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -830,9 +851,9 @@
   function scheduleNextThinkingMessage() {
     clearThinkingMessageTimer();
     thinkingMessageTimeout = setTimeout(() => {
-      if (thinkingMessageIndex < THINKING_MESSAGE_KEYS.length - 1) {
+      if (thinkingMessageIndex < thinkingMessageKeys.length - 1) {
         const nextIndex = thinkingMessageIndex + 1;
-        fadeToThinkingMessage(THINKING_MESSAGE_KEYS[nextIndex], nextIndex, true);
+        fadeToThinkingMessage(thinkingMessageKeys[nextIndex], nextIndex, true);
       } else {
         fadeToThinkingMessage('assistant.thinking.final');
       }
@@ -841,6 +862,7 @@
 
   function startThinkingMessages() {
     clearThinkingMessageTimers();
+    thinkingMessageKeys = getThinkingMessageKeys({ hanukkah: HANUKKAH_ON, lang: interfaceLang });
     thinkingMessageKey = 'assistant.loading.initial';
     thinkingMessageIndex = -1;
     isThinkingMessageFading = false;
@@ -2967,6 +2989,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        class:has-p13n-toast={showPersonalizationToast && !loginRequired}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -3137,9 +3160,20 @@
               {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone)}
                 <div class="lc-thinking-block" class:is-writing={!!streamingMarkdown} class:is-paused={toolWaitActive}>
                   <div class="lc-thinking-step">
-                    <span class="lc-thinking-glyph" aria-hidden="true">✦</span>
+                    {#if HANUKKAH_ON}
+                      <span class="lc-thinking-glyph lc-dreidel" aria-hidden="true">
+                        <svg viewBox="0 0 40 56" width="11.43" height="16" focusable="false">
+                          <g class="lc-dreidel-tilt">
+                            <rect x="17" y="1" width="6" height="12" rx="2.5" />
+                            <path class="lc-dreidel-body" d="M5,12 H35 V33 L20,53 L5,33 Z" />
+                          </g>
+                        </svg>
+                      </span>
+                    {:else}
+                      <span class="lc-thinking-glyph" aria-hidden="true">✦</span>
+                    {/if}
                     <span class="lc-thinking-label-wrap" class:is-fading={isThinkingMessageFading}>
-                      <span class="lc-thinking-label lc-thinking-label-base">{$_(thinkingMessageKey)}</span>
+                      <span class="lc-thinking-label lc-thinking-label-base">{$_(getThinkingLabelKey(thinkingMessageKey, { hanukkah: HANUKKAH_ON, lang: interfaceLang }))}</span>
                     </span>
                   </div>
                 </div>
@@ -3167,16 +3201,20 @@
       {/if}
       <!-- Live region: always present (empty), so a screen reader announces the toast inserted into it -->
       <div role="status" data-testid="personalization-live-region">
-        {#if showPersonalizationToast}
-          <!-- Personalization toast: sits on the text box, dismissable (see showPersonalizationToast) -->
-          <div class="p13n-toast" data-testid="personalization-toast"
-            transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
-            <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
-            <a class="p13n-toast-action" href={settingsHref('personalization')} onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.configure')}</a>
-            <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss_aria')}
-              onclick={() => dismissPersonalizationToast()}>
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
+        {#if showPersonalizationToast && !loginRequired}
+          <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
+               its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
+          <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
+            <div class="p13n-toast" data-testid="personalization-toast"
+              transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
+              <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
+              <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
+                onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.manage.link')}</a>
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')}
+                onclick={() => dismissPersonalizationToast()}>
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </button>
+            </div>
           </div>
         {/if}
       </div>
@@ -4814,6 +4852,38 @@
   .lc-thinking-glyph {
     flex-shrink: 0;
   }
+  /* Hanukkah: a dreidel in the star's gray spins in place of the ✦. The body squashes
+     to |cos θ| (min .12) at ~5.5 rad/s around its top centre, with a slow tilt wobble. */
+  .lc-dreidel {
+    display: inline-flex;
+    align-items: center;
+  }
+  .lc-dreidel svg {
+    display: block;
+    overflow: visible;
+    fill: currentColor;
+  }
+  .lc-dreidel-tilt {
+    transform-origin: 20px 54px;
+    animation: lc-dreidel-wobble 1.14s ease-in-out infinite alternate;
+  }
+  .lc-dreidel-body {
+    transform-origin: 20px 0;
+    animation: lc-dreidel-spin 0.57s linear infinite;
+  }
+  @keyframes lc-dreidel-spin {
+    0%, 100% { transform: scaleX(1); }
+    10%, 90% { transform: scaleX(0.951); }
+    20%, 80% { transform: scaleX(0.809); }
+    30%, 70% { transform: scaleX(0.588); }
+    40%, 60% { transform: scaleX(0.309); }
+    45%, 55% { transform: scaleX(0.156); }
+    50% { transform: scaleX(0.12); }
+  }
+  @keyframes lc-dreidel-wobble {
+    from { transform: rotate(-7deg); }
+    to { transform: rotate(7deg); }
+  }
   .lc-thinking-label-wrap {
     position: relative;
     display: inline-flex;
@@ -4865,6 +4935,10 @@
   @media (prefers-reduced-motion: reduce) {
     .lc-thinking-label-wrap {
       transition: none;
+    }
+    .lc-dreidel-tilt,
+    .lc-dreidel-body {
+      animation: none;
     }
     .lc-thinking-label-base {
       animation: none;
@@ -5209,12 +5283,37 @@
 
   /* Personalization toast: a white card resting on the text box. Tokens from @sefaria/design-system;
      the shadow and corner radius have no semantic token yet. */
+  /* A zero-height anchor between the message list and the text box: the toast hangs above it, over the list. */
+  .p13n-toast-anchor {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  /* Room under the last message, so it can scroll clear of the toast (toast height plus its gap). */
+  .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + 50px);
+  }
+
+  .mode-fullscreen .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + 62px);
+  }
+
   .p13n-toast {
     /* One line: text, action, Dismiss. In a too-narrow panel the text wraps, the buttons stay put. */
+    position: absolute;
+    bottom: var(--spacing-small);
+    /* The scrollbar's side of the list (the end side, in both directions) gives up its width */
+    inset-inline: 0 var(--p13n-scrollbar, 0px);
     display: flex;
     align-items: center;
     column-gap: var(--spacing-xsmall);
-    margin: 0 var(--spacing-medium) var(--spacing-small);
+    /* Desktop: 12px from the conversation's edges (the scrollbar's width is left free above) and 12px inside on both
+       sides, so the toast reads roomy rather than the gaps around it (Penina, 2026-11-29). Inside, the space after
+       the ✕ icon is the button's own 8px (32px - 16px icon) / 2 plus 4px of padding, matching the 12px before the
+       text. Manage has no side padding, so "Answers are personalized." stays on one line in the 300px panel even
+       beside a 15px scrollbar. Phones: below. */
+    margin: 0 var(--spacing-medium);
     padding-block: var(--spacing-xsmall);
     padding-inline: var(--spacing-medium) var(--spacing-xsmall);
     background: var(--surface-page);
@@ -5239,7 +5338,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 32px;
-    padding: 0 var(--spacing-xsmall);
+    padding: 0;
     color: var(--text-link);
     font-weight: 600;
     text-decoration: underline;
@@ -5287,6 +5386,13 @@
   .mode-fullscreen .p13n-toast-close {
     width: 44px;
     height: 44px;
+  }
+
+  /* Phones: 16px from the screen's edges. The ✕ button is 44px, so its icon sits 14px in with no padding after it;
+     the text starts 14px in to match. */
+  .mode-fullscreen .p13n-toast {
+    margin: 0 var(--spacing-large);
+    padding-inline: calc((44px - 16px) / 2) 0;
   }
 
   /* The two answers stack (Personalized, then Plain) and sit side by side only when the panel,
