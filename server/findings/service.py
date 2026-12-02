@@ -4,12 +4,17 @@ Trust works like this. Who saved a finding comes from a write token only our MCP
 mint. Which passages it touches comes from Sefaria, read from the user's own sheet, never from
 the request. Whether it is shown depends on the catalog: only findings of skills that are
 authorized now, and not hidden by staff, are public.
+
+A signed-in user may also save a skill of their own (``save_skill``). It is unpublished: its
+findings are recorded and reachable by link, but not listed, searched or shown beside the text
+until staff publish the skill by adding it to the catalog.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -23,7 +28,7 @@ from chat.V2.agent.sefaria_client import SefariaClient
 from mcp_auth import sefaria_tokens
 
 from . import refs
-from .models import Finding, FindingRef
+from .models import Finding, FindingRef, UserSkill
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +63,21 @@ def catalog() -> skills_catalog.Catalog:
 def visible() -> QuerySet[Finding]:
     """Findings the public can see: not hidden, and their skill is authorized now."""
     return Finding.objects.filter(hidden=False, skill__in=catalog().served_names())
+
+
+def reachable() -> QuerySet[Finding]:
+    """Findings that open by link: the public ones, and those of a user's unpublished skill.
+
+    A finding whose catalog skill was withdrawn stays closed: withdrawal is a takedown.
+    """
+    own = UserSkill.objects.exclude(name__in=catalog().skills).values("name")
+    return Finding.objects.filter(hidden=False).filter(
+        Q(skill__in=catalog().served_names()) | Q(skill__in=own)
+    )
+
+
+def is_published(skill_name: str) -> bool:
+    return skill_name in catalog().served_names()
 
 
 # ---------------------------------------------------------------------------
@@ -161,9 +181,90 @@ def _write_rows(finding: Finding, rows: list[tuple]) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Users' own skills
+# ---------------------------------------------------------------------------
+
+SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SKILL_NAME_MAX = 64
+SKILL_DESCRIPTION_MAX = 1024
+SKILL_MD_MAX = 100_000
+USER_SKILLS_MAX = 50
+
+
+@dataclass(frozen=True)
+class SkillRef:
+    """The skill a finding is saved with: a published catalog skill or a user's own."""
+
+    name: str
+    version: str
+    method: str
+    published: bool
+
+
+def skill_for(user_id: int, name: str) -> SkillRef | None:
+    """A published method skill, or one of ``user_id``'s own saved skills, by name."""
+    published = catalog().skill(name)
+    if published:
+        return SkillRef(published.name, published.version, published.method, True)
+    own = UserSkill.objects.filter(name=name, sefaria_user_id=user_id).first()
+    if own:
+        return SkillRef(own.name, str(own.version), "", False)
+    return None
+
+
+def save_skill(user_id: int, payload: dict) -> tuple[UserSkill, bool]:
+    """Save (or update) one of ``user_id``'s own skills, unpublished. Returns ``(skill, created)``."""
+    if not isinstance(payload, dict):
+        raise FindingError("Expected a JSON object")
+    name = str(payload.get("name") or "").strip()
+    if not SKILL_NAME.match(name) or len(name) > SKILL_NAME_MAX:
+        raise FindingError(
+            "`name` must be lowercase letters, digits and single hyphens, at most "
+            f"{SKILL_NAME_MAX} characters (e.g. mishna-dual-teaching-finder)"
+        )
+    if name in catalog().skills:
+        raise FindingError("A Sefaria skill already has that name; choose another", status=409)
+    description = _text(payload.get("description"), "description", SKILL_DESCRIPTION_MAX)
+    skill_md = _text(payload.get("skill_md"), "skill_md", SKILL_MD_MAX)
+
+    with transaction.atomic():
+        skill = UserSkill.objects.select_for_update().filter(name=name).first()
+        if skill and skill.sefaria_user_id != user_id:
+            raise FindingError("Another user's skill has that name; choose another", status=409)
+        created = skill is None
+        if created:
+            if UserSkill.objects.filter(sefaria_user_id=user_id).count() >= USER_SKILLS_MAX:
+                raise FindingError(f"You can save at most {USER_SKILLS_MAX} skills", status=429)
+            skill = UserSkill(name=name, sefaria_user_id=user_id)
+        elif (skill.description, skill.skill_md) != (description, skill_md):
+            skill.version += 1
+        skill.description, skill.skill_md = description, skill_md
+        try:
+            with transaction.atomic():
+                skill.save()
+        except IntegrityError:
+            raise FindingError("Another user's skill has that name; choose another", 409) from None
+    return skill, created
+
+
+def user_skill_url(skill: UserSkill) -> str:
+    return f"{settings.CHAT_PUBLIC_URL}/findings/skills/{skill.name}/"
+
+
+def user_skill_json(skill: UserSkill) -> dict:
+    return {
+        "name": skill.name,
+        "description": skill.description,
+        "version": str(skill.version),
+        "published": False,
+        "url": user_skill_url(skill),
+    }
+
+
 @dataclass(frozen=True)
 class Checked:
-    skill: skills_catalog.CatalogSkill
+    skill: SkillRef
     title: str
     conclusion: str
     roles: list[dict]
@@ -178,9 +279,12 @@ def check(user_id: int, payload: dict, *, need_sheet: bool = True) -> Checked:
     """
     if not isinstance(payload, dict):
         raise FindingError("Expected a JSON object")
-    skill = catalog().skill(str(payload.get("skill") or ""))
+    skill = skill_for(user_id, str(payload.get("skill") or ""))
     if skill is None:
-        raise FindingError("Unknown skill, or a skill that is not authorized", status=403)
+        raise FindingError(
+            "Unknown skill: use a published Sefaria skill, or save your own first with save_skill",
+            status=403,
+        )
     title = _text(payload.get("title"), "title", TITLE_MAX)
     conclusion = _text(payload.get("conclusion"), "conclusion", CONCLUSION_MAX)
     roles = _clean_roles(payload.get("roles"))
@@ -364,6 +468,7 @@ def to_json(finding: Finding, ref: str | None = None) -> dict:
         "title": finding.title,
         "conclusion": finding.conclusion,
         "label": method.label if method else "AI-assisted reading",
+        "published": is_published(finding.skill),
         "anchorRefs": anchor_refs(finding, ref),
         "refs": [{**r, "url": reader_url(r["ref"])} for r in finding.roles],
         "sheetUrl": f"{settings.SEFARIA_WEB_URL}/sheets/{finding.sheet_id}",

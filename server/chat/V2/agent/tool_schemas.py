@@ -477,16 +477,21 @@ TOOL_SAVE_FINDING = {
     # mcp_user only: saving needs the signed-in user, and the finding becomes public.
     "surfaces": ("mcp_user",),
     "description": (
-        "Saves the result of a Sefaria skill as a public finding, after the user has said yes "
-        "to saving it. Creates a source sheet in the user's account with the sources and the "
-        "conclusion (or uses sheet_id, one of the user's own sheets), and records the finding "
-        "so it appears on Sefaria's findings pages and beside its passages in the reader. "
+        "Saves the result of a Sefaria skill as a finding, after the user has said yes to "
+        "saving it. Creates a source sheet in the user's account with the sources and the "
+        "conclusion (or uses sheet_id, one of the user's own sheets), and records the finding. "
+        "With a published Sefaria skill the finding is public on Sefaria's findings pages and "
+        "beside its passages in the reader. With a skill the user saved (save_skill) it is "
+        "unpublished: it opens by link but is not listed until Sefaria publishes the skill. "
         "Never call it without the user's agreement in this conversation."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "skill": {"type": "string", "description": "The name of the skill used."},
+            "skill": {
+                "type": "string",
+                "description": "The name of the skill used: a published one, or one the user saved.",
+            },
             "title": {
                 "type": "string",
                 "maxLength": 160,
@@ -527,6 +532,51 @@ TOOL_SAVE_FINDING = {
             },
         },
         "required": ["skill", "title", "conclusion", "sources"],
+        "additionalProperties": False,
+    },
+}
+
+TOOL_SAVE_SKILL = {
+    "name": "save_skill",
+    # mcp_user only: the skill belongs to the signed-in user.
+    "surfaces": ("mcp_user",),
+    "annotations": {
+        "title": "Save your own skill to Sefaria",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+    "description": (
+        "Saves a method of study the user wrote (an Agent Skills SKILL.md) to Sefaria as their "
+        "own unpublished skill, so its results can be saved with save_finding. Call it when the "
+        "user wants to save a skill they made, or before saving findings made with a skill that "
+        "is not a published Sefaria skill. Saving again under the same name updates it. The "
+        "skill opens by link; findings saved with it are not listed or shown beside the text "
+        "until Sefaria reviews and publishes the skill. Never call it without the user's "
+        "agreement in this conversation."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "description": "The skill's kebab-case name, as in its frontmatter.",
+            },
+            "description": {
+                "type": "string",
+                "maxLength": 1024,
+                "description": "One sentence: what the skill does and when to use it.",
+            },
+            "skill_md": {
+                "type": "string",
+                "maxLength": 100000,
+                "description": "The whole SKILL.md, frontmatter included.",
+            },
+        },
+        "required": ["name", "description", "skill_md"],
         "additionalProperties": False,
     },
 }
@@ -741,6 +791,7 @@ ALL_TOOLS: dict[str, dict[str, Any]] = {
     "get_source_sheet": TOOL_GET_SOURCE_SHEET,
     "create_source_sheet": TOOL_CREATE_SOURCE_SHEET,
     "update_source_sheet": TOOL_UPDATE_SOURCE_SHEET,
+    "save_skill": TOOL_SAVE_SKILL,
     "save_finding": TOOL_SAVE_FINDING,
     "save_asset": TOOL_SAVE_ASSET,
     "search_findings": TOOL_SEARCH_FINDINGS,

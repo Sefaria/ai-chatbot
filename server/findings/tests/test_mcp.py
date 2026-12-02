@@ -403,7 +403,7 @@ async def test_search_findings_reads_the_public_api(world, sheets):
 @pytest.mark.parametrize(
     "arguments, message",
     [
-        ({**ARGS, "skill": "nope"}, "published Sefaria skill"),
+        ({**ARGS, "skill": "nope"}, "Unknown skill"),
         (
             {**ARGS, "sources": [{"ref": "Psalms 16:8", "role": "support"}]},
             "at least one source as `anchor`",
@@ -536,3 +536,89 @@ async def test_save_finding_onto_an_existing_sheet_creates_none(world, sheets):
     assert refused["result"]["isError"]
     assert "The finding was not saved" in text and "your own sheets" in text
     assert "source sheet was saved" not in text
+
+
+# ---------------------------------------------------------------------------
+# A user's own skill: save it, then save findings with it (both unpublished)
+# ---------------------------------------------------------------------------
+
+OWN_SKILL = {
+    "name": "mishna-dual-teaching-finder",
+    "description": "Find where the Gemara reads a Mishna's odd wording as teaching two things.",
+    "skill_md": "---\nname: mishna-dual-teaching-finder\ndescription: x\n---\n# Method\nRead.\n",
+}
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_save_skill_then_save_finding_with_it(world):
+    async with http() as client:
+        _, skill_result = await rpc(
+            client,
+            "tools/call",
+            {"name": "save_skill", "arguments": OWN_SKILL},
+            version=LEGACY,
+            path="/mcp/user",
+            token=user_token(),
+        )
+        _, finding_result = await rpc(
+            client,
+            "tools/call",
+            {"name": "save_finding", "arguments": {**ARGS, "skill": OWN_SKILL["name"]}},
+            version=LEGACY,
+            path="/mcp/user",
+            token=user_token(),
+        )
+        _, search = await rpc(
+            client,
+            "tools/call",
+            {"name": "search_findings", "arguments": {"ref": "Genesis 1"}},
+            version=LEGACY,
+        )
+    assert not skill_result["result"].get("isError"), skill_result
+    skill = json.loads(skill_result["result"]["content"][0]["text"])
+    assert skill["skill"]["published"] is False
+    assert skill["skill"]["url"] == f"{ISSUER}/findings/skills/mishna-dual-teaching-finder/"
+    assert "unpublished" in skill["message"]
+
+    assert not finding_result["result"].get("isError"), finding_result
+    saved = json.loads(finding_result["result"]["content"][0]["text"])
+    assert saved["finding"]["published"] is False
+    assert saved["message"].startswith("Saved, unpublished:")
+    assert any(r.url.path == "/api/sheets/" for r in world["seen"])
+
+    finding = await asyncio.to_thread(lambda: Finding.objects.get(sheet_id=555))
+    assert (finding.skill, finding.method) == ("mishna-dual-teaching-finder", "")
+    # Not public: the anonymous search does not return it.
+    assert json.loads(search["result"]["content"][0]["text"])["findings"] == []
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_another_users_skill_cannot_be_used(world):
+    async with http() as client:
+        await rpc(
+            client,
+            "tools/call",
+            {"name": "save_skill", "arguments": OWN_SKILL},
+            version=LEGACY,
+            path="/mcp/user",
+            token=user_token(),
+        )
+        _, result = await rpc(
+            client,
+            "tools/call",
+            {"name": "save_finding", "arguments": {**ARGS, "skill": OWN_SKILL["name"]}},
+            version=LEGACY,
+            path="/mcp/user",
+            token=user_token(USER + 1),
+        )
+    assert result["result"]["isError"]
+    assert "Unknown skill" in result["result"]["content"][0]["text"]
+    assert not any(r.url.path == "/api/sheets/" for r in world["seen"])
+
+
+async def test_save_skill_is_not_on_the_public_endpoint():
+    async with http() as client:
+        _, result = await rpc(
+            client, "tools/call", {"name": "save_skill", "arguments": OWN_SKILL}, version=LEGACY
+        )
+    assert "error" in result or result["result"].get("isError")

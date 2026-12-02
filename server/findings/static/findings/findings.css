@@ -188,6 +188,10 @@ h3 { font-size: 21px; line-height: 1.25; margin: 0 0 6px; }
   display: inline-block; margin: 8px 0 16px; padding: 6px 12px; border-radius: 6px; font-size: 14px;
   background: var(--position-bg); color: var(--position-ink); border: 1px solid var(--position-rule);
 }
+.unpublished-banner {
+  margin: 8px 0 16px; padding: 10px 14px; border-radius: 6px; font-size: 14px;
+  background: var(--surface); border: 1px dashed var(--muted);
+}
 .conclusion { font: 21px/1.6 var(--serif); margin: 20px 0; }
 .conclusion p { margin: 0 0 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 32px; }
