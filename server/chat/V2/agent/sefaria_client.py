@@ -374,10 +374,6 @@ class SefariaClient:
             payload["filters"] = filters
 
         headers = {"Content-Type": "application/json"}
-        bearer = os.environ.get("SEMANTIC_SEARCH_API_TOKEN")
-        if bearer:
-            headers["Authorization"] = f"Bearer {bearer}"
-
         url = f"{self.base_url}/api/knn-search"
         client = await self._get_client()
 
