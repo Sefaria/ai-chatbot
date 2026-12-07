@@ -413,20 +413,27 @@
   // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
   // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
   let listScrollbarWidth = $state(0);
+  let toastRef = $state(null);
   $effect(() => {
     if (!showPersonalizationToast || !messageListRef) return;
     const el = messageListRef;
-    const measure = () => { listScrollbarWidth = el.offsetWidth - el.clientWidth; };
+    const toast = toastRef;
+    // The list reserves the toast's real height (a wrapped Hebrew toast is taller than one line) plus its gap
+    const measure = () => {
+      listScrollbarWidth = el.offsetWidth - el.clientWidth;
+      if (toast) el.style.setProperty('--p13n-toast-h', `${toast.offsetHeight + (parseFloat(getComputedStyle(toast).bottom) || 0)}px`);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (toast) observer.observe(toast);
     for (const child of el.children) observer.observe(child);
     const mutations = new MutationObserver(() => {
       measure();
       for (const child of el.children) observer.observe(child);
     });
     mutations.observe(el, { childList: true });
-    return () => { observer.disconnect(); mutations.disconnect(); };
+    return () => { observer.disconnect(); mutations.disconnect(); el.style.removeProperty('--p13n-toast-h'); };
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -3205,7 +3212,7 @@
           <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
                its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
           <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
-            <div class="p13n-toast" data-testid="personalization-toast"
+            <div class="p13n-toast" data-testid="personalization-toast" bind:this={toastRef}
               transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
               <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
               <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
@@ -5292,11 +5299,11 @@
 
   /* Room under the last message, so it can scroll clear of the toast (toast height plus its gap). */
   .lc-chatbot-messages.has-p13n-toast {
-    padding-bottom: calc(var(--global-dimension-300, 24px) + 50px);
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 50px));
   }
 
   .mode-fullscreen .lc-chatbot-messages.has-p13n-toast {
-    padding-bottom: calc(var(--global-dimension-300, 24px) + 62px);
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 62px));
   }
 
   .p13n-toast {
