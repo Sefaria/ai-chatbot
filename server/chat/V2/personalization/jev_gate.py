@@ -47,7 +47,7 @@ def _valid(answers, questions) -> bool:
         if not isinstance(answer, JevAnswer) or answer.type != question.type:
             return False
         value = answer.noul
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, int | float):
             return False
         if not 0 <= value <= 1:  # also rejects NaN
             return False

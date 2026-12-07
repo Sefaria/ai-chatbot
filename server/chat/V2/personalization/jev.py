@@ -118,9 +118,7 @@ class HttpJevClient:
 def _number(value: object, *, unit: bool = False) -> float | None:
     """A finite real number (a bool is not one); with `unit`, within [0, 1]. Else JevError."""
     try:
-        ok = (
-            isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-        )
+        ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
         if not ok or (unit and not 0 <= value <= 1):
             raise JevError("Jev response malformed")
         return float(value)
