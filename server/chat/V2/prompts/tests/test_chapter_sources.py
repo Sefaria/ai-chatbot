@@ -105,8 +105,7 @@ def _production_slug_defaults(monkeypatch):
     lines = [
         ast.get_source_segment(Path(production.__file__).read_text(), node)
         for node in tree.body
-        if isinstance(node, ast.Assign)
-        and getattr(node.targets[0], "id", "") in SLUG_VARS
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in SLUG_VARS
     ]
     namespace = {"os": __import__("os")}
     exec("\n".join(lines), namespace)  # noqa: S102 - our own settings source
@@ -125,4 +124,7 @@ def test_settings_slug_env_override_wins(monkeypatch):
     monkeypatch.setenv("PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE", "custom-slug")
     slugs = _production_slug_defaults(monkeypatch)
     assert slugs["PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE"] == "custom-slug"
-    assert slugs["PERSONALIZATION_PROMPT_SLUG_ANSWER"] == SLUG_VARS["PERSONALIZATION_PROMPT_SLUG_ANSWER"]
+    assert (
+        slugs["PERSONALIZATION_PROMPT_SLUG_ANSWER"]
+        == SLUG_VARS["PERSONALIZATION_PROMPT_SLUG_ANSWER"]
+    )

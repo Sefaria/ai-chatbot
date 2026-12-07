@@ -202,9 +202,7 @@ def test_profile_used_chapter_text():
 
 
 def test_profile_used_prompt_has_the_chapter_only_when_asked():
-    asked, _ = build_prompt(
-        "q", core_prompt="CORE", profile_text="PROF", ask_profile_used=True
-    )
+    asked, _ = build_prompt("q", core_prompt="CORE", profile_text="PROF", ask_profile_used=True)
     assert CHAPTER in asked
     assert asked.index(load_chapter("personalization_answer")) < asked.index(CHAPTER)
     plain, _ = build_prompt("q", core_prompt="CORE", profile_text="PROF")
@@ -218,7 +216,10 @@ def test_profile_used_turn_prompt_follows_the_context_flag():
     on = MessageContext(profile_text="PROF", ask_profile_used=True)
     off = MessageContext(profile_text="PROF")
     assert CHAPTER in build_turn_prompt(messages=messages, core_prompt="C", context=on).full_prompt
-    assert CHAPTER not in build_turn_prompt(messages=messages, core_prompt="C", context=off).full_prompt
+    assert (
+        CHAPTER
+        not in build_turn_prompt(messages=messages, core_prompt="C", context=off).full_prompt
+    )
 
 
 def test_profile_used_guardrail_input_never_gets_the_chapter():
@@ -290,9 +291,7 @@ def make_orchestrator(final_texts, *, valid=(True,)):
     router = MagicMock()
     router.run_router = AsyncMock(side_effect=lambda span, msg, msgs: (None, "r", msgs))
     prompts = MagicMock()
-    prompts.get_core_prompt.return_value = SimpleNamespace(
-        text="CORE", prompt_id="p", version="1"
-    )
+    prompts.get_core_prompt.return_value = SimpleNamespace(text="CORE", prompt_id="p", version="1")
     options = MagicMock()
     options.build.return_value = (MagicMock(), True)
     tool_runtime = MagicMock()
@@ -455,7 +454,7 @@ async def test_profile_used_is_none_with_the_fallback_after_failed_repair():
     ],
 )
 async def test_profile_used_untouched_when_not_asked(context):
-    draft = f"Use <profile_used>a</profile_used> and <profile_used>unclosed"
+    draft = "Use <profile_used>a</profile_used> and <profile_used>unclosed"
     orchestrator, runner, trace, validator = make_orchestrator([draft])
     if context is None:
         # No context at all: the agent service fills in an empty one, which never asks for the line.
@@ -541,9 +540,10 @@ def test_profile_used_reaches_the_payload_and_the_flag_reaches_the_agent(lab_on)
     assert "<profile_used>" not in stream
     saved = ChatMessage_assistant("sess-pu")
     assert saved.content == "An answer." and "profile_used" not in saved.content
-    assert "profile_used" not in summary.return_value.update_summary.call_args.kwargs[
-        "new_assistant_response"
-    ]
+    assert (
+        "profile_used"
+        not in summary.return_value.update_summary.call_args.kwargs["new_assistant_response"]
+    )
 
 
 # -- stored with the assistant message, returned with history and recover -----------------------
@@ -664,8 +664,8 @@ def ChatMessage_assistant(session):
 
 
 def _make_queued():
-    from contextlib import contextmanager
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
 
     from chat.V2.appetizer import appetizer_service  # noqa: F401
 
@@ -723,7 +723,9 @@ def test_split_profile_used_signoff_case_cuts_only_the_tag_before_the_signoff():
         '<p class="response-signoff">More?</p>'
     )
     body, line = split_profile_used(text)
-    assert body == f'<p>A</p><profile_used>{x}</profile_used>\n<p class="response-signoff">More?</p>'
+    assert (
+        body == f'<p>A</p><profile_used>{x}</profile_used>\n<p class="response-signoff">More?</p>'
+    )
     assert line == y
 
 

@@ -335,7 +335,7 @@ def _section_summary(key, origin: str, support: int) -> dict:
 
 
 def _number(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 def _summary(ctx: _Ctx) -> str:
