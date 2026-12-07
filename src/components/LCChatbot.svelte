@@ -414,6 +414,8 @@
   // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
   let listScrollbarWidth = $state(0);
   let toastRef = $state(null);
+  // True while the toast plays its outro: the list keeps its padding until the toast is gone
+  let toastLeaving = $state(false);
   $effect(() => {
     if (!showPersonalizationToast || !messageListRef) return;
     const el = messageListRef;
@@ -433,7 +435,7 @@
       for (const child of el.children) observer.observe(child);
     });
     mutations.observe(el, { childList: true });
-    return () => { observer.disconnect(); mutations.disconnect(); el.style.removeProperty('--p13n-toast-h'); };
+    return () => { observer.disconnect(); mutations.disconnect(); };
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -2996,7 +2998,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
-        class:has-p13n-toast={showPersonalizationToast && !loginRequired}
+        class:has-p13n-toast={(showPersonalizationToast && !loginRequired) || toastLeaving}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -3213,6 +3215,7 @@
                its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
           <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
             <div class="p13n-toast" data-testid="personalization-toast" bind:this={toastRef}
+              onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
               transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
               <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
               <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
