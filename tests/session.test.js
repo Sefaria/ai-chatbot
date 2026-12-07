@@ -9,7 +9,7 @@ globalThis.localStorage = {
   key: (i) => [...data.keys()][i] ?? null,
   get length() { return data.size; }
 };
-const { clearLoggedInChatWhenLoggedOut } = await import('../src/lib/session.js');
+const { clearLoggedInChatWhenLoggedOut, plainSessionIdFor } = await import('../src/lib/session.js');
 const { setStorage, getStorage, STORAGE_KEYS } = await import('../src/lib/storage.js');
 
 test('logging out clears the dismissed personalization toast with the logged-in chat', () => {
@@ -28,4 +28,10 @@ test('a logged-in visitor keeps the dismissed toast', () => {
   setStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, true);
   clearLoggedInChatWhenLoggedOut(true);
   assert.equal(getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED), true);
+});
+
+test('the plain comparison session id is derived from the chat id', () => {
+  assert.equal(plainSessionIdFor('sess_a'), 'sess_a:plain');
+  assert.equal(plainSessionIdFor('sess_a'), plainSessionIdFor('sess_a'));
+  assert.notEqual(plainSessionIdFor('sess_a'), plainSessionIdFor('sess_b'));
 });
