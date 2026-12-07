@@ -311,7 +311,7 @@ def test_summary_has_only_numbers(tmp_path):
             for item in value:
                 numbers_only(item)
         else:
-            assert isinstance(value, (int, float)) and not isinstance(value, bool)
+            assert isinstance(value, int | float) and not isinstance(value, bool)
 
     for name in ("anon-personas", "anon-vocab", "anon-visit", "anon-impact"):
         summary = read_summary(out, name)

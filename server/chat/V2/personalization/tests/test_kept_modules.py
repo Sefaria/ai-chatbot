@@ -122,7 +122,6 @@ def test_well_formed_jev_response_parses():
 
 
 def test_http_client_turns_a_malformed_body_into_jev_error(monkeypatch):
-
     monkeypatch.setenv("TYPESAFE_API_KEY", "k")
     response = MagicMock()
     response.__enter__.return_value = io.BytesIO(b"[]")

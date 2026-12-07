@@ -142,7 +142,7 @@ def _extract_text(raw: Any, role: str) -> str | None:
 
 
 def _normalize_timestamp(value: Any) -> str | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, int | float) and not isinstance(value, bool):
         return datetime.fromtimestamp(float(value), tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if not isinstance(value, str) or not value.strip():
         return None

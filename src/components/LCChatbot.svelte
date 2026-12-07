@@ -9,7 +9,7 @@
   import { withStoppedTurns } from '../lib/stoppedTurns.js';
   import stopIcon from '../assets/stop-square.svg';
   import { getStorage, setStorage, removeStorage, STORAGE_KEYS } from '../lib/storage.js';
-  import { getOrCreateSession, updateSessionActivity, generateMessageId, generateSessionId, getOrCreateAnonId, clearLoggedInChatWhenLoggedOut } from '../lib/session.js';
+  import { getOrCreateSession, updateSessionActivity, generateMessageId, plainSessionIdFor, getOrCreateAnonId, clearLoggedInChatWhenLoggedOut } from '../lib/session.js';
   import {
     sendMessageStream,
     cancelStream,
@@ -277,8 +277,6 @@
   let showPlainResponse = $state(false);
   // question messageId -> { status: 'loading'|'done'|'error'|'stopped', markdown }
   let comparePlain = $state({});
-  // One plain-arm session per main chat, so follow-up questions share context. Memory only.
-  const plainSessionIds = {};
 
   $effect(() => {
     const base = apiBaseUrl;
@@ -1055,7 +1053,6 @@
   function handleNewChat() {
     conversationNavigation += 1;
     conversationDrafts[sessionId] = inputText;
-    delete plainSessionIds[sessionId];
     const { sessionId: newSessionId } = getOrCreateSession(true, !!userId);
     chatJustRestarted = true; // Skip sync — session doesn't exist on server yet
     sessionId = newSessionId;
@@ -1594,8 +1591,7 @@
     plainArms[chatId] = request;
     comparePlain = { ...comparePlain, [request.messageId]: { status: 'loading', markdown: '' } };
     // Its own session and message ids, kept so Stop can cancel this turn on the server too.
-    plainSessionIds[chatId] ||= generateSessionId();
-    request.plain = { sessionId: plainSessionIds[chatId], messageId: generateMessageId() };
+    request.plain = { sessionId: plainSessionIdFor(chatId), messageId: generateMessageId() };
     let outcome;
     try {
       const response = await sendMessageStream(

@@ -16,6 +16,16 @@ export function generateSessionId() {
 }
 
 /**
+ * The session ID of a chat's plain comparison thread, derived from the chat's
+ * ID so it survives reloads, remounts and other tabs.
+ * @param {string} chatId - The chat's (main) session ID
+ * @returns {string} Plain thread session ID
+ */
+export function plainSessionIdFor(chatId) {
+  return `${chatId}:plain`;
+}
+
+/**
  * Generate a unique message ID
  * @returns {string} Message ID
  */
