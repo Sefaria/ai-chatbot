@@ -388,8 +388,8 @@
   // next chat. Kept in this browser for now (an account setting later).
   let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
   let chatIsPersonalized = $derived(hasPersonalizedAnswer(messages));
-  let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed);
-  // The toast is a layout block below the message list: when it mounts it shrinks the list. A reader at the
+  let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed && !loginRequired);
+  // The toast floats over the list's bottom padding, which grows when it mounts. A reader at the
   // end of the answer stays there (measured before the DOM changes, scrolled after).
   // A new non-streamed answer is the exception: the response handler sets toastLeavesScroll, and its
   // scrollToResponseStart() decides where the reader lands.
@@ -2998,7 +2998,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
-        class:has-p13n-toast={(showPersonalizationToast && !loginRequired) || toastLeaving}
+        class:has-p13n-toast={showPersonalizationToast || toastLeaving}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -3210,7 +3210,7 @@
       {/if}
       <!-- Live region: always present (empty), so a screen reader announces the toast inserted into it -->
       <div role="status" data-testid="personalization-live-region">
-        {#if showPersonalizationToast && !loginRequired}
+        {#if showPersonalizationToast}
           <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
                its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
           <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
