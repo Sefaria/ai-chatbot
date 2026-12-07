@@ -194,6 +194,22 @@ GUARDRAIL_PROMPT_SLUG = os.environ.get("GUARDRAIL_PROMPT_SLUG", "guardrail-check
 ROUTER_PROMPT_SLUG = os.environ.get("ROUTER_PROMPT_SLUG", "router-classifier")
 REWRITER_PROMPT_SLUG = os.environ.get("REWRITER_PROMPT_SLUG", "question-rewriter")
 TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation")
+
+# Personalization prompt chapters: read from Braintrust by these live slugs by default, like the core
+# prompt (pushed by prompts/personalization.py). An environment can override a slug; an empty value
+# selects the bundled .md file, and Braintrust failures fall back to it as well.
+PERSONALIZATION_PROMPT_SLUG_ANSWER = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_ANSWER", "la-p13n-personalization-answer"
+)
+PERSONALIZATION_PROMPT_SLUG_PROFILE_USED = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_PROFILE_USED", "la-p13n-personalization-profile-used"
+)
+PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE", "la-p13n-profile-update"
+)
+PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER", "la-p13n-profile-alter"
+)
 RESPONSE_FORMAT_PROMPT_SLUG = os.environ.get("RESPONSE_FORMAT_PROMPT_SLUG", "response-format")
 
 # ============================================================================
@@ -247,6 +263,19 @@ from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
+
+# Profile and Instructions personalization (lab deployments only, see chat/V2/personalization/gate.py).
+PERSONALIZATION_MODEL = os.environ.get("PERSONALIZATION_MODEL", _GUARDRAIL_MODEL_DEFAULT)
+# A request-level override works only on a non-production ENVIRONMENT.
+PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENABLED") == "true"
+# The POC's live triggers (first message of a chat, every message, idle sweep). Off: the Profile is
+# built only by the nightly `personalization_dream` and Run Now.
+PERSONALIZATION_LIVE_TRIGGERS = os.environ.get("PERSONALIZATION_LIVE_TRIGGERS") == "true"
+# The Jev relevance gate in front of the writer: off | shadow | on.
+PERSONALIZATION_JEV_GATE = os.environ.get("PERSONALIZATION_JEV_GATE", "off")
+# Explicit timeouts in seconds for the writer's model calls and for Jev.
+PERSONALIZATION_MODEL_TIMEOUT = 20
+PERSONALIZATION_JEV_TIMEOUT = 5
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
 APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)
@@ -354,3 +383,6 @@ LOGGING = {
         },
     },
 }
+
+# The widget bundle is a .cjs file that the lab page loads with a script tag.
+WHITENOISE_MIMETYPES = {".cjs": "application/javascript"}
