@@ -213,6 +213,44 @@ test.describe('two answers', () => {
     expect(off.sessionId).not.toBe(normal.sessionId);
   });
 
+  test('plain thread keeps its session after a reload', async ({ page, context }) => {
+    const assistant = await signedIn(page, context, { labEnabled: true, showPlainResponse: true });
+    const streams = watchStreams(page);
+    await assistant.send('What is a mitzvah?');
+    await expect(assistant.host.getByTestId('lab-compare-personalized')).toContainText('Answer 1.');
+    await expect(plainColumn(assistant)).toContainText('Plain answer.');
+
+    await page.reload();
+    await assistant.open();
+    await assistant.send('And a chok?');
+    await expect(assistant.host.getByTestId('lab-compare-personalized').last()).toContainText('Answer 2.');
+
+    const plain = streams.filter((r) => r.context.personalizationMode === 'off');
+    expect(plain).toHaveLength(2);
+    expect(plain[1].sessionId).toBe(plain[0].sessionId);
+  });
+
+  test('plain thread keeps its session in a second tab', async ({ page, context }) => {
+    const assistant = await signedIn(page, context, { labEnabled: true, showPlainResponse: true });
+    const streams = [];
+    context.on('request', (r) => {
+      if (r.url().endsWith('/chat/stream')) streams.push(r.postDataJSON());
+    });
+    await assistant.send('What is a mitzvah?');
+    await expect(assistant.host.getByTestId('lab-compare-personalized')).toContainText('Answer 1.');
+    await expect(plainColumn(assistant)).toContainText('Plain answer.');
+
+    const otherTab = new AssistantPage(await context.newPage());
+    await otherTab.logIn();
+    await otherTab.open();
+    await otherTab.send('And a chok?');
+    await expect(otherTab.host.getByTestId('lab-compare-personalized').last()).toContainText('Answer 2.');
+
+    const plain = streams.filter((r) => r.context.personalizationMode === 'off');
+    expect(plain).toHaveLength(2);
+    expect(plain[1].sessionId).toBe(plain[0].sessionId);
+  });
+
   test('stack at the default panel width: Plain, still loading, sits under Personalized at full width', async ({ page, context }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const assistant = await signedIn(page, context, { labEnabled: true, showPlainResponse: true, plainDelayMs: 3000 });
