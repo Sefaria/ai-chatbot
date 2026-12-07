@@ -3215,7 +3215,7 @@
                its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
           <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
             <div class="p13n-toast" data-testid="personalization-toast" bind:this={toastRef}
-              onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
+              onintrostart={() => { toastLeaving = false; }} onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
               transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
               <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
               <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
