@@ -61,8 +61,8 @@ test.describe('menu', () => {
 });
 
 test.describe('toast', () => {
-  const manage = (assistant) => toast(assistant).getByRole('link', { name: t('assistant.personalization.toast.configure') });
-  const dismiss = (assistant) => toast(assistant).getByRole('button', { name: t('assistant.personalization.toast.dismiss_aria') });
+  const manage = (assistant) => toast(assistant).getByRole('link', { name: t('assistant.personalization.toast.manage.aria') });
+  const dismiss = (assistant) => toast(assistant).getByRole('button', { name: t('assistant.personalization.toast.dismiss.aria') });
 
   test('shows above the text box after a personalized answer, with Manage and Dismiss', async ({ page, context }) => {
     const assistant = await signedIn(page, context, { noticeOnAnswers: [1] });

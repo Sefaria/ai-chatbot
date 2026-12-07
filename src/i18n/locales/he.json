@@ -54,8 +54,6 @@
     "assistant.menu.help.aria": "עזרה",
     "assistant.menu.optOut.aria": "כיבוי בהגדרת",
     "assistant.personalization.edit": "עריכה",
-    "assistant.personalization.toast.configure": "ניהול",
-    "assistant.personalization.toast.dismiss_aria": "סגירה",
     "assistant.input.aria": "שדה טקסט",
     "assistant.error.timeout": "זה לוקח יותר זמן מהמצופה.",
     "assistant.settings.back": "→ חזרה ",

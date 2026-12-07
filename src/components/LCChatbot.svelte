@@ -386,8 +386,8 @@
   // next chat. Kept in this browser for now (an account setting later).
   let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
   let chatIsPersonalized = $derived(hasPersonalizedAnswer(messages));
-  let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed);
-  // The toast is a layout block below the message list: when it mounts it shrinks the list. A reader at the
+  let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed && !loginRequired);
+  // The toast floats over the list's bottom padding, which grows when it mounts. A reader at the
   // end of the answer stays there (measured before the DOM changes, scrolled after).
   // A new non-streamed answer is the exception: the response handler sets toastLeavesScroll, and its
   // scrollToResponseStart() decides where the reader lands.
@@ -407,6 +407,33 @@
       toastKeepsEnd = false;
       scrollToBottom({ instant: true });
     }
+  });
+  // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
+  // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
+  let listScrollbarWidth = $state(0);
+  let toastRef = $state(null);
+  // True while the toast plays its outro: the list keeps its padding until the toast is gone
+  let toastLeaving = $state(false);
+  $effect(() => {
+    if (!showPersonalizationToast || !messageListRef) return;
+    const el = messageListRef;
+    const toast = toastRef;
+    // The list reserves the toast's real height (a wrapped Hebrew toast is taller than one line) plus its gap
+    const measure = () => {
+      listScrollbarWidth = el.offsetWidth - el.clientWidth;
+      if (toast) el.style.setProperty('--p13n-toast-h', `${toast.offsetHeight + (parseFloat(getComputedStyle(toast).bottom) || 0)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (toast) observer.observe(toast);
+    for (const child of el.children) observer.observe(child);
+    const mutations = new MutationObserver(() => {
+      measure();
+      for (const child of el.children) observer.observe(child);
+    });
+    mutations.observe(el, { childList: true });
+    return () => { observer.disconnect(); mutations.disconnect(); };
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -2967,6 +2994,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        class:has-p13n-toast={showPersonalizationToast || toastLeaving}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -3179,15 +3207,20 @@
       <!-- Live region: always present (empty), so a screen reader announces the toast inserted into it -->
       <div role="status" data-testid="personalization-live-region">
         {#if showPersonalizationToast}
-          <!-- Personalization toast: sits on the text box, dismissable (see showPersonalizationToast) -->
-          <div class="p13n-toast" data-testid="personalization-toast"
-            transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
-            <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
-            <a class="p13n-toast-action" href={settingsHref('personalization')} onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.configure')}</a>
-            <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss_aria')}
-              onclick={() => dismissPersonalizationToast()}>
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
+          <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
+               its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
+          <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
+            <div class="p13n-toast" data-testid="personalization-toast" bind:this={toastRef}
+              onintrostart={() => { toastLeaving = false; }} onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
+              transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
+              <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
+              <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
+                onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.manage.link')}</a>
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')}
+                onclick={() => dismissPersonalizationToast()}>
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </button>
+            </div>
           </div>
         {/if}
       </div>
@@ -5256,12 +5289,37 @@
 
   /* Personalization toast: a white card resting on the text box. Tokens from @sefaria/design-system;
      the shadow and corner radius have no semantic token yet. */
+  /* A zero-height anchor between the message list and the text box: the toast hangs above it, over the list. */
+  .p13n-toast-anchor {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  /* Room under the last message, so it can scroll clear of the toast (toast height plus its gap). */
+  .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 50px));
+  }
+
+  .mode-fullscreen .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 62px));
+  }
+
   .p13n-toast {
     /* One line: text, action, Dismiss. In a too-narrow panel the text wraps, the buttons stay put. */
+    position: absolute;
+    bottom: var(--spacing-small);
+    /* The scrollbar's side of the list (the end side, in both directions) gives up its width */
+    inset-inline: 0 var(--p13n-scrollbar, 0px);
     display: flex;
     align-items: center;
     column-gap: var(--spacing-xsmall);
-    margin: 0 var(--spacing-medium) var(--spacing-small);
+    /* Desktop: 12px from the conversation's edges (the scrollbar's width is left free above) and 12px inside on both
+       sides, so the toast reads roomy rather than the gaps around it (Penina, 2026-11-29). Inside, the space after
+       the ✕ icon is the button's own 8px (32px - 16px icon) / 2 plus 4px of padding, matching the 12px before the
+       text. Manage has no side padding, so "Answers are personalized." stays on one line in the 300px panel even
+       beside a 15px scrollbar. Phones: below. */
+    margin: 0 var(--spacing-medium);
     padding-block: var(--spacing-xsmall);
     padding-inline: var(--spacing-medium) var(--spacing-xsmall);
     background: var(--surface-page);
@@ -5286,7 +5344,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 32px;
-    padding: 0 var(--spacing-xsmall);
+    padding: 0;
     color: var(--text-link);
     font-weight: 600;
     text-decoration: underline;
@@ -5334,6 +5392,13 @@
   .mode-fullscreen .p13n-toast-close {
     width: 44px;
     height: 44px;
+  }
+
+  /* Phones: 16px from the screen's edges. The ✕ button is 44px, so its icon sits 14px in with no padding after it;
+     the text starts 14px in to match. */
+  .mode-fullscreen .p13n-toast {
+    margin: 0 var(--spacing-large);
+    padding-inline: calc((44px - 16px) / 2) 0;
   }
 
   /* The two answers stack (Personalized, then Plain) and sit side by side only when the panel,
