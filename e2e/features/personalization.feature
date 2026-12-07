@@ -4,7 +4,7 @@
 # break the story. Quoted text that is not a key (what the learner types, URLs) stays as text.
 # ai-chatbot has no BDD pipeline yet: Playwright does not run this file. It documents the
 # approved behavior until a pipeline like Sefaria-Project's (e2e-tests/feature-specs) exists here.
-@sc-48464
+@personalization
 Feature: Personalized answers in the Library Assistant
   A signed-in learner is told when an answer was personalized, and can get to their
   personalization settings from the chat.
