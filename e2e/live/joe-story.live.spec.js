@@ -405,7 +405,7 @@ step(5, 'Next answer shows the toast with its Manage link; the one after does no
   const first = await ask(s, 'Can you point me to sources about gratitude?', { fresh: true });
   const notice = toastOf(first.la);
   await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText('Responses are personalized.');
+  await expect(notice).toContainText('Answers are personalized.');
   const links = await notice.getByRole('link').evaluateAll((as) => as.map((a) => `${a.textContent.trim()} -> ${a.getAttribute('href')}`));
   quote('toast', await notice.innerText());
   quote('links', links.join(' ; '));
@@ -853,7 +853,7 @@ step('R4', 'Notice on the first personalised answer of a new chat, not on the se
   const first = await ask(s, 'Can you point me to sources about gratitude?', { fresh: true });
   const notice = toastOf(first.la);
   await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText('Responses are personalized.');
+  await expect(notice).toContainText('Answers are personalized.');
   const links = await notice.getByRole('link').evaluateAll((as) => as.map((a) => `${a.textContent.trim()} -> ${a.getAttribute('href')}`));
   quote('toast', await notice.innerText());
   quote('links', links.join(' ; '));
