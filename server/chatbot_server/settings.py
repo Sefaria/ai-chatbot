@@ -276,6 +276,21 @@ SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-4-5-20251001")
 LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 
 # ============================================================================
+# Agent turn and spend caps
+# ============================================================================
+# - AGENT_MAX_TURNS: model calls the agent loop may take (default 25; tune from the measured
+#   distribution). The repair pass is held to AGENT_REPAIR_MAX_TURNS.
+# - AGENT_MAX_BUDGET_USD: spend cap per turn; the link-repair rerun draws on what is left of it.
+# - AGENT_TURN_TIMEOUT_S: wall-clock limit per agent run.
+# - AGENT_DUPLICATE_TOOL_CALL_LIMIT: identical tool calls (same tool, same input) allowed in one run.
+AGENT_MAX_OUTPUT_TOKENS = int(os.environ.get("AGENT_MAX_OUTPUT_TOKENS", "8000"))
+AGENT_MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "25"))
+AGENT_REPAIR_MAX_TURNS = int(os.environ.get("AGENT_REPAIR_MAX_TURNS", "3"))
+AGENT_MAX_BUDGET_USD = float(os.environ.get("AGENT_MAX_BUDGET_USD", "1.0"))
+AGENT_TURN_TIMEOUT_S = float(os.environ.get("AGENT_TURN_TIMEOUT_S", "180"))
+AGENT_DUPLICATE_TOOL_CALL_LIMIT = int(os.environ.get("AGENT_DUPLICATE_TOOL_CALL_LIMIT", "3"))
+
+# ============================================================================
 # Agent tool surface
 # ============================================================================
 # - AGENT_TOOL_SURFACE_ENFORCE: when true, a non-Sefaria tool in the CLI's init message aborts the turn;

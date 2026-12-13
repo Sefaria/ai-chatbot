@@ -34,12 +34,32 @@ MAX_VALIDATED_LINKS = 50
 # pages through it with built-in tools; staying well under that avoids the loop.
 MAX_TOOL_RESULT_CHARS = 20_000
 
+# Chatbot path only: semantic_search keeps the top hits, each with a short excerpt.
+SEMANTIC_RESULT_LIMIT = 10
+SEMANTIC_EXCERPT_CHARS = 300
+
 # Tools that return text or links for one ref and can balloon when the ref is a whole book.
 BOOK_LEVEL_REF_TOOLS = {
     "get_text": "reference",
     "get_links_between_texts": "reference",
     "get_english_translations": "reference",
 }
+
+
+def _trim_semantic_results(found: Any) -> Any:
+    """Keep the top hits and cut each text to a short excerpt (chatbot path)."""
+    if isinstance(found, dict) and isinstance(found.get("results"), list):
+        return {**found, "results": _trim_semantic_results(found["results"])}
+    if not isinstance(found, list):
+        return found
+    trimmed = []
+    for hit in found[:SEMANTIC_RESULT_LIMIT]:
+        if isinstance(hit, dict) and isinstance(hit.get("text"), str):
+            text = hit["text"]
+            if len(text) > SEMANTIC_EXCERPT_CHARS:
+                hit = {**hit, "text": text[:SEMANTIC_EXCERPT_CHARS] + "..."}
+        trimmed.append(hit)
+    return trimmed
 
 
 @dataclass
@@ -195,9 +215,12 @@ class SefariaToolExecutor:
             return await self.client.get_current_calendar()
 
         elif tool_name == "semantic_search":
-            return await self.client.semantic_search(
-                input_data["query"], input_data.get("filters"), 10
-            )
+            if self.bound_results:
+                found = await self.client.semantic_search(
+                    input_data["query"], None, SEMANTIC_RESULT_LIMIT, include_linked_refs=False
+                )
+                return _trim_semantic_results(found)
+            return await self.client.semantic_search(input_data["query"], None, 10)
 
         elif tool_name == "get_links_between_texts":
             category = input_data.get("category")

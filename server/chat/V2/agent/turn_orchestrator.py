@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -41,6 +43,21 @@ from .tool_schemas import get_tools_for_labs
 from .trace_logger import BraintrustTraceLogger
 
 MAX_RESPONSE_LINK_REPAIR_ATTEMPTS = 1
+
+logger = logging.getLogger("chat.agent")
+
+
+def repair_options(options: Any, *, spent_usd: float | None) -> Any:
+    """Options for the link-repair rerun: fewer turns, and only the budget the turn has left."""
+    changes: dict[str, Any] = {"max_turns": settings.AGENT_REPAIR_MAX_TURNS}
+    budget = getattr(options, "max_budget_usd", None)
+    if budget is not None:
+        changes["max_budget_usd"] = max(budget - (spent_usd or 0.0), 0.0)
+    if not dataclasses.is_dataclass(options):
+        return options
+    return dataclasses.replace(options, **changes)
+
+
 LINK_REPAIR_INSTRUCTION = """The draft response below contains links that failed deterministic validation.
 
 Rejected links (not returned by any tool; never use these again):
@@ -251,6 +268,8 @@ class TurnOrchestrator:
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
 
+        if sdk_result.stop_reason:
+            logger.warning("Agent run ended early: %s", sdk_result.stop_reason)
         self.trace_logger.log_tool_surface(
             bt_span=bt_span, tool_surface_ok=sdk_result.tool_surface_ok
         )
@@ -264,7 +283,7 @@ class TurnOrchestrator:
 
         async def run_repair(instruction: str):
             repair_result = await self.sdk_runner.run(
-                options=options,
+                options=repair_options(options, spent_usd=sdk_result.total_cost_usd),
                 prompt_text=prompt_text + SECTION_SEPARATOR + instruction,
                 on_first_final_text_delta=emit_synthesis_status_once,
                 should_cancel=should_cancel,

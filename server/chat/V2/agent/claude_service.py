@@ -21,8 +21,6 @@ from braintrust.wrappers.claude_agent_sdk import setup_claude_agent_sdk
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, create_sdk_mcp_server, tool
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
-from chatbot_server.model_defaults import AGENT_MAX_TOKENS, AGENT_TEMPERATURE
-
 from ..prompts import PromptService, get_prompt_service
 from ..utils import get_anthropic_client, get_braintrust_config
 from .contracts import (
@@ -58,8 +56,7 @@ class ClaudeAgentService:
         api_key: str | None = None,
         model: str | None = None,
         max_iterations: int = 10,
-        max_tokens: int = AGENT_MAX_TOKENS,
-        temperature: float = AGENT_TEMPERATURE,
+        max_tokens: int | None = None,
         prompt_service: PromptService | None = None,
         is_load_test: bool = False,
     ):
@@ -93,8 +90,7 @@ class ClaudeAgentService:
             django_settings.LOAD_TEST_MODEL if is_load_test else django_settings.AGENT_MODEL
         )
         self.max_iterations = max_iterations
-        self.max_tokens = max_tokens
-        self.temperature = temperature
+        self.max_tokens = max_tokens or django_settings.AGENT_MAX_OUTPUT_TOKENS
 
         self.sefaria_client = SefariaClient()
         self.tool_executor = SefariaToolExecutor(self.sefaria_client, bound_results=True)
@@ -107,7 +103,8 @@ class ClaudeAgentService:
             options_cls=ClaudeAgentOptions,
             model=self.model,
             max_tokens=self.max_tokens,
-            temperature=self.temperature,
+            max_turns=django_settings.AGENT_MAX_TURNS,
+            max_budget_usd=django_settings.AGENT_MAX_BUDGET_USD,
             braintrust_api_key=self.braintrust_api_key,
             braintrust_project=self.braintrust_project,
             braintrust_logging_enabled=self.braintrust_logging_enabled,
@@ -118,6 +115,8 @@ class ClaudeAgentService:
             client_cls=ClaudeSDKClient,
             assistant_message_cls=AssistantMessage,
             result_message_cls=ResultMessage,
+            timeout_s=django_settings.AGENT_TURN_TIMEOUT_S,
+            duplicate_tool_call_limit=django_settings.AGENT_DUPLICATE_TOOL_CALL_LIMIT,
             mcp_server_name=self._mcp_server_name,
             tool_surface_enforce=django_settings.AGENT_TOOL_SURFACE_ENFORCE,
         )

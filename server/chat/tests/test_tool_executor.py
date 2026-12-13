@@ -96,7 +96,7 @@ class TestToolDispatch:
                 "semantic_search",
                 {"query": "meaning of life", "filters": "Philosophy"},
                 "semantic_search",
-                ("meaning of life", "Philosophy", 10),
+                ("meaning of life", None, 10),
             ),
             (
                 "get_links_between_texts",
@@ -613,3 +613,41 @@ class TestBoundedResults:
         assert len(text) > 50_000 and "[TRUNCATED" not in text
         assert text.startswith('{\n  "text"')
         client.resolve_ref.assert_not_called()
+
+
+class TestSemanticSearchTrim:
+    """semantic_search: no filters passed; the chatbot path trims, MCP is unchanged."""
+
+    @staticmethod
+    def _client(hits):
+        client = Mock()
+        client.semantic_search = AsyncMock(return_value={"results": hits})
+        return client
+
+    @pytest.mark.asyncio
+    async def test_chatbot_path_keeps_top_ten_with_short_excerpts_and_no_linked_refs(self):
+        import json
+
+        hits = [{"ref": f"Genesis 1:{i}", "text": "y" * 1300} for i in range(25)]
+        client = self._client(hits)
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "semantic_search", {"query": "light", "filters": {"x": 1}}
+        )
+        client.semantic_search.assert_awaited_once_with(
+            "light", None, 10, include_linked_refs=False
+        )
+        out = json.loads(result.content[0]["text"])["results"]
+        assert len(out) == 10
+        assert all(len(h["text"]) == 303 for h in out)
+        assert out[0]["ref"] == "Genesis 1:0"
+
+    @pytest.mark.asyncio
+    async def test_mcp_path_is_not_trimmed(self):
+        import json
+
+        hits = [{"ref": f"Genesis 1:{i}", "text": "y" * 1300} for i in range(25)]
+        client = self._client(hits)
+        result = await SefariaToolExecutor(client).execute("semantic_search", {"query": "light"})
+        client.semantic_search.assert_awaited_once_with("light", None, 10)
+        out = json.loads(result.content[0]["text"])["results"]
+        assert len(out) == 25 and len(out[0]["text"]) == 1300
