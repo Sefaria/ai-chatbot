@@ -209,7 +209,7 @@ class TurnOrchestrator:
             tools=sdk_tools,
         )
 
-        system_prompt = prompt_result.full_prompt
+        system_prompt = prompt_result.system_prompt
 
         options, system_prompt_in_options = self.options_builder.build(
             system_prompt=system_prompt,
@@ -228,9 +228,7 @@ class TurnOrchestrator:
         # Avoid sending the full prompt text if it's already included in the options
         # (e.g. via a system prompt) to save tokens and improve trace clarity.
         prompt_text = (
-            prompt_result.full_prompt
-            if not system_prompt_in_options
-            else prompt_result.conversation_text
+            prompt_result.full_prompt if not system_prompt_in_options else prompt_result.user_prompt
         )
 
         emitter.emit(AgentProgressUpdate(type="status", text="Thinking..."))
