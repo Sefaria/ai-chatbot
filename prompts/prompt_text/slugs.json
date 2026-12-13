@@ -1,0 +1,8 @@
+{
+  "core-8fbc": "core",
+  "core-v2": "core_v2_6",
+  "response-format": "response_format",
+  "guardrail-checker": "guardrail",
+  "router-classifier": "router",
+  "Translation": "translation"
+}

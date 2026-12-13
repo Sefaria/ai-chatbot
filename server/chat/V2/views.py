@@ -70,6 +70,7 @@ from .logging import get_turn_logging_service
 from .origin import resolve_origin
 from .pricing import CostAccumulator, bind_cost_accumulator, reset_cost_accumulator
 from .prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE, INTERNAL_ERROR_MESSAGE
+from .prompts.prompt_service import resolve_core_prompt_slug
 from .services import (
     create_or_get_session,
     load_session_summary,
@@ -488,9 +489,9 @@ def chat_stream_v2(request):
     summary_text = load_session_summary(session)
 
     # Only core prompt slug is used for v2 streaming.
-    core_prompt_slug = (prompt_slugs.get("corePromptSlug") or "").strip()
-    if not core_prompt_slug:
-        core_prompt_slug = settings.CORE_PROMPT_SLUG
+    core_prompt_slug = resolve_core_prompt_slug(
+        prompt_slugs.get("corePromptSlug"), staff=actor.labs_allowed
+    )
 
     # Save user message
     user_message = save_user_message(
