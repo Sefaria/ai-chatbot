@@ -69,13 +69,13 @@ def create_or_get_session(
                     validate_session_ownership(existing, actor)
                 for field, value in defaults.items():
                     setattr(existing, field, value)
-                existing.save()
+                existing.save(update_fields=list(defaults))
                 return existing, False
         except IntegrityError:
             # Another request created the row between our read and our insert: lock it and check.
             if attempt:
                 raise
-    raise AssertionError("unreachable")
+    raise AssertionError("unreachable")  # the second IntegrityError re-raises above
 
 
 def load_session_summary(session: ChatSession) -> str:
