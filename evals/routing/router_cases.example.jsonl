@@ -1,0 +1,3 @@
+{"id": "ex-router-1", "message": "thanks!", "route": "other", "example": true}
+{"id": "ex-router-2", "message": "yes", "route": "discovery", "prior_assistant_turn": "Would you like me to find the Rashi on this verse?", "example": true}
+{"id": "ex-router-3", "message": "Translate Genesis 1:1 for me", "route": "translation", "example": true}
