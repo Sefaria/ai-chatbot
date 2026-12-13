@@ -26,3 +26,12 @@ app labels allowed (app name only, from a fixed list).
 - [ ] Alert rules for error share and latency.
 
 Prometheus keeps 14 days, so longer trends need recording rules or another store.
+
+## Skills over MCP (stacked on the labels branch)
+
+- [x] Raise the pin to `fastmcp>=4.2.0,<5`, the first version with `fastmcp.skills.provider`.
+- [x] Serve three instruction-only skills from `server/mcp_server/skills/` on the public `/mcp` surface only: `find-a-source`, `compare-commentaries` and `cite-correctly`.
+- [x] Count `skills/list` and `skills/get` requests, and SKILL.md loads, by client and surface. The `skill` label is limited to the skills we serve, plus `other`.
+- [x] Test that `/mcp` over stateless HTTP answers `server/discover` with the skills extension. Without that, Claude Code never asks for skills.
+- Decision (Yotam, card Q9): no bundled scripts. Claude Code runs none and ignores `allowed-tools` for MCP-served skills, so each skill is steps that call existing tools.
+- [ ] After deploy: check in Claude Code 2.1.331 or later that `Sefaria:find-a-source` loads, then add skill panels to the adoption dashboard.
