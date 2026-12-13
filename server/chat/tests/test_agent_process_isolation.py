@@ -68,6 +68,11 @@ def test_cli_reads_no_claude_md_or_memory_and_sends_no_extra_traffic(monkeypatch
     assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
 
 
+def test_cli_loads_the_sefaria_tools_up_front_without_a_tool_search_round_trip(monkeypatch):
+    env = _options(monkeypatch)["env"]
+    assert env["ENABLE_TOOL_SEARCH"] == "false"
+
+
 def test_cli_runs_in_an_empty_directory(monkeypatch):
     cwd = _options(monkeypatch)["cwd"]
     assert os.path.isdir(cwd)
