@@ -10,6 +10,7 @@ on:
       - "prompts/response_format.py"
       - "prompts/router.py"
       - "server/chatbot_server/model_defaults.py"
+      - "server/chatbot_server/model_profiles.py"
       - "prompts/prompt_text/core.md"
       - "prompts/prompt_text/guardrail.md"
       - "prompts/prompt_text/response_format.md"

@@ -20,6 +20,12 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 
+from chatbot_server.model_profiles import (
+    sampling_kwargs,
+    supports_forced_tool_choice,
+    tool_choice_kwargs,
+)
+
 from ..agent.sefaria_client import SefariaClient, _get_configured_sefaria_base_url
 from ..pricing import tracked_messages_create
 from ..utils import get_anthropic_client, make_singleton
@@ -277,6 +283,10 @@ EXTRACTION_SYSTEM_PROMPT = (
 )
 
 
+# Appended when the model cannot be forced to call the tool (tool_choice auto).
+_TOOL_CALL_HINT = "\n\nAlways answer by calling the extract_topics tool."
+
+
 @dataclass
 class Candidate:
     label: str
@@ -495,19 +505,33 @@ class AppetizerService:
         self, user_message: str, calendar_context: str
     ) -> list[Candidate]:
         """Return up to 3 structured candidates from the user's message (empty = NONE)."""
+        profile = settings.ACTIVE_MODEL_PROFILE
+        model = settings.APPETIZER_MODEL
+        system = f"{EXTRACTION_SYSTEM_PROMPT}\n\n{calendar_context}"
+        if not supports_forced_tool_choice(model):
+            system += _TOOL_CALL_HINT
         try:
             response = await asyncio.to_thread(
                 tracked_messages_create,
                 self.client,
-                model=settings.APPETIZER_MODEL,
-                max_tokens=300,
-                temperature=0.0,
-                system=f"{EXTRACTION_SYSTEM_PROMPT}\n\n{calendar_context}",
+                model=model,
+                max_tokens=profile.appetizer_max_tokens,
+                **sampling_kwargs(model, 0.0),
+                system=system,
                 messages=[{"role": "user", "content": user_message}],
                 tools=[TOPIC_EXTRACTION_TOOL],
-                tool_choice={"type": "tool", "name": "extract_topics"},
+                **tool_choice_kwargs(model, "extract_topics"),
             )
-            raw = response.content[0].input.get("candidates", []) or []
+            # With tool_choice auto the model may put text before the tool call.
+            tool_block = next(
+                (b for b in response.content if getattr(b, "type", None) == "tool_use"), None
+            )
+            if tool_block is None and not supports_forced_tool_choice(model):
+                logger.warning(
+                    "Appetizer: %s reply has no tool_use block, treating as no topics",
+                    model,
+                )
+            raw = (tool_block.input.get("candidates", []) if tool_block else []) or []
             candidates: list[Candidate] = []
             for c in raw:
                 label = (c.get("label") or "").strip()
