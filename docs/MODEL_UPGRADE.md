@@ -39,3 +39,24 @@ thinking, effort) are derived from the model id actually sent, so an env overrid
 Note: `model_defaults.py` and `model_profiles.py` are in the `push-prompts.yml` paths, so merging a change to either pushes prompts to Braintrust.
 
 Tests: `server/chat/tests/test_model_profiles.py` covers the default profile, the switch, env overrides and the API flags.
+
+## Sonnet 5.5 prompts and rollout gate
+
+The `sonnet-5-5` profile uses `prompts/prompt_text/core_sonnet55.md` and `response_format_sonnet55.md`
+(the v2.6 prompts from the eval rounds), with slugs `core-sonnet55-sandbox` and `response-format-sonnet55-sandbox`.
+They are not in `push-prompts.yml`: nothing sends them to Braintrust automatically. The runtime fetches the
+profile's slugs from Braintrust, so the order is:
+
+1. Send the profile's prompt files to its sandbox slugs (never the production slugs):
+
+   ```bash
+   PROMPT_SLUG_OVERRIDE=core-sonnet55-sandbox            python prompts/core.py            --profile sonnet-5-5
+   PROMPT_SLUG_OVERRIDE=response-format-sonnet55-sandbox python prompts/response_format.py --profile sonnet-5-5
+   ```
+
+2. Run the link-validity regression set (at least 20 en/he prompts, including the shiur prompt) on a preview with
+   `ANSWER_MODEL_PROFILE=sonnet-5-5`. First-pass `links_are_valid` must not drop below today's and safety must not
+   get worse.
+3. Only if the gate passes, flip `ANSWER_MODEL_PROFILE=sonnet-5-5` in the deploy config.
+
+The files are the v2.6 text from Mickey's doc "LA System Prompt Review — Nov 2026"; a test pins their SHA-256.

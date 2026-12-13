@@ -111,9 +111,10 @@ _SONNET_5_5 = ModelProfile(
     effort="high",
     core_prompt_slug="core-sonnet55-sandbox",
     response_format_prompt_slug="response-format-sonnet55-sandbox",
-    # The sandbox slugs are pushed from the same repo files until a 5.5 variant is written.
-    core_prompt_file="prompts/prompt_text/core.md",
-    response_format_prompt_file="prompts/prompt_text/response_format.md",
+    # Sonnet 5.5 prompts (v2.6): sent by hand to the sandbox slugs before the preview evals, and the profile
+    # is flipped only if the rollout gate in docs/MODEL_UPGRADE.md passes; not in push-prompts.yml.
+    core_prompt_file="prompts/prompt_text/core_sonnet55.md",
+    response_format_prompt_file="prompts/prompt_text/response_format_sonnet55.md",
     appetizer_model="claude-haiku-5-5",
     appetizer_max_tokens=1000,
     router_model="claude-haiku-5-5",
