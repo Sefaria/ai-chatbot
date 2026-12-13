@@ -15,6 +15,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
 from .catalog_service import CatalogService
 from .contracts import MessageContext
 from .sefaria_client import SefariaClient
@@ -26,6 +28,18 @@ logger = logging.getLogger("chat.agent")
 # rarely carries more than a few dozen links.
 MAX_VALIDATED_RESPONSE_CHARS = 100_000
 MAX_VALIDATED_LINKS = 50
+
+# Chatbot path only: the most characters of one tool result handed to the model.
+# Claude Code spills results over about 50k characters to a file and the model then
+# pages through it with built-in tools; staying well under that avoids the loop.
+MAX_TOOL_RESULT_CHARS = 20_000
+
+# Tools that return text or links for one ref and can balloon when the ref is a whole book.
+BOOK_LEVEL_REF_TOOLS = {
+    "get_text": "reference",
+    "get_links_between_texts": "reference",
+    "get_english_translations": "reference",
+}
 
 
 @dataclass
@@ -42,10 +56,15 @@ class SefariaToolExecutor:
     """Routes tool calls to SefariaClient methods and normalizes results.
 
     Stateless except for the shared SefariaClient (HTTP connection pool).
+
+    With ``bound_results=True`` (the chatbot path) results are compact JSON capped at
+    ``MAX_TOOL_RESULT_CHARS``, book-level refs are refused and Sefaria's error body is
+    passed through. The public MCP server keeps the default, so its results are unchanged.
     """
 
-    def __init__(self, client: SefariaClient | None = None):
+    def __init__(self, client: SefariaClient | None = None, bound_results: bool = False):
         self.client = client or SefariaClient()
+        self.bound_results = bound_results
         self.catalog_service = CatalogService(self.client)
 
     def set_message_context(self, context: MessageContext) -> None:
@@ -55,11 +74,63 @@ class SefariaToolExecutor:
     async def execute(self, tool_name: str, tool_input: dict[str, Any]) -> ToolResult:
         """Execute a tool by name. Errors are caught and returned as ToolResult(is_error=True)."""
         try:
+            if self.bound_results:
+                refusal = await self._book_level_refusal(tool_name, tool_input)
+                if refusal:
+                    return self._wrap_error(refusal)
             result = await self._dispatch(tool_name, tool_input)
-            return self._wrap(result)
+            return self._wrap(result, tool_name, tool_input)
         except Exception as e:
             logger.error(f"Tool execution error for {tool_name}: {e}")
-            return self._wrap_error(str(e))
+            return self._wrap_error(self._error_message(e))
+
+    def _error_message(self, error: Exception) -> str:
+        """The error text for the model; on the chatbot path, Sefaria's own error body."""
+        if self.bound_results and isinstance(error, httpx.HTTPStatusError):
+            body = error.response.text.strip()
+            if body:
+                try:
+                    parsed = json.loads(body)
+                    if isinstance(parsed, dict) and parsed.get("error"):
+                        body = str(parsed["error"])
+                except ValueError:
+                    pass
+                return f"Sefaria returned HTTP {error.response.status_code}: {body[:2000]}"
+        return str(error)
+
+    async def _book_level_refusal(self, tool_name: str, tool_input: dict[str, Any]) -> str | None:
+        """An error for a ref that names a whole book, which Sefaria answers with megabytes."""
+        arg_name = BOOK_LEVEL_REF_TOOLS.get(tool_name)
+        ref = tool_input.get(arg_name) if arg_name else None
+        if not ref:
+            return None
+        resolved = await self.client.resolve_ref(ref)
+        if resolved and _is_book_level(resolved) and await self._is_multi_chapter(resolved):
+            return (
+                f'"{ref}" names a whole book ("{resolved.get("en") or ref}"), which is too large '
+                "to fetch. Ask for a specific chapter, daf or section (for example "
+                '"Genesis 1" or "Berakhot 2a"); use catalog_get_node to see how the book is divided.'
+            )
+        return None
+
+    async def _is_multi_chapter(self, resolved: dict[str, Any]) -> bool:
+        """True only when a probe clearly shows a multi-chapter book, such as Genesis or Berakhot.
+
+        Sefaria reads a number after a one-chapter book's name as a verse of chapter 1, so
+        "Obadiah 2" resolves to "Obadiah.1.2" while "Genesis 2" resolves to "Genesis.2" and
+        "Berakhot 2" to "Berakhot.2a". A named node inside a larger text ("Pesach Haggadah,
+        Kadesh", "Ramban on Genesis, Introduction") has a comma in its title and cannot be
+        told apart from a chapter that way, and a probe that does not resolve to
+        "<book>.<one section>" shows nothing. In those cases the ref is not refused: the
+        result cap already bounds what a fetch can return.
+        """
+        title = resolved.get("en") or ""
+        base = resolved.get("url_ref") or ""
+        if not title or "," in title or not base:
+            return False
+        probe = await self.client.resolve_ref(f"{title} 2")
+        url = (probe or {}).get("url_ref") or ""
+        return url.startswith(base + ".") and "." not in url[len(base) + 1 :]
 
     async def _validate_response_links(self, response_text: str) -> dict[str, Any]:
         """Check a draft response's links, as a tool the agent can call itself.
@@ -242,14 +313,21 @@ class SefariaToolExecutor:
     # Result normalization
     # -------------------------------------------------------------------
 
-    def _wrap(self, payload: Any) -> ToolResult:
+    def _wrap(
+        self, payload: Any, tool_name: str = "", tool_input: dict[str, Any] | None = None
+    ) -> ToolResult:
         """Wrap a successful result as a text content block.
         Dicts/lists are JSON-serialized so Claude can read them.
         """
         if isinstance(payload, str):
             text = payload
+        elif self.bound_results:
+            text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         else:
             text = json.dumps(payload, indent=2, ensure_ascii=False)
+
+        if self.bound_results and len(text) > MAX_TOOL_RESULT_CHARS:
+            text = _truncate_result(text, tool_name, tool_input or {})
 
         return ToolResult(content=[{"type": "text", "text": text}], is_error=False)
 
@@ -258,6 +336,33 @@ class SefariaToolExecutor:
         return ToolResult(
             content=[{"type": "text", "text": json.dumps({"error": message})}], is_error=True
         )
+
+
+def _is_book_level(resolved: dict[str, Any]) -> bool:
+    """True when a resolved ref has no section: no dotted section in its URL form and no digit."""
+    url_ref = resolved.get("url_ref") or ""
+    normalized = resolved.get("en") or ""
+    return bool(url_ref) and "." not in url_ref and not any(c.isdigit() for c in normalized)
+
+
+def _truncate_result(text: str, tool_name: str, tool_input: dict[str, Any]) -> str:
+    """Cut a result at the cap and say so loudly, with how to continue."""
+    ref = next(
+        (tool_input[k] for k in ("reference", "book_name", "query") if tool_input.get(k)), ""
+    )
+    if tool_name in BOOK_LEVEL_REF_TOOLS and ref:
+        how = (
+            f'Continue by calling {tool_name} again with a narrower or the next ref than "{ref}" '
+            f"(a smaller range, or the following section); {MAX_TOOL_RESULT_CHARS:,} characters "
+            "were shown from the start."
+        )
+    else:
+        how = "Narrow the query, add a filter or lower size to get the rest."
+    marker = (
+        f"\n\n[TRUNCATED: this result was {len(text):,} characters and was cut at "
+        f"{MAX_TOOL_RESULT_CHARS:,}. Content after this point is missing. {how}]"
+    )
+    return text[:MAX_TOOL_RESULT_CHARS] + marker
 
 
 def _bounded(input_data: dict[str, Any], key: str, default: int | None) -> int | None:

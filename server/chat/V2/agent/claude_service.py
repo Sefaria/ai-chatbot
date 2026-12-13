@@ -39,6 +39,7 @@ from .sdk_runner import ClaudeSDKRunner
 from .sefaria_client import SefariaClient
 from .tool_executor import SefariaToolExecutor
 from .tool_runtime import ToolRuntime
+from .tool_surface import MCP_SERVER_NAME
 from .trace_logger import BraintrustTraceLogger
 from .tracing_guard import install_tracing_guard
 from .turn_orchestrator import TurnOrchestrator
@@ -96,8 +97,8 @@ class ClaudeAgentService:
         self.temperature = temperature
 
         self.sefaria_client = SefariaClient()
-        self.tool_executor = SefariaToolExecutor(self.sefaria_client)
-        self._mcp_server_name = "sefaria"
+        self.tool_executor = SefariaToolExecutor(self.sefaria_client, bound_results=True)
+        self._mcp_server_name = MCP_SERVER_NAME
 
         self._setup_braintrust_tracing()
 
@@ -117,6 +118,8 @@ class ClaudeAgentService:
             client_cls=ClaudeSDKClient,
             assistant_message_cls=AssistantMessage,
             result_message_cls=ResultMessage,
+            mcp_server_name=self._mcp_server_name,
+            tool_surface_enforce=django_settings.AGENT_TOOL_SURFACE_ENFORCE,
         )
         guardrail_gate = DefaultGuardrailGate(logger=logger)
         trace_logger = BraintrustTraceLogger()

@@ -66,6 +66,10 @@ class BraintrustTraceLogger:
             }
         )
 
+    def log_tool_surface(self, *, bt_span: Any, tool_surface_ok: bool | None) -> None:
+        # True, False, or None when the init message never arrived and nothing was checked.
+        bt_span.log(metadata={"tool_surface_ok": tool_surface_ok})
+
     def log_error(self, *, bt_span: Any, exc: Exception, latency_ms: int) -> None:
         error_str = str(exc)
         bt_span.log(

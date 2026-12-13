@@ -1,9 +1,9 @@
 """Tests for the CLAUDE_SDK_DEBUG switch in SDKOptionsBuilder.
 
 Covers:
-- unset variable keeps debug output on (prior default)
-- explicit falsy strings turn debug output off
-- explicit truthy strings keep debug output on
+- unset variable keeps debug output off
+- explicit falsy strings keep debug output off
+- explicit truthy strings turn debug output on
 """
 
 import pytest
@@ -36,10 +36,10 @@ def _build_options(monkeypatch, debug_value):
 
 
 class TestSDKDebugSwitch:
-    def test_unset_keeps_debug_enabled(self, monkeypatch):
+    def test_unset_keeps_debug_disabled(self, monkeypatch):
         options = _build_options(monkeypatch, None)
-        assert options.get("extra_args") == {"debug-to-stderr": None}
-        assert "stderr" in options
+        assert "extra_args" not in options
+        assert "stderr" not in options
 
     @pytest.mark.parametrize("value", ["0", "false", "FALSE", " 0 ", "no", "off"])
     def test_falsy_values_disable_debug(self, monkeypatch, value):

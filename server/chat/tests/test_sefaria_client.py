@@ -289,6 +289,76 @@ class TestSemanticSearch:
 
         assert result == expected_results
 
+    @staticmethod
+    def _status_error(code):
+        import httpx
+
+        req = httpx.Request("POST", "https://www.sefaria.org/api/knn-search")
+        return httpx.HTTPStatusError(
+            "boom", request=req, response=httpx.Response(code, request=req)
+        )
+
+    @staticmethod
+    def _ok(payload):
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return payload
+
+        return R()
+
+    @pytest.mark.asyncio
+    async def test_retries_once_on_5xx_then_succeeds(self, client):
+        expected = {"results": [{"ref": "Genesis 1:1"}]}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[self._status_error(503), self._ok(expected)])
+        with patch.object(client, "_get_client", return_value=mock_client):
+            result = await client.semantic_search("q")
+        assert result == expected
+        assert mock_client.post.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_retries_once_on_timeout_then_falls_back_to_keyword(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=httpx.ReadTimeout("slow"))
+        keyword = [{"ref": "Genesis 1:1"}]
+        with (
+            patch.object(client, "_get_client", return_value=mock_client),
+            patch.object(client, "text_search", AsyncMock(return_value=keyword)) as ts,
+        ):
+            result = await client.semantic_search("q", limit=5)
+        assert mock_client.post.await_count == 2
+        ts.assert_awaited_once_with("q", size=5)
+        assert result == {"fallback": "keyword_search", "results": keyword}
+
+    @pytest.mark.asyncio
+    async def test_4xx_other_than_404_is_not_retried(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=self._status_error(400))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.semantic_search("q")
+        assert mock_client.post.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_raises_original_error_when_keyword_fallback_also_fails(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=self._status_error(500))
+        with (
+            patch.object(client, "_get_client", return_value=mock_client),
+            patch.object(client, "text_search", AsyncMock(side_effect=httpx.ConnectError("x"))),
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.semantic_search("q")
+
 
 class TestTextSearch:
     """Test text_search empty result handling."""

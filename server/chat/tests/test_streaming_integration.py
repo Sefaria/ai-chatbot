@@ -942,6 +942,38 @@ class TestStreamingEndpointRecovery:
         assert user_msg.response_message.content == "Recovered despite summary failure"
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_error_fallback_reply_is_not_summarized(self, client, secret):
+        """The error fallback text must never reach the conversation summary."""
+        from chat.V2.prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE
+
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content=ERROR_FALLBACK_MESSAGE,
+                tool_calls=[],
+                latency_ms=80,
+                trace_id="trace_fallback_summary",
+            )
+        )
+        request_data = {
+            "userId": create_test_token("user_fb_summary", secret),
+            "sessionId": "sess_fb_summary",
+            "messageId": "msg_fb_summary",
+            "timestamp": timezone.now().isoformat(),
+            "text": "Hello",
+        }
+
+        with patch("chat.V2.views.get_agent_service", return_value=mock_agent):
+            with patch("chat.V2.views.get_summary_service") as mock_summary_service:
+                response = client.post("/api/v2/chat/stream", data=request_data, format="json")
+                content = b"".join(response.streaming_content).decode("utf-8")
+
+        assert "event: message" in content
+        mock_summary_service.return_value.update_summary.assert_not_called()
+        session = ChatSession.objects.get(session_id="sess_fb_summary")
+        assert session.summary_updated_at is None
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     def test_recovery_endpoint_returns_linked_response(self, client, secret):
         """Recovery endpoint should return an already linked assistant response."""
         raw_sefaria_user_id = "186014"

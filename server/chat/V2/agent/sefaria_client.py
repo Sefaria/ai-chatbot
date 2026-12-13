@@ -381,17 +381,35 @@ class SefariaClient:
         url = f"{self.base_url}/api/knn-search"
         client = await self._get_client()
 
+        last_error: httpx.HTTPError | None = None
+        for attempt in (1, 2):
+            try:
+                response = await client.post(url, json=payload, headers=headers)
+                response.raise_for_status()
+                logger.info("semantic_search answered via knn (attempt %d)", attempt)
+                return response.json()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 404:
+                    return {
+                        "error": "Semantic search is currently unavailable.",
+                        "suggestion": "Use specific_keyword_search instead for keyword-based search.",
+                    }
+                if e.response.status_code < 500:
+                    raise
+                last_error = e
+            except httpx.TimeoutException as e:
+                last_error = e
+            logger.warning("semantic_search attempt %d failed: %s", attempt, last_error)
+
         try:
-            response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 404:
-                return {
-                    "error": "Semantic search is currently unavailable.",
-                    "suggestion": "Use specific_keyword_search instead for keyword-based search.",
-                }
-            raise
+            fallback = await self.text_search(query, size=limit)
+        except httpx.HTTPError:
+            logger.warning("semantic_search keyword fallback failed")
+            raise last_error from None
+        logger.info("semantic_search answered via keyword fallback")
+        if isinstance(fallback, dict):
+            return {**fallback, "fallback": "keyword_search"}
+        return {"fallback": "keyword_search", "results": fallback}
 
     async def get_links_between_texts(
         self, reference: str, with_text: str = "0", category: str | None = None

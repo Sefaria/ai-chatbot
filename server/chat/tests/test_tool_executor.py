@@ -458,3 +458,158 @@ class TestValidateRefsBounds:
 
         refs = ALL_TOOLS["validate_refs"]["input_schema"]["properties"]["refs"]
         assert refs["maxItems"] == MAX_REFS_PER_VALIDATION
+
+
+class TestBoundedResults:
+    """Chatbot path (bound_results=True): capped, compact, book-level refs refused."""
+
+    @pytest.fixture
+    def client(self):
+        client = Mock()
+        client.get_text = AsyncMock(return_value={"text": "x" * 50_000})
+        client.resolve_ref = AsyncMock(
+            return_value={"is_ref": True, "url_ref": "Genesis.1", "en": "Genesis 1", "he": ""}
+        )
+        return client
+
+    @pytest.mark.asyncio
+    async def test_oversized_result_is_cut_with_marker_and_continuation(self, client):
+        from chat.V2.agent.tool_executor import MAX_TOOL_RESULT_CHARS
+
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Genesis 1"}
+        )
+        text = result.content[0]["text"]
+        assert not result.is_error
+        assert text.startswith('{"text":"xxx')
+        assert "[TRUNCATED" in text and "Genesis 1" in text
+        assert len(text) < MAX_TOOL_RESULT_CHARS + 600
+
+    @pytest.mark.asyncio
+    async def test_small_result_is_compact_json_without_marker(self, client):
+        client.get_text = AsyncMock(return_value={"text": ["a", "b"]})
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Genesis 1"}
+        )
+        assert result.content[0]["text"] == '{"text":["a","b"]}'
+
+    @pytest.mark.asyncio
+    async def test_book_level_ref_is_refused_without_fetching(self, client):
+        client.resolve_ref = self._resolver(
+            {
+                "Berakhot": {"is_ref": True, "url_ref": "Berakhot", "en": "Berakhot", "he": ""},
+                "Berakhot 2": {"is_ref": True, "url_ref": "Berakhot.2a", "en": "Berakhot 2a"},
+            }
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Berakhot"}
+        )
+        assert result.is_error
+        assert "whole book" in result.content[0]["text"]
+        client.get_text.assert_not_called()
+
+    @staticmethod
+    def _resolver(table):
+        async def resolve(ref):
+            return table.get(ref)
+
+        return AsyncMock(side_effect=resolve)
+
+    @pytest.mark.asyncio
+    async def test_genesis_is_refused_as_a_whole_book(self, client):
+        client.resolve_ref = self._resolver(
+            {
+                "Genesis": {"is_ref": True, "url_ref": "Genesis", "en": "Genesis", "he": ""},
+                "Genesis 2": {"is_ref": True, "url_ref": "Genesis.2", "en": "Genesis 2", "he": ""},
+            }
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Genesis"}
+        )
+        assert result.is_error
+        assert "whole book" in result.content[0]["text"]
+        client.get_text.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_single_chapter_book_is_not_refused(self, client):
+        client.resolve_ref = self._resolver(
+            {
+                "Obadiah": {"is_ref": True, "url_ref": "Obadiah", "en": "Obadiah", "he": ""},
+                "Obadiah 2": {
+                    "is_ref": True,
+                    "url_ref": "Obadiah.1.2",
+                    "en": "Obadiah 1:2",
+                    "he": "",
+                },
+            }
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Obadiah"}
+        )
+        assert not result.is_error
+        client.get_text.assert_called_once_with("Obadiah")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "url_ref", "probe"),
+        [
+            # A probe that resolves to a section of the node, or does not resolve at all.
+            ("Pesach Haggadah, Kadesh", "Pesach_Haggadah,_Kadesh", "Pesach_Haggadah,_Kadesh.2"),
+            ("Pesach Haggadah, Kadesh", "Pesach_Haggadah,_Kadesh", None),
+            ("Ramban on Genesis, Introduction", "Ramban_on_Genesis,_Introduction", None),
+            (
+                "Ramban on Genesis, Introduction",
+                "Ramban_on_Genesis,_Introduction",
+                "Ramban_on_Genesis,_Introduction.2",
+            ),
+        ],
+    )
+    async def test_named_leaf_node_is_not_refused_when_the_probe_is_unclear(
+        self, client, name, url_ref, probe
+    ):
+        ref = name
+        table = {ref: {"is_ref": True, "url_ref": url_ref, "en": name, "he": ""}}
+        if probe:
+            table[f"{name} 2"] = {"is_ref": True, "url_ref": probe, "en": f"{name} 2"}
+        client.resolve_ref = self._resolver(table)
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": ref}
+        )
+        assert not result.is_error
+        client.get_text.assert_called_once_with(ref)
+
+    @pytest.mark.asyncio
+    async def test_book_is_not_refused_when_the_probe_does_not_resolve(self, client):
+        client.resolve_ref = self._resolver(
+            {"Zohar": {"is_ref": True, "url_ref": "Zohar", "en": "Zohar", "he": ""}}
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Zohar"}
+        )
+        assert not result.is_error
+
+    @pytest.mark.asyncio
+    async def test_sefaria_error_body_is_passed_through(self, client):
+        import httpx
+
+        request = httpx.Request("GET", "https://x/api/v3/texts/Zohar")
+        response = httpx.Response(
+            400, json={"error": "Please pass a more specific ref"}, request=request
+        )
+        client.get_text = AsyncMock(
+            side_effect=httpx.HTTPStatusError("400", request=request, response=response)
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Genesis 1"}
+        )
+        assert result.is_error
+        assert "more specific ref" in result.content[0]["text"]
+
+    @pytest.mark.asyncio
+    async def test_default_executor_result_unchanged_for_mcp(self, client):
+        executor = SefariaToolExecutor(client)
+        result = await executor.execute("get_text", {"reference": "Genesis 1"})
+        text = result.content[0]["text"]
+        assert len(text) > 50_000 and "[TRUNCATED" not in text
+        assert text.startswith('{\n  "text"')
+        client.resolve_ref.assert_not_called()

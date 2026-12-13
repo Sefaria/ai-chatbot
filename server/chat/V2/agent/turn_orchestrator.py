@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
 from collections.abc import Callable
 from typing import Any
@@ -116,22 +118,31 @@ class TurnOrchestrator:
             model=self.model,
         )
 
-        guardrail_response = await self.guardrail_gate.run_guardrail(
-            bt_span=bt_span,
-            user_message=last_user_message,
-            context=context,
-            start_time=start_time,
+        # The router needs only the user message and fails open, so it runs
+        # alongside the guardrail. A block discards the router result.
+        router_task = asyncio.ensure_future(
+            self.router.run_router(bt_span, last_user_message, messages)
         )
-        if guardrail_response:
-            # The guardrail may have been in flight when the user stopped, and
-            # this early return would otherwise skip every later checkpoint.
-            raise_if_cancelled()
-            return guardrail_response
+        try:
+            guardrail_response = await self.guardrail_gate.run_guardrail(
+                bt_span=bt_span,
+                user_message=last_user_message,
+                context=context,
+                start_time=start_time,
+            )
+            if guardrail_response:
+                # The guardrail may have been in flight when the user stopped, and
+                # this early return would otherwise skip every later checkpoint.
+                raise_if_cancelled()
+                return guardrail_response
 
-        raise_if_cancelled()
-        router_prompt_id, route, messages = await self.router.run_router(
-            bt_span, last_user_message, messages
-        )
+            raise_if_cancelled()
+            router_prompt_id, route, messages = await router_task
+        finally:
+            if not router_task.done():
+                router_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await router_task
         if router_prompt_id:
             core_prompt_id = router_prompt_id
 
@@ -229,6 +240,9 @@ class TurnOrchestrator:
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
 
+        self.trace_logger.log_tool_surface(
+            bt_span=bt_span, tool_surface_ok=sdk_result.tool_surface_ok
+        )
         emit_synthesis_status_once()
         # The streamed answer text is complete; link validation and saving
         # still follow, but the client can stop showing "Writing…" now.

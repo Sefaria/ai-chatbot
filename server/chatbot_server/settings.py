@@ -276,6 +276,13 @@ SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-4-5-20251001")
 LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 
 # ============================================================================
+# Agent tool surface
+# ============================================================================
+# - AGENT_TOOL_SURFACE_ENFORCE: when true, a non-Sefaria tool in the CLI's init message aborts the turn;
+#   by default (false) it is only logged and flagged on the trace (tool_surface_ok=false).
+AGENT_TOOL_SURFACE_ENFORCE = os.environ.get("AGENT_TOOL_SURFACE_ENFORCE", "false").lower() == "true"
+
+# ============================================================================
 # Sefaria API Configuration (optional)
 # ============================================================================
 # - SEFARIA_API_BASE_URL (default: https://www.sefaria.org)
