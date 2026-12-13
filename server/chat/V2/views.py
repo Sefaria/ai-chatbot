@@ -33,7 +33,8 @@ from urllib.parse import urlsplit
 import braintrust
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import F
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 from rest_framework import status
@@ -67,7 +68,7 @@ from .agent import (
 from .agent.tracing_guard import suppress_tracing
 from .logging import get_turn_logging_service
 from .origin import resolve_origin
-from .pricing import bind_cost_accumulator, init_cost_accumulator, reset_cost_accumulator
+from .pricing import CostAccumulator, bind_cost_accumulator, reset_cost_accumulator
 from .prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE, INTERNAL_ERROR_MESSAGE
 from .services import (
     create_or_get_session,
@@ -377,9 +378,13 @@ def chat_stream_v2(request):
     # runs async and only ever reads the in-memory flag.
     cancel_event = threading.Event()
     appetizer_metrics = {}
+    # One accumulator per turn, created before the appetizer thread starts so the
+    # appetizer's LLM cost lands in the same total as guardrail, router and summary.
+    cost_accumulator = CostAccumulator()
 
     def run_appetizer():
         """Background thread: fast Haiku topic lookup, parallel to main agent."""
+        bind_cost_accumulator(cost_accumulator)
         t_start = time.time()
         logger.info(
             "Appetizer thread started at +%dms for: %s",
@@ -473,7 +478,7 @@ def chat_stream_v2(request):
     labs_enabled = context.get("labs", prompt_slugs.get("labs", False))
 
     appetizer_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    appetizer_executor.submit(run_appetizer)
+    appetizer_future = appetizer_executor.submit(run_appetizer)
     turn_id = ChatMessage.generate_turn_id()
 
     # Create or get session with ownership validation
@@ -545,14 +550,53 @@ def chat_stream_v2(request):
             extra={"session_id": data["sessionId"], "turn_id": turn_id},
         )
         result_holder = {"response": None, "error": None, "cancelled": False}
+
+        cost_counted = {"aux": 0.0}
+        persisted: dict = {}
+        cost_patch_lock = threading.Lock()
+
+        def back_patch_late_cost() -> bool:
+            """Add cost recorded since the row was persisted (summary, a late appetizer).
+
+            Safe to call from the appetizer thread's done-callback and the request thread:
+            the lock plus `cost_counted` make each delta land exactly once.
+            """
+            response_message = persisted.get("message")
+            if response_message is None:
+                return False
+            own_connection = threading.get_ident() != persisted["request_thread"]
+            try:
+                with cost_patch_lock:
+                    delta = cost_accumulator.total - cost_counted["aux"]
+                    if delta <= 0:
+                        return False
+                    agent_response = result_holder["response"]
+                    agent_response.total_cost_usd = (agent_response.total_cost_usd or 0.0) + delta
+                    response_message.total_cost_usd = Decimal(str(agent_response.total_cost_usd))
+                    response_message.save(update_fields=["total_cost_usd"])
+                    # The session total already holds the cost known at persist time; add
+                    # only the late delta, in the database, so a concurrent turn's update
+                    # to the same row is not overwritten.
+                    ChatSession.objects.filter(session_id=response_message.session_id).update(
+                        total_cost_usd=F("total_cost_usd") + Decimal(str(delta))
+                    )
+                    cost_counted["aux"] += delta
+                    return True
+            except Exception:
+                logger.exception("Could not add late LLM cost to the persisted turn")
+                return False
+            finally:
+                if own_connection:
+                    connection.close()
+
         assistant_persisted = False
         final_event_sent = False
 
-        # Initialize the auxiliary-LLM cost accumulator in the outer context so
-        # the agent thread (via copy_context) can attribute guardrail/router
-        # costs to this turn. Summary cost is tracked separately via
-        # SummaryResult.cost_usd.
-        cost_accumulator = init_cost_accumulator()
+        # Bind the turn's auxiliary-LLM cost accumulator (created above, shared
+        # with the appetizer thread) in the outer context so the agent thread
+        # (via copy_context) can attribute guardrail/router costs to this turn.
+        # Summary cost is tracked separately via SummaryResult.cost_usd.
+        bind_cost_accumulator(cost_accumulator)
 
         def on_progress(update: AgentProgressUpdate):
             if stream_closed:
@@ -825,6 +869,7 @@ def chat_stream_v2(request):
             # below and pushes its own cost via the accumulator; we back-patch
             # the persisted row from the accumulator delta after summary.
             aux_cost_at_persist = cost_accumulator.total
+            cost_counted["aux"] = aux_cost_at_persist
             if aux_cost_at_persist > 0:
                 agent_response.total_cost_usd = (
                     agent_response.total_cost_usd or 0.0
@@ -850,6 +895,13 @@ def chat_stream_v2(request):
                 assistant_persisted = True
                 _mark_turn_completed(user_message.id)
 
+            # The appetizer can finish after the row is saved; when it does, its
+            # cost is added to the persisted total by this callback.
+            persisted["message"] = response_message
+            persisted["request_thread"] = threading.get_ident()
+            if appetizer_future is not None:
+                appetizer_future.add_done_callback(lambda _future: back_patch_late_cost())
+
             logger.info(
                 "Assistant row persisted",
                 extra={
@@ -870,13 +922,7 @@ def chat_stream_v2(request):
                 summary_text = new_summary.to_prompt_text()
 
                 # Back-patch any cost added since persist (summary, in practice).
-                post_persist_delta = cost_accumulator.total - aux_cost_at_persist
-                if post_persist_delta > 0:
-                    agent_response.total_cost_usd = (
-                        agent_response.total_cost_usd or 0.0
-                    ) + post_persist_delta
-                    response_message.total_cost_usd = Decimal(str(agent_response.total_cost_usd))
-                    response_message.save(update_fields=["total_cost_usd"])
+                if back_patch_late_cost():
                     logging_result.stats["totalCostUsd"] = agent_response.total_cost_usd
             except Exception:
                 logger.exception("Summary update failed after agent success")
@@ -969,7 +1015,7 @@ def chat_stream_v2(request):
             appetizer_executor.shutdown(wait=False)
             # Clear the ContextVar so the next request on this reused WSGI
             # thread can't accidentally read a stale accumulator before its
-            # own init_cost_accumulator() call.
+            # own bind_cost_accumulator() call.
             reset_cost_accumulator()
 
     response = StreamingHttpResponse(generate_sse(), content_type="text/event-stream")

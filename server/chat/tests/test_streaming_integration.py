@@ -1443,6 +1443,166 @@ class TestAppetizerTimeMetric:
 
 
 @pytest.mark.django_db
+class TestAppetizerCostInTurnTotal:
+    """The appetizer's LLM cost is part of the turn total, counted once."""
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views.concurrent.futures.ThreadPoolExecutor")
+    @patch("chat.V2.views.get_agent_service")
+    def test_appetizer_cost_is_added_once_to_the_turn_total(
+        self, mock_get_agent, mock_executor_cls, mock_get_appetizer, mock_bt_logger
+    ):
+        from chat.V2.appetizer.appetizer_service import AppetizerResult, TopicInfo
+        from chat.V2.pricing import compute_cost, get_cost_accumulator
+
+        agent_cost = 0.02
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response",
+                tool_calls=[],
+                latency_ms=42,
+                trace_id="trace_cost",
+                total_cost_usd=agent_cost,
+            )
+        )
+        mock_get_agent.return_value = mock_agent
+
+        class _SyncExecutor:
+            def __init__(self, *a, **k):
+                pass
+
+            def submit(self, fn, *a, **k):
+                fn(*a, **k)
+
+            def shutdown(self, *a, **k):
+                pass
+
+        mock_executor_cls.side_effect = lambda *a, **k: _SyncExecutor()
+
+        model = "claude-haiku-4-5-20251001"
+        appetizer_cost = compute_cost(model, 1000, 100)
+
+        async def find_appetizer(*args, **kwargs):
+            # What tracked_messages_create does inside the appetizer call.
+            accumulator = get_cost_accumulator()
+            assert accumulator is not None, "no cost accumulator bound in the appetizer"
+            accumulator.add(model, 1000, 100)
+            return AppetizerResult(
+                topics=[TopicInfo("shabbat", "Shabbat", "https://www.sefaria.org/topics/shabbat")],
+                metrics={},
+            )
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+        mock_bt_logger.return_value = MagicMock()
+
+        secret = "test-secret-key-for-tokens"
+        response = APIClient().post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_cost", secret),
+                "sessionId": "sess_cost",
+                "messageId": "msg_cost",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Tell me about Shabbat",
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        list(response.streaming_content)
+
+        reply = ChatMessage.objects.get(session_id="sess_cost", role=ChatMessage.Role.ASSISTANT)
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost + appetizer_cost)
+
+
+@pytest.mark.django_db
+class TestLateAppetizerCost:
+    """An appetizer that finishes after the row is saved still lands in the turn total."""
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views.concurrent.futures.ThreadPoolExecutor")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cost_arriving_after_persistence_is_back_patched(
+        self, mock_get_agent, mock_executor_cls, mock_get_appetizer, mock_bt_logger
+    ):
+        from concurrent.futures import Future
+
+        from chat.V2.pricing import compute_cost, get_cost_accumulator
+
+        agent_cost = 0.02
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response",
+                tool_calls=[],
+                latency_ms=42,
+                trace_id="trace_late",
+                total_cost_usd=agent_cost,
+            )
+        )
+        mock_get_agent.return_value = mock_agent
+        mock_bt_logger.return_value = MagicMock()
+
+        deferred = {}
+
+        class _DeferredExecutor:
+            """Holds the appetizer back until the test lets it run."""
+
+            def submit(self, fn, *a, **k):
+                deferred["fn"] = fn
+                deferred["future"] = Future()
+                return deferred["future"]
+
+            def shutdown(self, *a, **k):
+                pass
+
+        executors = [_DeferredExecutor()]
+        mock_executor_cls.side_effect = lambda *a, **k: (
+            executors.pop() if executors else ThreadPoolExecutor(max_workers=1)
+        )
+
+        model = "claude-haiku-4-5-20251001"
+        late_cost = compute_cost(model, 1000, 100)
+
+        async def find_appetizer(*args, **kwargs):
+            get_cost_accumulator().add(model, 1000, 100)
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+
+        secret = "test-secret-key-for-tokens"
+        response = APIClient().post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_late", secret),
+                "sessionId": "sess_late",
+                "messageId": "msg_late",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Tell me about Shabbat",
+            },
+            format="json",
+        )
+        list(response.streaming_content)
+
+        reply = ChatMessage.objects.get(session_id="sess_late", role=ChatMessage.Role.ASSISTANT)
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost)
+        session = ChatSession.objects.get(session_id="sess_late")
+        assert float(session.total_cost_usd) == pytest.approx(agent_cost)
+
+        # The appetizer finishes only now, after the response was persisted.
+        deferred["fn"]()
+        deferred["future"].set_result(None)
+
+        reply.refresh_from_db()
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost + late_cost)
+        session.refresh_from_db()
+        assert float(session.total_cost_usd) == pytest.approx(agent_cost + late_cost)
+
+
+@pytest.mark.django_db
 class TestChatCancelV2:
     """Tests for POST /api/v2/chat/cancel."""
 
