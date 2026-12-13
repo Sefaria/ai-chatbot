@@ -63,6 +63,7 @@ class DefaultGuardrailGate:
         bt_span.log(
             output={"content": rejection, "guardrail_blocked": True},
             metrics={"latency_ms": latency_ms},
+            metadata={"topics_eligible": False},
         )
         return AgentResponse(
             content=rejection,

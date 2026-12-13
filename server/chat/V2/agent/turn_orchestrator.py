@@ -80,7 +80,28 @@ class TurnOrchestrator:
         self.trace_logger = trace_logger
         self.logging_enabled = logging_enabled
 
-    async def run_turn(
+    @staticmethod
+    async def _validate_links(bt_span, validator, output):
+        """Run the link validator inside its own span so its time shows in the trace."""
+        span = bt_span.start_span(name="link_validator", type="task")
+        try:
+            result = await validator.validate_response(output)
+            span.log(
+                output={"valid": result.is_valid, "issue_count": len(result.issues)},
+            )
+            return result
+        finally:
+            span.end()
+
+    async def run_turn(self, **kwargs: Any) -> AgentResponse:
+        """Run one turn; a cancelled or crashed turn is never Topics-eligible."""
+        try:
+            return await self._run_turn(**kwargs)
+        except BaseException:
+            self.trace_logger.log_ineligible(bt_span=current_span())
+            raise
+
+    async def _run_turn(
         self,
         *,
         messages: list[ConversationMessage],
@@ -184,6 +205,7 @@ class TurnOrchestrator:
             system_prompt_in_options=system_prompt_in_options,
             summary_included=prompt_result.summary_included,
             route=route,
+            effective_model=self.model,
         )
 
         # Avoid sending the full prompt text if it's already included in the options
@@ -237,7 +259,7 @@ class TurnOrchestrator:
 
         validator = ResponseLinkValidator(self.tool_runtime.tool_executor.client)
         output = sdk_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-        validation_result = await validator.validate_response(output)
+        validation_result = await self._validate_links(bt_span, validator, output)
         repair_attempts = 0
 
         while (
@@ -266,7 +288,7 @@ class TurnOrchestrator:
                 should_cancel=should_cancel,
             )
             output = repair_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-            validation_result = await validator.validate_response(output)
+            validation_result = await self._validate_links(bt_span, validator, output)
             sdk_result.llm_call_count += repair_result.llm_call_count
             if repair_result.total_cost_usd is not None:
                 sdk_result.total_cost_usd = (sdk_result.total_cost_usd or 0.0) + (
@@ -275,8 +297,17 @@ class TurnOrchestrator:
             if repair_result.trace_id:
                 sdk_result.trace_id = repair_result.trace_id
 
-        if not validation_result.is_valid:
+        if validation_result.is_valid:
+            link_status = "repaired" if repair_attempts else "pass"
+        else:
+            link_status = "fallback"
             output = ERROR_FALLBACK_MESSAGE
+        self.trace_logger.log_link_validation(
+            bt_span=bt_span,
+            status=link_status,
+            repair_attempts=repair_attempts,
+            issue_count=len(validation_result.issues),
+        )
 
         latency_ms = int((time.time() - start_time) * 1000)
         trace_id = sdk_result.trace_id or bt_span.id

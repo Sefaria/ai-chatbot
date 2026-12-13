@@ -249,13 +249,11 @@ def chat_anthropic_v2(request):
         flow=resolved_origin,
     )
 
-    is_staff = request.headers.get("X-Is-Staff", "").lower() == "true"
-
     msg_context = MessageContext(
         summary_text=summary_text or None,
         session_id=session_id,
         origin=resolved_origin,
-        is_staff=is_staff,
+        is_staff=actor.labs_allowed,
         labs=actor.labs_allowed,
         user_id=actor.user_id,
         sefaria_user_id=actor.sefaria_user_id,

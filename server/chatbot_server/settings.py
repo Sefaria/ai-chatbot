@@ -204,6 +204,9 @@ PROMPT_SLUG_ALLOWLIST = ("core-v2",) + tuple(
 
 # Sefaria user ids (comma separated) that may use Lab features and the sheet tools. The server
 # decides this from the verified token identity; the request's own `labs` field is never trusted.
+# is_staff in Braintrust traces and the topics_eligible flag follow this list too: is_staff means
+# "on LABS_STAFF_USER_IDS", so a deployment that leaves it empty logs real staff as non-staff,
+# and the X-Is-Staff header and isStaff field are ignored. Set it in every deployment.
 LABS_STAFF_USER_IDS = tuple(
     s.strip() for s in os.environ.get("LABS_STAFF_USER_IDS", "").split(",") if s.strip()
 )

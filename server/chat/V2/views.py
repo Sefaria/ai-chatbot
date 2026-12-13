@@ -21,6 +21,7 @@ Also includes:
 
 import asyncio
 import concurrent.futures
+import contextlib
 import contextvars
 import json
 import logging
@@ -341,6 +342,34 @@ def _create_traced_executor() -> concurrent.futures.Executor:
     return braintrust.TracedThreadPoolExecutor(max_workers=1)
 
 
+@contextlib.contextmanager
+def _appetizer_root_span(session_id: str, message_id: str):
+    """Run the appetizer thread under its own root span, named "appetizer".
+
+    The agent trace keeps "chat-agent" as its root, so Braintrust consumers that read the
+    root (Topics filters, session-id mapping) see exactly what they saw before. The
+    appetizer is a separate trace joined to the turn by metadata.session_id (the
+    conversation id) and metadata.message_id. Tracing off or a span failure runs the
+    appetizer untraced.
+    """
+    bt_logger = _get_bt_logger()
+    if not bt_logger:
+        yield
+        return
+    try:
+        span = bt_logger.start_span(
+            name="appetizer",
+            type="task",
+            metadata={"session_id": session_id, "message_id": message_id},
+        )
+    except Exception:
+        logger.warning("Could not open the appetizer span", exc_info=True)
+        yield
+        return
+    with span:
+        yield
+
+
 @api_view(["POST"])
 def chat_stream_v2(request):
     """
@@ -385,6 +414,13 @@ def chat_stream_v2(request):
 
     def run_appetizer():
         """Background thread: fast Haiku topic lookup, parallel to main agent."""
+        if is_load_test:
+            _run_appetizer()
+            return
+        with _appetizer_root_span(data["sessionId"], data["messageId"]):
+            _run_appetizer()
+
+    def _run_appetizer():
         bind_cost_accumulator(cost_accumulator)
         t_start = time.time()
         logger.info(
@@ -479,7 +515,11 @@ def chat_stream_v2(request):
     # Labs (and the sheet tools) are decided by the verified actor, never by the request.
     labs_enabled = actor.labs_allowed
 
-    appetizer_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    appetizer_executor = (
+        concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        if is_load_test
+        else _create_traced_executor()
+    )
     appetizer_future = appetizer_executor.submit(run_appetizer)
     turn_id = ChatMessage.generate_turn_id()
 
@@ -517,7 +557,7 @@ def chat_stream_v2(request):
         session_id=data["sessionId"],
         # Note: Anthropic endpoint reads origin from X-Origin header (anthropic_views.py).
         origin=resolve_origin(context.get("origin")),
-        is_staff=context.get("isStaff", False),
+        is_staff=actor.labs_allowed,
         labs=labs_enabled,
         user_id=actor.user_id,
         sefaria_user_id=actor.sefaria_user_id,
