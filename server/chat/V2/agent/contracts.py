@@ -24,7 +24,7 @@ CancelCheck = Callable[[], bool]
 class AgentProgressUpdate:
     """Streamed to the client via SSE during a single chat turn."""
 
-    type: str  # 'status', 'tool_start', 'tool_end', 'complete', 'appetizer', 'content_delta', 'content_done'
+    type: str  # 'status', 'tool_start', 'tool_end', 'complete', 'appetizer', 'content_delta', 'content_done', 'validation_failed'
     text: str | None = None
     tool_name: str | None = None
     tool_input: dict | None = None
@@ -33,6 +33,9 @@ class AgentProgressUpdate:
     output_preview: str | None = None
     appetizer_data: dict | None = None  # {topicSlug, topicTitle, topicUrl}
     ref_data: dict | None = None  # {is_ref, url_ref, en, he} for ref-bearing tools
+    # 'validation_failed': links the validator rejected, and the recovery stage.
+    rejected_hrefs: list[str] | None = None
+    stage: str | None = None
 
 
 @dataclass
@@ -80,6 +83,11 @@ class AgentResponse:
     # user in history (see ChatMessage.MessageKind) but never re-sent to the
     # model as conversation history or fed to the summarizer.
     narration_segments: list[str] = field(default_factory=list)
+    # A rejected link was repaired or unlinked after the draft streamed, so the
+    # final text differs from what the user watched. `link_validation` is one of
+    # pass, repaired, stripped, fallback.
+    replaced: bool = False
+    link_validation: str | None = None
 
 
 ProgressCallback = Callable[[AgentProgressUpdate], None]

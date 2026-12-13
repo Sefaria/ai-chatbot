@@ -37,7 +37,10 @@ def _options(monkeypatch):
 def test_cli_env_carries_no_planted_secret(monkeypatch):
     env = _options(monkeypatch)["env"]
     for name, value in env.items():
-        if SECRET_NAME.search(name) and name != "ANTHROPIC_API_KEY":
+        if SECRET_NAME.search(name) and name not in {
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        }:
             assert value == "", f"{name} reaches the CLI with a value"
     assert not set(PLANTED.values()) & set(env.values())
     assert env["ANTHROPIC_API_KEY"] == "planted-anthropic"

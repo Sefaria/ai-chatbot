@@ -34,12 +34,32 @@ MAX_VALIDATED_LINKS = 50
 # pages through it with built-in tools; staying well under that avoids the loop.
 MAX_TOOL_RESULT_CHARS = 20_000
 
+# Chatbot path only: semantic_search keeps the top hits, each with a short excerpt.
+SEMANTIC_RESULT_LIMIT = 10
+SEMANTIC_EXCERPT_CHARS = 300
+
 # Tools that return text or links for one ref and can balloon when the ref is a whole book.
 BOOK_LEVEL_REF_TOOLS = {
     "get_text": "reference",
     "get_links_between_texts": "reference",
     "get_english_translations": "reference",
 }
+
+
+def _trim_semantic_results(found: Any) -> Any:
+    """Keep the top hits and cut each text to a short excerpt (chatbot path)."""
+    if isinstance(found, dict) and isinstance(found.get("results"), list):
+        return {**found, "results": _trim_semantic_results(found["results"])}
+    if not isinstance(found, list):
+        return found
+    trimmed = []
+    for hit in found[:SEMANTIC_RESULT_LIMIT]:
+        if isinstance(hit, dict) and isinstance(hit.get("text"), str):
+            text = hit["text"]
+            if len(text) > SEMANTIC_EXCERPT_CHARS:
+                hit = {**hit, "text": text[:SEMANTIC_EXCERPT_CHARS] + "..."}
+        trimmed.append(hit)
+    return trimmed
 
 
 @dataclass
@@ -157,11 +177,28 @@ class SefariaToolExecutor:
             )
 
         result = await ResponseLinkValidator(self.client).validate_hrefs(hrefs)
-        return {
+        report = {
             "safe_to_send": result.is_valid,
             "links_checked": len(hrefs),
             "issues": [{"link": issue.href, "problem": issue.reason} for issue in result.issues],
         }
+        if self.bound_results:
+            # On the chatbot path the tool reports honestly: an unverifiable link is not
+            # "safe", and the caller sees which ones were not verified.
+            report["safe_to_send"] = result.grounded
+            report["unverified"] = result.unverified
+        else:
+            # The public MCP server stays fail-closed, as it always was: a link that could
+            # not be checked because Sefaria was unreachable is an issue, not a pass.
+            report["issues"].extend(
+                {
+                    "link": href,
+                    "problem": "Could not validate Sefaria text ref: Sefaria unreachable",
+                }
+                for href in result.unverified
+            )
+            report["safe_to_send"] = result.grounded
+        return report
 
     async def _dispatch(self, tool_name: str, input_data: dict[str, Any]) -> Any:
         """Route a tool call to the corresponding SefariaClient method."""
@@ -178,9 +215,12 @@ class SefariaToolExecutor:
             return await self.client.get_current_calendar()
 
         elif tool_name == "semantic_search":
-            return await self.client.semantic_search(
-                input_data["query"], input_data.get("filters"), 10
-            )
+            if self.bound_results:
+                found = await self.client.semantic_search(
+                    input_data["query"], None, SEMANTIC_RESULT_LIMIT, include_linked_refs=False
+                )
+                return _trim_semantic_results(found)
+            return await self.client.semantic_search(input_data["query"], None, 10)
 
         elif tool_name == "get_links_between_texts":
             category = input_data.get("category")
