@@ -116,6 +116,12 @@ class TestToolDispatch:
                 "search_in_book",
                 ("light", "Genesis", 5),
             ),
+            (
+                "search_in_book",
+                {"query": "light", "book_title": "Genesis"},
+                "search_in_book",
+                ("light", "Genesis", 10),
+            ),
             ("search_in_dictionaries", {"query": "torah"}, "search_in_dictionaries", ("torah",)),
             (
                 "get_english_translations",
@@ -782,3 +788,10 @@ class TestSemanticSearchTrim:
         client.semantic_search.assert_awaited_once_with("light", None, 10)
         out = json.loads(result.content[0]["text"])["results"]
         assert len(out) == 25 and len(out[0]["text"]) == 1300
+
+
+async def test_search_in_book_without_a_book_name_is_a_tool_error(executor, mock_client):
+    result = await executor.execute("search_in_book", {"query": "light"})
+    assert result.is_error
+    assert "book_name" in str(result.content)
+    mock_client.search_in_book.assert_not_awaited()

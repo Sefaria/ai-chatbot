@@ -291,8 +291,11 @@ class SefariaToolExecutor:
             )
 
         elif tool_name == "search_in_book":
+            book_name = input_data.get("book_name") or input_data.get("book_title")
+            if not book_name:
+                raise ValueError("search_in_book requires book_name (the book's English title)")
             return await self.client.search_in_book(
-                input_data["query"], input_data["book_name"], _bounded(input_data, "size", 10)
+                input_data["query"], book_name, _bounded(input_data, "size", 10)
             )
 
         elif tool_name == "search_in_dictionaries":
@@ -516,7 +519,7 @@ def describe_tool_call(tool_name: str, tool_input: dict[str, Any]) -> str:
         ),
         "semantic_search": lambda: f"Semantic search for {q(tool_input.get('query'))}",
         "search_in_book": lambda: (
-            f"Searching in {q(tool_input.get('book_name'))} for {q(tool_input.get('query'))}"
+            f"Searching in {q(tool_input.get('book_name') or tool_input.get('book_title'))} for {q(tool_input.get('query'))}"
         ),
         "search_in_dictionaries": lambda: (
             f"Searching dictionaries for {q(tool_input.get('query'))}"
