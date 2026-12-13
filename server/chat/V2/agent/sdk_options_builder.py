@@ -39,6 +39,8 @@ _ISOLATION_ENV = {
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    # Load the Sefaria tools up front instead of spending a model call on ToolSearch.
+    "ENABLE_TOOL_SEARCH": "false",
 }
 
 _empty_cwd: str | None = None
