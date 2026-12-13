@@ -12,6 +12,7 @@ The outer asyncio.wait_for hard-cap is 5 seconds.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -120,77 +121,85 @@ def _match_score(label: str, hit: dict) -> int:
     return 1
 
 
-TOPIC_EXTRACTION_TOOL = {
-    "name": "extract_topics",
-    "description": (
-        "Identify up to 3 candidate Sefaria library topics from the user's message. "
-        "Use the calendar context to resolve temporal references such as "
-        '"this week\'s parsha" or "today\'s daf yomi". Return an empty candidates '
-        "array when the message has no extractable topic: greetings, bare citations "
-        "(e.g. 'Genesis 6:13', 'yevamos 76b'), or follow-ups about prior/selected text "
-        "(e.g. 'explain this', 'yes please', 'translate the selected text'). "
-        "Order candidates most-central-first: the topic the user is most directly "
-        "asking about comes first. Prefer fewer high-confidence candidates over more "
-        "low-confidence ones."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "candidates": {
-                "type": "array",
-                "description": (
-                    "Up to 3 topics the user is ACTIVELY asking about, ordered "
-                    "most-central-first (array position is the priority signal). Include a "
-                    "topic only if it is the subject the user wants sources on — never "
-                    "tangential background the user only mentions in passing. Empty array "
-                    "when there is no such topic."
-                ),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "label": {
-                            "type": "string",
-                            "description": (
-                                "Canonical English topic name, shortest form "
-                                "(e.g. 'Moses' not 'Moses our Teacher', 'Parashat Balak' "
-                                "for a parsha, 'Chullin' for a tractate). Translate "
-                                "non-English messages to the canonical English name."
-                            ),
-                        },
-                        "kind": {
-                            "type": "string",
-                            "enum": ["person", "place", "concept", "temporal"],
-                            "description": (
-                                "person=named individual; place=geographic; "
-                                "concept=theme/law/idea; temporal=resolved from calendar."
-                            ),
-                        },
-                        "confidence_level": {
-                            "type": "string",
-                            "enum": ["high", "low"],
-                            "description": (
-                                "high = a clear, specific topic the library plausibly has. "
-                                "low = plausible but the message is vague or underspecified."
-                            ),
-                        },
-                        "alternative_labels": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "description": (
-                                "1-2 broader or alternative established topic names "
-                                "when the primary label is a niche concept that may not "
-                                "have its own topic page. E.g. 'Lamed Vav Tzaddikim' → "
-                                "['Righteous'], 'Pikuach Nefesh' → ['Saving a Life']. "
-                                "Omit when the primary label is a well-known topic."
-                            ),
-                        },
+# Haiku 5.x rejects a forced tool_choice, so the extraction is requested as
+# structured output (output_config json_schema) instead of a forced tool call.
+_TOPIC_EXTRACTION_DESCRIPTION = (
+    "Identify up to 3 candidate Sefaria library topics from the user's message. "
+    "Use the calendar context to resolve temporal references such as "
+    '"this week\'s parsha" or "today\'s daf yomi". Return an empty candidates '
+    "array when the message has no extractable topic: greetings, bare citations "
+    "(e.g. 'Genesis 6:13', 'yevamos 76b'), or follow-ups about prior/selected text "
+    "(e.g. 'explain this', 'yes please', 'translate the selected text'). "
+    "Order candidates most-central-first: the topic the user is most directly "
+    "asking about comes first. Prefer fewer high-confidence candidates over more "
+    "low-confidence ones."
+)
+
+_TOPIC_EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "candidates": {
+            "type": "array",
+            "description": (
+                "Up to 3 topics the user is ACTIVELY asking about, ordered "
+                "most-central-first (array position is the priority signal). Include a "
+                "topic only if it is the subject the user wants sources on — never "
+                "tangential background the user only mentions in passing. Empty array "
+                "when there is no such topic."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "description": (
+                            "Canonical English topic name, shortest form "
+                            "(e.g. 'Moses' not 'Moses our Teacher', 'Parashat Balak' "
+                            "for a parsha, 'Chullin' for a tractate). Translate "
+                            "non-English messages to the canonical English name."
+                        ),
                     },
-                    "required": ["label", "kind", "confidence_level"],
+                    "kind": {
+                        "type": "string",
+                        "enum": ["person", "place", "concept", "temporal"],
+                        "description": (
+                            "person=named individual; place=geographic; "
+                            "concept=theme/law/idea; temporal=resolved from calendar."
+                        ),
+                    },
+                    "confidence_level": {
+                        "type": "string",
+                        "enum": ["high", "low"],
+                        "description": (
+                            "high = a clear, specific topic the library plausibly has. "
+                            "low = plausible but the message is vague or underspecified."
+                        ),
+                    },
+                    "alternative_labels": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "1-2 broader or alternative established topic names "
+                            "when the primary label is a niche concept that may not "
+                            "have its own topic page. E.g. 'Lamed Vav Tzaddikim' → "
+                            "['Righteous'], 'Pikuach Nefesh' → ['Saving a Life']. "
+                            "Omit when the primary label is a well-known topic."
+                        ),
+                    },
                 },
-            }
-        },
-        "required": ["candidates"],
+                "required": ["label", "kind", "confidence_level"],
+            },
+        }
     },
+    "required": ["candidates"],
+}
+
+# Structured output requires closed objects.
+_TOPIC_EXTRACTION_SCHEMA["additionalProperties"] = False
+_TOPIC_EXTRACTION_SCHEMA["properties"]["candidates"]["items"]["additionalProperties"] = False
+
+TOPIC_EXTRACTION_OUTPUT_CONFIG = {
+    "format": {"type": "json_schema", "schema": _TOPIC_EXTRACTION_SCHEMA}
 }
 
 EXTRACTION_SYSTEM_PROMPT = (
@@ -500,14 +509,26 @@ class AppetizerService:
                 tracked_messages_create,
                 self.client,
                 model=settings.APPETIZER_MODEL,
-                max_tokens=300,
-                temperature=0.0,
-                system=f"{EXTRACTION_SYSTEM_PROMPT}\n\n{calendar_context}",
+                # Haiku 5.x can spend tokens on adaptive thinking; 300 could
+                # leave no text.
+                max_tokens=1000,
+                system=(
+                    f"{EXTRACTION_SYSTEM_PROMPT}\n\n{_TOPIC_EXTRACTION_DESCRIPTION}"
+                    f"\n\n{calendar_context}"
+                ),
                 messages=[{"role": "user", "content": user_message}],
-                tools=[TOPIC_EXTRACTION_TOOL],
-                tool_choice={"type": "tool", "name": "extract_topics"},
+                output_config=TOPIC_EXTRACTION_OUTPUT_CONFIG,
             )
-            raw = response.content[0].input.get("candidates", []) or []
+            text = next(
+                (b.text for b in response.content if getattr(b, "type", "text") == "text"), None
+            )
+            if text is None:
+                logger.warning(
+                    "Appetizer: extraction response had no text block (stop_reason=%r)",
+                    getattr(response, "stop_reason", None),
+                )
+                return []
+            raw = json.loads(text).get("candidates", []) or []
             candidates: list[Candidate] = []
             for c in raw:
                 label = (c.get("label") or "").strip()

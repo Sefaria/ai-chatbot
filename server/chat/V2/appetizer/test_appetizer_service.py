@@ -1,6 +1,7 @@
 """Tests for the multi-topic appetizer pipeline."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -683,7 +684,8 @@ from ..appetizer.appetizer_service import Candidate, _is_strong_match
 def _fake_tool_response(candidates):
     resp = MagicMock()
     block = MagicMock()
-    block.input = {"candidates": candidates}
+    block.type = "text"
+    block.text = json.dumps({"candidates": candidates})
     resp.content = [block]
     return resp
 
@@ -733,6 +735,42 @@ async def test_extract_returns_empty_on_exception():
             "anything", "<calendar_context>unavailable</calendar_context>"
         )
     assert result == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-haiku-4-5-20251001"])
+async def test_extract_request_carries_no_sampling_params(model, settings):
+    """Checks the request the API receives, after tracked_messages_create has run."""
+    settings.APPETIZER_MODEL = model
+    service = make_appetizer_service()
+    service.client = MagicMock()
+    service.client.messages.create.return_value = _fake_tool_response([])
+    await service._extract_candidates_via_llm("hi", "<calendar_context/>")
+    service.client.messages.create.assert_called_once()
+    kwargs = service.client.messages.create.call_args.kwargs
+    assert kwargs["model"] == model
+    assert not {"temperature", "top_p", "top_k"} & kwargs.keys()
+
+
+@pytest.mark.asyncio
+async def test_extract_without_text_block_logs_distinct_warning():
+    service = make_appetizer_service()
+    service.client = MagicMock()
+    resp = MagicMock()
+    thinking = MagicMock()
+    thinking.type = "thinking"
+    resp.content = [thinking]
+    resp.stop_reason = "max_tokens"
+    with (
+        patch("chat.V2.appetizer.appetizer_service.tracked_messages_create", return_value=resp),
+        patch("chat.V2.appetizer.appetizer_service.logger") as log,
+    ):
+        result = await service._extract_candidates_via_llm("hi", "<calendar_context/>")
+    assert result == []
+    log.warning.assert_called_once()
+    assert "no text block" in log.warning.call_args.args[0]
+    assert log.warning.call_args.args[1] == "max_tokens"
+    log.exception.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1403,3 +1441,26 @@ def test_extraction_prompt_has_alternative_labels_rule():
     assert "ALTERNATIVE LABELS" in p
     assert "alternative_labels" in p
     assert "Lamed Vav Tzaddikim" in p
+
+
+@pytest.mark.asyncio
+async def test_extract_uses_structured_output_not_forced_tool_choice():
+    """Haiku 5.x rejects a forced tool_choice: the call must use output_config."""
+    service = make_appetizer_service()
+    service.client = MagicMock()
+    with patch(
+        "chat.V2.appetizer.appetizer_service.tracked_messages_create",
+        return_value=_fake_tool_response([]),
+    ) as mock_create:
+        await service._extract_candidates_via_llm("hi", "<calendar_context/>")
+    kwargs = mock_create.call_args.kwargs
+    assert "tool_choice" not in kwargs
+    assert "tools" not in kwargs
+    assert kwargs["output_config"]["format"]["type"] == "json_schema"
+    assert kwargs["max_tokens"] >= 1000
+
+
+def test_appetizer_model_defaults_to_haiku_5_5():
+    from chatbot_server import model_defaults
+
+    assert model_defaults.APPETIZER_MODEL == "claude-haiku-5-5"
