@@ -69,10 +69,16 @@ class SDKOptionsBuilder:
         """Construct options and return (options, system_prompt_in_options)."""
         options_kwargs: dict[str, Any] = {
             "model": self.model,
-            "permission_mode": "bypassPermissions",
+            "permission_mode": "dontAsk",
             "mcp_servers": {self.mcp_server_name: mcp_server},
             "allowed_tools": allowed_tools,
         }
+
+        # Only the MCP server passed above: no config files, no user/project settings.
+        if self._supports_option("strict_mcp_config"):
+            options_kwargs["strict_mcp_config"] = True
+        if self._supports_option("setting_sources"):
+            options_kwargs["setting_sources"] = []
 
         # Limit the agent to its MCP tools: `tools=[]` sets the CLI's own tool list
         # to empty (allowed_tools only controls approval).
