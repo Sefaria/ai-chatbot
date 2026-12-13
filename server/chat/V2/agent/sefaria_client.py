@@ -357,7 +357,11 @@ class SefariaClient:
         return {**calendar_data, "Gregorian Date": datetime.now().isoformat()}
 
     async def semantic_search(
-        self, query: str, filters: dict[str, Any] | None = None, limit: int = 10
+        self,
+        query: str,
+        filters: dict[str, Any] | None = None,
+        limit: int = 10,
+        include_linked_refs: bool = True,
     ) -> dict[str, Any]:
         """Semantic (KNN) search via Sefaria's /api/knn-search endpoint.
 
@@ -368,7 +372,7 @@ class SefariaClient:
             "query": query,
             "result_limit": limit,
             "linked_ref_limit": limit,
-            "include_linked_refs": True,
+            "include_linked_refs": include_linked_refs,
         }
         if filters:
             payload["filters"] = filters

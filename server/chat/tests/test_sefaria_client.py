@@ -310,6 +310,17 @@ class TestSemanticSearch:
         return R()
 
     @pytest.mark.asyncio
+    async def test_linked_refs_can_be_turned_off(self, client):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=self._ok({"results": []}))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            await client.semantic_search("q", include_linked_refs=False)
+            await client.semantic_search("q")
+        first, second = (c.kwargs["json"] for c in mock_client.post.await_args_list)
+        assert first["include_linked_refs"] is False
+        assert second["include_linked_refs"] is True
+
+    @pytest.mark.asyncio
     async def test_retries_once_on_5xx_then_succeeds(self, client):
         expected = {"results": [{"ref": "Genesis 1:1"}]}
         mock_client = AsyncMock()
