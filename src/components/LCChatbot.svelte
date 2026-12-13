@@ -23,6 +23,7 @@
   import { flushSync, tick, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { renderMarkdown } from '../lib/markdown.js';
+  import { isRejectedHref, stripRejectedLinks } from '../lib/rejectedLinks.js';
   import { pushSheetEntry, popSheetEntry, hasSheetEntry, forgetSheetEntry, isOnSheetEntry, adoptSheetEntry } from '../lib/sheetHistory.js';
   import { keyboardViewport } from '../lib/keyboardViewport.svelte.js';
   import { sheetDrag } from '../lib/sheetDrag.js';
@@ -172,6 +173,9 @@
   const TOOL_WAIT_MARKER = '';
   let streamingMarkdown = $state('');
   let streamEl = $state(null);
+  // Links the server rejected in the streamed draft while it repairs the answer
+  // (validation_failed). null when no repair is under way. They show as plain text.
+  let repairingHrefs = $state(null);
   let streamTextDone = $state(false);
   // Shimmers "Synthesizing response" while playback is at a tool-wait marker;
   // static while real words are actively being revealed.
@@ -198,9 +202,21 @@
   $effect(() => {
     if (!streamEl) return;
     streamEl.innerHTML = renderMarkdown(streamingMarkdown);
+    if (repairingHrefs) disableRejectedLinks(streamEl, repairingHrefs);
     const activeRequest = activeRequests[sessionId];
     if (activeRequest) fadeInNewWords(streamEl, activeRequest);
   });
+
+  // A rejected link stays in the text but stops being a link.
+  function disableRejectedLinks(root, hrefs) {
+    root.querySelectorAll('a[href]').forEach((link) => {
+      if (!isRejectedHref(link.getAttribute('href'), hrefs)) return;
+      link.removeAttribute('href');
+      link.removeAttribute('target');
+      link.setAttribute('aria-disabled', 'true');
+      link.classList.add('lc-link-inert');
+    });
+  }
 
   // The streamed HTML is re-rendered on every update, so each word keeps the
   // time it first appeared and resumes its fade from there (negative delay).
@@ -1270,6 +1286,7 @@
     appetizerData = activeRequests[sessionId]?.appetizerData || null;
     streamingMarkdown = activeRequests[sessionId]?.streamingMarkdown || '';
     streamTextDone = !!activeRequests[sessionId]?.streamTextDone;
+    repairingHrefs = activeRequests[sessionId]?.rejectedHrefs || null;
     pendingFeedback = activeRequests[sessionId]?.pendingFeedback || null;
     stopThinkingMessages();
     if (streamingMarkdown && !streamTextDone) {
@@ -1699,6 +1716,11 @@
           if (request.stopping || !delta) return;
           queueStreamDelta(delta);
         },
+        onValidationFailed: ({ rejectedHrefs }) => {
+          if (request.stopping) return;
+          request.rejectedHrefs = rejectedHrefs;
+          if (sessionId === sendingSessionId) repairingHrefs = rejectedHrefs;
+        },
         onError: (error) => {
           console.error('[lc-chatbot] Stream error:', error);
         }
@@ -1744,7 +1766,7 @@
         stats: null,
         appetizerData: i === 0 && request.appetizerData ? {...request.appetizerData} : null,
         // Already on screen as streamed text, so don't animate it in again.
-        noEntryAnimation: didStream,
+        noEntryAnimation: didStream && !response.replaced,
         feedback: null
       }));
 
@@ -1843,7 +1865,8 @@
         // (incomplete, but real) -- on top of, not instead of, the usual "stopped,
         // edit or resend" notice and input restore, so it's still clear the
         // answer was cut off and the question is still there to tweak or resend.
-        const streamedText = request.streamingMarkdown;
+        // A draft under repair keeps its text, but not the links the server rejected.
+        const streamedText = stripRejectedLinks(request.streamingMarkdown, request.rejectedHrefs);
         const cancelledMessages = sentMessages.map(m => m.messageId === request.messageId
           ? {...m, processingState: 'cancelled'} : m);
         // withStoppedTurns inserts the notice right after the cancelled question --
@@ -1940,6 +1963,7 @@
       if (sessionId === sendingSessionId) {
         stopThinkingMessages();
         appetizerData = null;
+        repairingHrefs = null;
         streamingMarkdown = '';
         streamTextDone = false;
         pendingFeedback = null;
@@ -2976,7 +3000,10 @@
                   {/if}
                 </div>
               {/if}
-              {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone)}
+              {#if repairingHrefs && !isCurrentSessionStopping}
+                <div class="lc-repair-banner" role="status">{$_('assistant.repair.banner')}</div>
+              {/if}
+              {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone) && !(repairingHrefs && streamingMarkdown)}
                 <div class="lc-thinking-block" class:is-writing={!!streamingMarkdown} class:is-paused={toolWaitActive}>
                   <div class="lc-thinking-step">
                     {#if HANUKKAH_ON}
@@ -4612,6 +4639,20 @@
   }
 
   /* Live thinking message shown while the backend prepares the final response. */
+  .lc-repair-banner {
+    margin-top: var(--global-dimension-100, 8px);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #f5f1e6;
+    color: #666;
+    font-size: 13px;
+  }
+  .lc-streaming-content :global(.lc-link-inert) {
+    color: inherit;
+    text-decoration: none;
+    cursor: default;
+    pointer-events: none;
+  }
   .lc-thinking-block {
     display: flex;
     flex-direction: column;
