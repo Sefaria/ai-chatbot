@@ -8,6 +8,7 @@ import dataclasses
 import logging
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 from braintrust import current_span
@@ -110,7 +111,28 @@ class TurnOrchestrator:
         self.trace_logger = trace_logger
         self.logging_enabled = logging_enabled
 
-    async def run_turn(
+    @staticmethod
+    async def _validate_links(bt_span, validator, output):
+        """Run the link validator inside its own span so its time shows in the trace."""
+        span = bt_span.start_span(name="link_validator", type="task")
+        try:
+            result = await validator.validate_response(output)
+            span.log(
+                output={"valid": result.is_valid, "issue_count": len(result.issues)},
+            )
+            return result
+        finally:
+            span.end()
+
+    async def run_turn(self, **kwargs: Any) -> AgentResponse:
+        """Run one turn; a cancelled or crashed turn is never Topics-eligible."""
+        try:
+            return await self._run_turn(**kwargs)
+        except BaseException:
+            self.trace_logger.log_ineligible(bt_span=current_span())
+            raise
+
+    async def _run_turn(
         self,
         *,
         messages: list[ConversationMessage],
@@ -223,6 +245,7 @@ class TurnOrchestrator:
             system_prompt_in_options=system_prompt_in_options,
             summary_included=prompt_result.summary_included,
             route=route,
+            effective_model=self.model,
         )
 
         # Avoid sending the full prompt text if it's already included in the options
@@ -296,7 +319,9 @@ class TurnOrchestrator:
             return repair_result
 
         output, validation_result, link_validation = await self.recover_links(
-            validator=validator,
+            validator=SimpleNamespace(
+                validate_response=lambda text: self._validate_links(bt_span, validator, text)
+            ),
             draft=sdk_result.final_text.strip(),
             run_repair=run_repair,
             emitter=emitter,
@@ -304,7 +329,9 @@ class TurnOrchestrator:
         )
         self.trace_logger.log_link_validation(
             bt_span=bt_span,
-            summary={**validation_result.trace_summary(), "link_validation": link_validation},
+            status=link_validation,
+            issue_count=len(validation_result.issues),
+            summary=validation_result.trace_summary(),
         )
 
         latency_ms = int((time.time() - start_time) * 1000)

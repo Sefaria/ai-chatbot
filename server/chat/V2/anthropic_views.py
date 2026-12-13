@@ -42,6 +42,7 @@ from .agent import AgentResponse, ConversationMessage, MessageContext, get_agent
 from .logging import get_turn_logging_service
 from .origin import DEFAULT_ORIGIN, resolve_origin
 from .prompts.prompt_fragments import INTERNAL_ERROR_MESSAGE
+from .prompts.prompt_service import resolve_core_prompt_slug
 from .services import create_or_get_session, load_session_summary, save_user_message
 from .utils import flush_braintrust as _flush_braintrust
 
@@ -212,7 +213,9 @@ def chat_anthropic_v2(request):
         )
 
     metadata = data.get("metadata") or {}
-    core_prompt_slug = metadata.get("core_prompt_slug") or settings.CORE_PROMPT_SLUG
+    core_prompt_slug = resolve_core_prompt_slug(
+        metadata.get("core_prompt_slug"), staff=actor.labs_allowed
+    )
     model = data.get("model") or settings.AGENT_MODEL
 
     # Note: streaming endpoint reads origin from request body context field (via serializer).
@@ -246,14 +249,12 @@ def chat_anthropic_v2(request):
         flow=resolved_origin,
     )
 
-    is_staff = request.headers.get("X-Is-Staff", "").lower() == "true"
-
     msg_context = MessageContext(
         summary_text=summary_text or None,
         session_id=session_id,
         origin=resolved_origin,
-        is_staff=is_staff,
-        labs=metadata.get("labs") is True,
+        is_staff=actor.labs_allowed,
+        labs=actor.labs_allowed,
         user_id=actor.user_id,
         sefaria_user_id=actor.sefaria_user_id,
         encrypted_user_token=actor.encrypted_token,
