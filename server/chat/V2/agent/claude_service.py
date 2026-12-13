@@ -40,7 +40,7 @@ from .sefaria_client import SefariaClient
 from .tool_executor import SefariaToolExecutor
 from .tool_runtime import ToolRuntime
 from .trace_logger import BraintrustTraceLogger
-from .tracing_guard import install_tracing_guard
+from .tracing_guard import conversation_session, install_tracing_guard
 from .turn_orchestrator import TurnOrchestrator
 
 logger = logging.getLogger("chat.agent")
@@ -175,7 +175,8 @@ class ClaudeAgentService:
         if self.braintrust_logging_enabled:
             run = braintrust.traced(name="chat-agent", type="task")(run)
 
-        return await run()
+        with conversation_session(context.session_id):
+            return await run()
 
     async def close(self) -> None:
         """Close the service and cleanup resources."""

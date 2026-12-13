@@ -96,6 +96,15 @@ class BraintrustTraceLogger:
         """Clear the Topics flag for a turn that was cancelled or ended in an exception."""
         bt_span.log(metadata={"topics_eligible": False})
 
+    def log_agent_session(self, *, bt_span: Any, agent_session_id: str | None) -> None:
+        """Record the Claude Agent run id; metadata.session_id stays the conversation id.
+
+        This is the only writer of agent_session_id on the chat-agent root span;
+        the span guard's remap covers the SDK's own spans, which the root is not.
+        """
+        if agent_session_id:
+            bt_span.log(metadata={"agent_session_id": agent_session_id})
+
     def log_link_validation(
         self, *, bt_span: Any, status: str, repair_attempts: int, issue_count: int
     ) -> None:
