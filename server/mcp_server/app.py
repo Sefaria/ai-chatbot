@@ -27,12 +27,14 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.middleware import Middleware as MCPMiddleware
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -170,6 +172,47 @@ class CountInitialize(MCPMiddleware):
         return await call_next(context)
 
 
+SKILLS_DIR = Path(__file__).parent / "skills"
+SKILL_METHODS = ("skills/list", "skills/get")
+
+
+def skill_name(uri: str, known: frozenset[str]) -> str | None:
+    """The skill a SKILL.md URI names (skill://<name>/SKILL.md), "other" if it is not ours, None if not a SKILL.md."""
+    if not (uri.startswith("skill://") and uri.endswith("/SKILL.md")):
+        return None
+    name = uri[len("skill://") : -len("/SKILL.md")]
+    return name if name in known else "other"
+
+
+class CountSkills(MCPMiddleware):
+    """Count skill listings and SKILL.md loads by client app; the skill label is bounded to the served skills."""
+
+    def __init__(self, known: frozenset[str]):
+        self.known = known
+
+    async def on_request(self, context, call_next):
+        if context.method in SKILL_METHODS:
+            metrics.labels(
+                metrics.skill_requests_total, method=context.method, **request_labels()
+            ).inc()
+        return await call_next(context)
+
+    async def on_read_resource(self, context, call_next):
+        result = await call_next(context)
+        name = skill_name(str(getattr(context.message, "uri", "")), self.known)
+        if name is not None:
+            metrics.labels(metrics.skill_loads_total, skill=name, **request_labels()).inc()
+        return result
+
+
+def add_skills(mcp: FastMCP, root: Path = SKILLS_DIR) -> None:
+    """Serve the reviewed skills in mcp_server/skills over the MCP skills extension."""
+    provider = SkillsDirectoryProvider(root)
+    known = frozenset(p.parent.relative_to(root).as_posix() for p in root.rglob("SKILL.md"))
+    mcp.add_provider(provider)
+    mcp.add_middleware(CountSkills(known))
+
+
 def _new_server(name: str, **kwargs) -> FastMCP:
     mcp = FastMCP(name, version=server_version(), **kwargs)
     mcp.add_middleware(CountInitialize())
@@ -188,6 +231,7 @@ def build_server(executor: SefariaToolExecutor | None = None) -> FastMCP:
 
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
+    add_skills(mcp)
 
     return mcp
 

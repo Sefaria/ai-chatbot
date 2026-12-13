@@ -78,6 +78,18 @@ tool_calls_in_flight = Gauge(
     ["server"],
 )
 
+skill_requests_total = Counter(
+    "mcp_skill_requests_total",
+    "skills/list and skills/get requests, by client app",
+    ["server", "method", "client", "surface"],
+)
+
+skill_loads_total = Counter(
+    "mcp_skill_loads_total",
+    "Reads of a skill's SKILL.md (the client loading it), by skill and client app",
+    ["server", "skill", "client", "surface"],
+)
+
 tool_duration_seconds = Histogram(
     "mcp_tool_duration_seconds",
     "Duration of MCP tool calls in seconds",
