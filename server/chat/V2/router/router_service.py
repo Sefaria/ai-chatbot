@@ -16,7 +16,7 @@ from enum import Enum
 
 from django.conf import settings
 
-from chatbot_server.model_defaults import ROUTER_MAX_TOKENS, ROUTER_TEMPERATURE
+from chatbot_server.model_profiles import sampling_kwargs
 
 from ..pricing import tracked_messages_create
 from ..prompts import get_prompt_service
@@ -104,8 +104,8 @@ class RouterService:
         response = tracked_messages_create(
             self.client,
             model=settings.ROUTER_MODEL,
-            max_tokens=ROUTER_MAX_TOKENS,
-            temperature=ROUTER_TEMPERATURE,
+            max_tokens=settings.ACTIVE_MODEL_PROFILE.router_max_tokens,
+            **sampling_kwargs(settings.ROUTER_MODEL, 0.0),
             system=system_prompt,
             messages=[{"role": "user", "content": user_message}],
         )
@@ -120,8 +120,8 @@ class RouterService:
             response = tracked_messages_create(
                 self.client,
                 model=settings.ROUTER_MODEL,
-                max_tokens=512,
-                temperature=0.0,
+                max_tokens=settings.ACTIVE_MODEL_PROFILE.rewriter_max_tokens,
+                **sampling_kwargs(settings.ROUTER_MODEL, 0.0),
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_message}],
             )

@@ -21,6 +21,8 @@ from braintrust.wrappers.claude_agent_sdk import setup_claude_agent_sdk
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, create_sdk_mcp_server, tool
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
+from chatbot_server.model_profiles import effort_for_model, thinking_for_model
+
 from ..prompts import PromptService, get_prompt_service
 from ..utils import get_anthropic_client, get_braintrust_config
 from .contracts import (
@@ -100,12 +102,15 @@ class ClaudeAgentService:
         self._setup_braintrust_tracing()
 
         tool_runtime = ToolRuntime(tool_executor=self.tool_executor, decorator_fn=tool)
+        profile = django_settings.ACTIVE_MODEL_PROFILE
         options_builder = SDKOptionsBuilder(
             options_cls=ClaudeAgentOptions,
             model=self.model,
             max_tokens=self.max_tokens,
             max_turns=django_settings.AGENT_MAX_TURNS,
             max_budget_usd=django_settings.AGENT_MAX_BUDGET_USD,
+            thinking=thinking_for_model(self.model, profile),
+            effort=effort_for_model(self.model, profile),
             braintrust_api_key=self.braintrust_api_key,
             braintrust_project=self.braintrust_project,
             braintrust_logging_enabled=self.braintrust_logging_enabled,

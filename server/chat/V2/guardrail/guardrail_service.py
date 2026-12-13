@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
-from chatbot_server.model_defaults import GUARDRAIL_MAX_TOKENS, GUARDRAIL_TEMPERATURE
+from chatbot_server.model_profiles import sampling_kwargs
 
 from ..pricing import tracked_messages_create
 from ..prompts import get_prompt_service
@@ -62,8 +62,8 @@ class GuardrailService:
             response = tracked_messages_create(
                 self.client,
                 model=settings.GUARDRAIL_MODEL,
-                max_tokens=GUARDRAIL_MAX_TOKENS,
-                temperature=GUARDRAIL_TEMPERATURE,
+                max_tokens=settings.ACTIVE_MODEL_PROFILE.guardrail_max_tokens,
+                **sampling_kwargs(settings.GUARDRAIL_MODEL, 0.0),
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_message}],
                 output_config=settings.GUARDRAIL_OUTPUT_CONFIG,

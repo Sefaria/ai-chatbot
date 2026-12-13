@@ -90,6 +90,8 @@ class SDKOptionsBuilder:
         mcp_server_name: str,
         braintrust_logging_enabled: bool = True,
         thinking_disabled: bool = True,
+        thinking: str | None = None,
+        effort: str | None = None,
         logger: logging.Logger | None = None,
     ):
         self.options_cls = options_cls
@@ -104,6 +106,10 @@ class SDKOptionsBuilder:
         self.braintrust_logging_enabled = braintrust_logging_enabled
         self.mcp_server_name = mcp_server_name
         self.thinking_disabled = thinking_disabled
+        # Model-profile values: thinking is "disabled", "adaptive" or None (fall back to
+        # thinking_disabled); effort is "low".."max" or None (model default).
+        self.thinking = thinking
+        self.effort = effort
         self.logger = logger or logging.getLogger("chat.agent")
 
     def _supports_option(self, option_name: str) -> bool:
@@ -179,8 +185,12 @@ class SDKOptionsBuilder:
             if self._supports_option("stderr"):
                 options_kwargs["stderr"] = lambda line: self.logger.warning("Claude CLI: %s", line)
 
-        if self.thinking_disabled and self._supports_option("thinking"):
-            options_kwargs["thinking"] = {"type": "disabled"}
+        # An SDK without these options gets nothing, never an error.
+        thinking_type = self.thinking or ("disabled" if self.thinking_disabled else None)
+        if thinking_type and self._supports_option("thinking"):
+            options_kwargs["thinking"] = {"type": thinking_type}
+        if self.effort and self._supports_option("effort"):
+            options_kwargs["effort"] = self.effort
 
         system_prompt_in_options = False
         if self._supports_option("system_prompt"):

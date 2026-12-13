@@ -181,7 +181,7 @@ class TestIneligibleTurns:
             options_builder=MagicMock(),
             sdk_runner=MagicMock(),
             guardrail_gate=guardrail,
-            router=MagicMock(),
+            router=MagicMock(run_router=AsyncMock(return_value=None)),
             trace_logger=BraintrustTraceLogger(),
         )
 

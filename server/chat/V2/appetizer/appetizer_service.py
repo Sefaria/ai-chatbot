@@ -286,6 +286,9 @@ EXTRACTION_SYSTEM_PROMPT = (
 )
 
 
+# Appended when the model cannot be forced to call the tool (tool_choice auto).
+
+
 @dataclass
 class Candidate:
     label: str
@@ -504,14 +507,16 @@ class AppetizerService:
         self, user_message: str, calendar_context: str
     ) -> list[Candidate]:
         """Return up to 3 structured candidates from the user's message (empty = NONE)."""
+        profile = settings.ACTIVE_MODEL_PROFILE
+        model = settings.APPETIZER_MODEL
         try:
             response = await asyncio.to_thread(
                 tracked_messages_create,
                 self.client,
-                model=settings.APPETIZER_MODEL,
-                # Haiku 5.x can spend tokens on adaptive thinking; 300 could
-                # leave no text.
-                max_tokens=1000,
+                model=model,
+                # Haiku 5.x can spend tokens on adaptive thinking; the profile keeps
+                # this at 1000 so a 5.x appetizer still leaves room for text.
+                max_tokens=profile.appetizer_max_tokens,
                 system=(
                     f"{EXTRACTION_SYSTEM_PROMPT}\n\n{_TOPIC_EXTRACTION_DESCRIPTION}"
                     f"\n\n{calendar_context}"
