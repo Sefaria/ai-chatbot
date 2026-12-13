@@ -157,11 +157,28 @@ class SefariaToolExecutor:
             )
 
         result = await ResponseLinkValidator(self.client).validate_hrefs(hrefs)
-        return {
+        report = {
             "safe_to_send": result.is_valid,
             "links_checked": len(hrefs),
             "issues": [{"link": issue.href, "problem": issue.reason} for issue in result.issues],
         }
+        if self.bound_results:
+            # On the chatbot path the tool reports honestly: an unverifiable link is not
+            # "safe", and the caller sees which ones were not verified.
+            report["safe_to_send"] = result.grounded
+            report["unverified"] = result.unverified
+        else:
+            # The public MCP server stays fail-closed, as it always was: a link that could
+            # not be checked because Sefaria was unreachable is an issue, not a pass.
+            report["issues"].extend(
+                {
+                    "link": href,
+                    "problem": "Could not validate Sefaria text ref: Sefaria unreachable",
+                }
+                for href in result.unverified
+            )
+            report["safe_to_send"] = result.grounded
+        return report
 
     async def _dispatch(self, tool_name: str, input_data: dict[str, Any]) -> Any:
         """Route a tool call to the corresponding SefariaClient method."""

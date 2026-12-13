@@ -289,6 +289,9 @@ class TurnOrchestrator:
             if repair_result.trace_id:
                 sdk_result.trace_id = repair_result.trace_id
 
+        self.trace_logger.log_link_validation(
+            bt_span=bt_span, summary=validation_result.trace_summary()
+        )
         if not validation_result.is_valid:
             output = ERROR_FALLBACK_MESSAGE
 

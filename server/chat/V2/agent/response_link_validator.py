@@ -2,13 +2,66 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import httpx
+
 from .sefaria_client import SefariaClient
+
+logger = logging.getLogger(__name__)
+
+# Single-segment Sefaria paths that are app pages, not text refs.
+APP_ROUTES = frozenset(
+    {
+        "about",
+        "calendars",
+        "collections",
+        "community",
+        "donate",
+        "explore",
+        "help",
+        "learn",
+        "mobile",
+        "new-additions",
+        "notifications",
+        "profile",
+        "register",
+        "search",
+        "settings",
+        "sheets",
+        "texts",
+        "topics",
+        "translations",
+        "updates",
+        "visualizations",
+        "login",
+        "logout",
+        "saved",
+        "history",
+        "team",
+        "jobs",
+        "digital-humanities",
+        "educators",
+        "products",
+        "ways-to-give",
+        "remote-learning",
+    }
+)
+# Statuses that mean "this is not a ref"; every other failure is an upstream fault.
+DEFINITIVE_REJECT_STATUSES = frozenset({400, 404, 422})
+LOOKUP_ATTEMPTS = 2
+LOOKUP_CONCURRENCY = 8
+
+
+class UpstreamLookupError(Exception):
+    """The Sefaria API could not answer (transport, 5xx, decode); the ref is unverified."""
+
 
 SEFARIA_HOST_RE = re.compile(r"(^|\.)sefaria\.org(\.il)?$", re.IGNORECASE)
 # Every pattern below runs in linear time: link text cannot contain brackets and each
@@ -33,6 +86,22 @@ class LinkValidationIssue:
 @dataclass(frozen=True)
 class LinkValidationResult:
     issues: list[LinkValidationIssue]
+    # Hrefs whose lookup failed upstream after a retry: let through, not rejected.
+    unverified: list[str] = field(default_factory=list)
+    checked: int = 0
+
+    @property
+    def grounded(self) -> bool:
+        """True when every ref link was positively verified against the API."""
+        return not self.issues and not self.unverified
+
+    def trace_summary(self) -> dict[str, Any]:
+        return {
+            "link_grounded": self.grounded,
+            "link_checked_count": self.checked,
+            "link_rejected_hrefs": [i.href for i in self.issues],
+            "link_unverified_hrefs": list(self.unverified),
+        }
 
     @property
     def is_valid(self) -> bool:
@@ -109,6 +178,9 @@ def sefaria_text_ref_from_href(href: str) -> tuple[str | None, str | None]:
     if "/" in path:
         return None, None
 
+    if path.lower() in APP_ROUTES:
+        return None, None
+
     return path, None
 
 
@@ -122,27 +194,60 @@ class ResponseLinkValidator:
         return await self.validate_hrefs(extract_hrefs(response_text))
 
     async def validate_hrefs(self, hrefs: list[str]) -> LinkValidationResult:
-        issues: list[LinkValidationIssue] = []
-        for href in hrefs:
+        issues: dict[int, LinkValidationIssue] = {}
+        unverified: dict[int, str] = {}
+        to_check: list[tuple[int, str, str]] = []
+        for index, href in enumerate(hrefs):
             tref, issue = sefaria_text_ref_from_href(href)
             if issue:
-                issues.append(LinkValidationIssue(href=href, reason=issue))
-                continue
-            if not tref:
-                continue
-            try:
-                ref_data = await self.client.strict_resolve_ref(tref)
-            except Exception as exc:
-                issues.append(
-                    LinkValidationIssue(
-                        href=href,
-                        reason=f"Could not validate Sefaria text ref: {exc}",
-                    )
-                )
-                continue
+                issues[index] = LinkValidationIssue(href=href, reason=issue)
+            elif tref:
+                to_check.append((index, href, tref))
+
+        semaphore = asyncio.Semaphore(LOOKUP_CONCURRENCY)
+
+        async def check(index: int, href: str, tref: str) -> None:
+            async with semaphore:
+                try:
+                    ref_data = await self._lookup(tref)
+                except UpstreamLookupError as exc:
+                    logger.warning("Link validation unverified for %s: %s", href, exc)
+                    unverified[index] = href
+                    return
             if not ref_data:
-                issues.append(LinkValidationIssue(href=href, reason="Invalid Sefaria text ref"))
-        return LinkValidationResult(issues=issues)
+                issues[index] = LinkValidationIssue(href=href, reason="Invalid Sefaria text ref")
+
+        await asyncio.gather(*(check(*item) for item in to_check))
+        return LinkValidationResult(
+            issues=[issues[i] for i in sorted(issues)],
+            unverified=[unverified[i] for i in sorted(unverified)],
+            checked=len(to_check),
+        )
+
+    async def _lookup(self, tref: str) -> dict[str, Any] | None:
+        """Resolve a ref, retrying a transient fault once; raise UpstreamLookupError if it stays down.
+
+        A timeout or a 429 is not retried: a second immediate try would only double the wait
+        or add load on a service that asked for less, so the ref is left unverified.
+        """
+        last_exc: Exception | None = None
+        for _ in range(LOOKUP_ATTEMPTS):
+            try:
+                return await self.client.strict_resolve_ref(tref)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status in DEFINITIVE_REJECT_STATUSES:
+                    return None
+                last_exc = exc
+                if status == 429:
+                    break
+            except httpx.TimeoutException as exc:
+                last_exc = exc
+                break
+            # Transport faults, plus ValueError (JSON and Unicode decode errors) and InvalidURL.
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+                last_exc = exc
+        raise UpstreamLookupError(str(last_exc)) from last_exc
 
 
 def format_link_validation_issues(issues: list[LinkValidationIssue]) -> str:
