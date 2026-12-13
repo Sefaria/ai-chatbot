@@ -35,7 +35,7 @@ cryptography
 
 # Public MCP server (mcp_server). fastmcp is held to one major version on purpose:
 # the old standalone server left it unpinned and prod and dev drifted apart.
-fastmcp>=4.0.3,<5
+fastmcp>=4.2.0,<5
 uvicorn>=0.30
 prometheus-client>=0.20
 jsonschema>=4.20

@@ -550,3 +550,45 @@ def test_search_in_book_mcp_contract_is_unchanged_and_agent_gets_the_alias():
     agent = {t["name"]: t for t in tool_schemas.get_tools_for_labs(labs=True)}["search_in_book"]
     assert "book_title" in agent["input_schema"]["properties"]
     assert agent["input_schema"]["required"] == ["query"]
+
+
+# ---------------------------------------------------------------------------
+# Skills served from the public server
+# ---------------------------------------------------------------------------
+
+SKILLS_DIR = Path(app_module.SKILLS_DIR)
+
+
+async def test_public_server_lists_three_skills(executor):
+    async with Client(build_server(executor)) as client:
+        uris = {str(r.uri) for r in await client.list_resources()}
+    skill_uris = {u for u in uris if u.startswith("skill://") and u.endswith("/SKILL.md")}
+    assert skill_uris == {
+        "skill://sefaria-search-strategy/SKILL.md",
+        "skill://sefaria-verified-links/SKILL.md",
+        "skill://sefaria-learning-mode/SKILL.md",
+    }
+
+
+async def test_skill_can_be_read(executor):
+    async with Client(build_server(executor)) as client:
+        result = await client.read_resource("skill://sefaria-verified-links/SKILL.md")
+    assert "validate_response_links" in result[0].text
+
+
+def test_skill_frontmatter_name_matches_folder():
+    folders = sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir())
+    assert len(folders) == 3
+    for folder in folders:
+        text = (folder / "SKILL.md").read_text()
+        match = re.match(r"---\nname: (.+)\ndescription: .+\n---\n", text)
+        assert match, f"{folder.name}: frontmatter must start with name and description"
+        assert match.group(1) == folder.name
+
+
+def test_skills_mention_only_real_tools():
+    names = _mcp_names()
+    for skill in SKILLS_DIR.glob("*/SKILL.md"):
+        used = set(re.findall(r"`([a-z_]+)`", skill.read_text()))
+        unknown = {u for u in used if "_" in u and u not in names}
+        assert not unknown, f"{skill.parent.name} names unknown tools: {sorted(unknown)}"
