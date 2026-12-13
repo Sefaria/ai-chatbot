@@ -189,12 +189,11 @@ BRAINTRUST_LOGGING_ENABLED = os.environ.get("BRAINTRUST_LOGGING_ENABLED", "true"
 
 # Prompt slug defaults (Braintrust)
 # These slugs identify which Braintrust prompt to fetch for each service.
-CORE_PROMPT_SLUG = os.environ.get("CORE_PROMPT_SLUG", "core-8fbc")
+# CORE_PROMPT_SLUG and RESPONSE_FORMAT_PROMPT_SLUG come from the active model profile (below).
 GUARDRAIL_PROMPT_SLUG = os.environ.get("GUARDRAIL_PROMPT_SLUG", "guardrail-checker")
 ROUTER_PROMPT_SLUG = os.environ.get("ROUTER_PROMPT_SLUG", "router-classifier")
 REWRITER_PROMPT_SLUG = os.environ.get("REWRITER_PROMPT_SLUG", "question-rewriter")
 TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation")
-RESPONSE_FORMAT_PROMPT_SLUG = os.environ.get("RESPONSE_FORMAT_PROMPT_SLUG", "response-format")
 
 # ============================================================================
 # Chat User Token Configuration
@@ -243,14 +242,19 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 #
 # Model defaults: Sonnet for the main agent, Haiku for lightweight tasks
 # (guardrail classification, summarization). Override via env vars.
-from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
-from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
-from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
-from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
+from .model_profiles import get_profile, resolve_settings
 
-AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
-APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)
-GUARDRAIL_MODEL = os.environ.get("GUARDRAIL_MODEL", _GUARDRAIL_MODEL_DEFAULT)
+# ANSWER_MODEL_PROFILE picks the model ids, prompt slugs and API flags (model_profiles.py).
+# The per-setting env vars below still win over the profile when set.
+ANSWER_MODEL_PROFILE = os.environ.get("ANSWER_MODEL_PROFILE", "sonnet-4-6")
+ACTIVE_MODEL_PROFILE = get_profile(ANSWER_MODEL_PROFILE)
+_PROFILE_SETTINGS = resolve_settings(ANSWER_MODEL_PROFILE, os.environ)
+
+AGENT_MODEL = _PROFILE_SETTINGS["AGENT_MODEL"]
+APPETIZER_MODEL = _PROFILE_SETTINGS["APPETIZER_MODEL"]
+GUARDRAIL_MODEL = _PROFILE_SETTINGS["GUARDRAIL_MODEL"]
+CORE_PROMPT_SLUG = _PROFILE_SETTINGS["CORE_PROMPT_SLUG"]
+RESPONSE_FORMAT_PROMPT_SLUG = _PROFILE_SETTINGS["RESPONSE_FORMAT_PROMPT_SLUG"]
 GUARDRAIL_OUTPUT_CONFIG = {
     "format": {
         "type": "json_schema",
@@ -271,8 +275,8 @@ GUARDRAIL_OUTPUT_CONFIG = {
         },
     }
 }
-ROUTER_MODEL = os.environ.get("ROUTER_MODEL", _ROUTER_MODEL_DEFAULT)
-SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-4-5-20251001")
+ROUTER_MODEL = _PROFILE_SETTINGS["ROUTER_MODEL"]
+SUMMARY_MODEL = _PROFILE_SETTINGS["SUMMARY_MODEL"]
 LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 
 # ============================================================================

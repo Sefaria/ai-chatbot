@@ -76,7 +76,8 @@ pytest                                    # Run tests
 | `ANTHROPIC_API_KEY` | Yes | Claude API key |
 | `BRAINTRUST_API_KEY` | Yes | Prompt management & tracing |
 | `BRAINTRUST_PROJECT` | No | Braintrust project name |
-| `AGENT_MODEL` | No | Model for normal requests (default: claude-sonnet-4-6) |
+| `ANSWER_MODEL_PROFILE` | No | Model profile: ids, prompt slugs and API flags (default: `sonnet-4-6`); see [`docs/MODEL_UPGRADE.md`](../docs/MODEL_UPGRADE.md) |
+| `AGENT_MODEL` | No | Model for normal requests (default: from the profile; wins over it when set) |
 | `APPETIZER_MODEL` | No | Model for the topic appetizer (default: same as `AGENT_MODEL`) |
 | `LOAD_TEST_MODEL` | No | Model for load test requests (default: claude-haiku-4-5-20251001) |
 | `CHATBOT_USER_TOKEN_SECRET` | Outside debug | AES-GCM key for userId tokens (default `secret` only when `DJANGO_DEBUG=True`; startup fails with the default or empty value otherwise) |

@@ -19,6 +19,8 @@ from typing import Any
 from django.conf import settings
 from django.utils import timezone
 
+from chatbot_server.model_profiles import sampling_kwargs
+
 from ...models import ChatSession, ConversationSummary
 from ..pricing import tracked_messages_create
 from ..utils import get_anthropic_client, make_singleton, strip_markdown_fences
@@ -132,8 +134,8 @@ class SummaryService:
             response = tracked_messages_create(
                 self.client,
                 model=self.model,
-                max_tokens=500,
-                temperature=0.0,
+                max_tokens=settings.ACTIVE_MODEL_PROFILE.summary_max_tokens,
+                **sampling_kwargs(self.model, 0.0),
                 system=SUMMARY_PROMPT,
                 messages=[{"role": "user", "content": context}],
             )

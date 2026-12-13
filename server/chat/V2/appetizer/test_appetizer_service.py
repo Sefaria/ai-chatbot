@@ -683,6 +683,7 @@ from ..appetizer.appetizer_service import Candidate, _is_strong_match
 def _fake_tool_response(candidates):
     resp = MagicMock()
     block = MagicMock()
+    block.type = "tool_use"
     block.input = {"candidates": candidates}
     resp.content = [block]
     return resp
