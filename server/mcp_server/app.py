@@ -192,17 +192,23 @@ class CountSkills(MCPMiddleware):
 
     async def on_request(self, context, call_next):
         if context.method in SKILL_METHODS:
-            metrics.labels(
-                metrics.skill_requests_total, method=context.method, **request_labels()
-            ).inc()
+            _count(metrics.skill_requests_total, method=context.method)
         return await call_next(context)
 
     async def on_read_resource(self, context, call_next):
         result = await call_next(context)
         name = skill_name(str(getattr(context.message, "uri", "")), self.known)
         if name is not None:
-            metrics.labels(metrics.skill_loads_total, skill=name, **request_labels()).inc()
+            _count(metrics.skill_loads_total, skill=name)
         return result
+
+
+def _count(metric, **values) -> None:
+    """Fail open: a metrics error is logged and never breaks the request it counts."""
+    try:
+        metrics.labels(metric, **values, **request_labels()).inc()
+    except Exception:
+        logger.exception("could not count %s", metric)
 
 
 def add_skills(mcp: FastMCP, root: Path = SKILLS_DIR) -> None:

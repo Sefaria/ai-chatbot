@@ -106,3 +106,36 @@ async def test_http_discover_advertises_skills():
 async def test_http_skills_list_serves_the_reviewed_skills():
     result = await _post("skills/list")
     assert {s["frontmatter"]["name"] for s in result["skills"]} == SKILLS
+
+
+async def test_a_metrics_failure_never_breaks_skill_requests(server, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr("mcp_server.app.metrics.labels", broken)
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        skills = await client.list_skills()
+        contents = await client.read_resource("skill://find-a-source/SKILL.md")
+    assert {s.frontmatter.name for s in skills} == SKILLS
+    assert "semantic_search" in contents[0].text
+
+
+@pytest.mark.parametrize("surface", ["user", "admin"])
+async def test_private_surfaces_serve_no_skills(monkeypatch, surface):
+    monkeypatch.setenv("MCP_TOKEN_SECRET", "test-mcp-token-secret")
+    monkeypatch.setenv("MCP_OAUTH_SIGNING_KEY", "test-signing-key-" + "x" * 32)
+    monkeypatch.setenv("MCP_OAUTH_ISSUER", "https://chat.test")
+    from mcp_server import app as app_module
+
+    settings = app_module.user_auth_settings()
+    executor = SefariaToolExecutor(client=MagicMock())
+    mcp = (
+        app_module.build_user_server(executor, settings)
+        if surface == "user"
+        else app_module.build_admin_server(settings)
+    )
+    async with Client(mcp, extensions=[SkillsClientExtension()]) as client:
+        resources = await client.list_resources()
+        with pytest.raises(Exception, match="does not advertise the Skills extension"):
+            await client.list_skills()
+    assert not [r for r in resources if str(r.uri).startswith("skill://")]
