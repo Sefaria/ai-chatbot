@@ -1900,11 +1900,18 @@
         const baseMessages = sessionId === sendingSessionId
           ? messages
           : (cachedPayload?.messages || [userMessage]);
+        const failure = { ...describeSendFailure(e), userId };
         const failedMessages = baseMessages.map(m =>
           m.messageId === userMessage.messageId
-            ? { ...m, status: STATUS_FAILED }
+            ? { ...m, status: STATUS_FAILED, failure }
             : m
         );
+        if (!failure.retry) {
+          // Retrying can't help: keep the question in the text box for after logging in
+          conversationDrafts[sendingSessionId] = text;
+          setStorage(STORAGE_KEYS.DRAFT + ':' + sendingSessionId, { text });
+          if (sessionId === sendingSessionId) inputText = text;
+        }
         if (sessionId === sendingSessionId) {
           messages = failedMessages;
           saveMessagesToStorage();
@@ -2064,6 +2071,24 @@
 
   function handleTouchMove() {
     if (isCurrentSessionSending) autoScrollEnabled = false;
+  }
+
+  // Why a send failed, for the message under the question. `retry` is false where sending
+  // the same request again cannot help (the server will refuse it the same way).
+  function describeSendFailure(e) {
+    if (e?.status === 401 && e?.code === 'auth_required') {
+      return { messageKey: 'assistant.error.send.logged_out_refused', code: e.code, retry: false };
+    }
+    if (e?.status === 401 && ['userId_expired', 'invalid_userId'].includes(e?.code)) {
+      return { messageKey: 'assistant.error.send.login_expired', code: e.code, retry: false };
+    }
+    return { messageKey: 'assistant.error.send.server', code: e?.code || (e?.status ? String(e.status) : ''), retry: true };
+  }
+
+  // A no-retry failure only holds for the login it happened under: once the visitor
+  // logs in (or switches account) the cause is gone, so the Retry button comes back.
+  function failureBlocksRetry(failure) {
+    return failure?.retry === false && failure.userId === userId;
   }
 
   async function retryMessage(messageId) {
@@ -2910,9 +2935,16 @@
               <div class="message-meta-row">
                 <div class="message-meta">
                   {#if item.status === STATUS_FAILED}
-                    <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
-                      {$_('assistant.messages.retry')}
-                    </button>
+                    {#if item.failure?.messageKey && (item.failure.retry !== false || failureBlocksRetry(item.failure))}
+                      <span class="send-error" role="alert" data-testid="la-send-error">
+                        {$_(item.failure.messageKey)}{#if testingVersion && item.failure.code} ({$_('assistant.error.send.code', { values: { code: item.failure.code } })}){/if}
+                      </span>
+                    {/if}
+                    {#if !failureBlocksRetry(item.failure)}
+                      <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
+                        {$_('assistant.messages.retry')}
+                      </button>
+                    {/if}
                   {/if}
                   <span class="message-timestamp">{formatMessageTimestamp(item.timestamp)}</span>
                 </div>
@@ -4538,6 +4570,12 @@
 
   .message-status.sending {
     color: var(--module-primary);
+  }
+
+  .send-error {
+    font-size: 12px;
+    color: var(--lc-error);
+    margin-inline-end: 8px;
   }
 
   .retry-btn {

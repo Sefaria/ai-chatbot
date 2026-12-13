@@ -884,6 +884,34 @@ def test_a_logged_out_request_not_from_a_sefaria_page_is_refused(agent, endpoint
 
 
 @override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
+def test_a_refused_logged_out_request_says_why_and_logs_the_origin(agent):
+    origin = "https://preview.example.com"
+    path, body = ANON_REQUESTS["stream"]
+
+    with patch("chat.V2.views.logger") as mock_logger:
+        response = APIClient(HTTP_ORIGIN=origin).post(path, data=body(), format="json")
+
+    assert response.status_code == 401
+    assert response.data["error"] == "auth_required"
+    assert response.data["message"]
+    assert origin in mock_logger.warning.call_args.args[0]
+
+
+@override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
+def test_a_request_with_no_credentials_keeps_the_old_refusal():
+    from rest_framework.test import APIRequestFactory
+
+    from chat.V2.views import _authenticate_actor_or_response
+
+    request = APIRequestFactory().post("/", HTTP_ORIGIN="https://preview.example.com")
+
+    response = _authenticate_actor_or_response(request, {})
+
+    assert response.status_code == 401
+    assert response.data == {"error": "invalid_userId"}
+
+
+@override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
 def test_logged_out_visitors_are_refused_where_no_sefaria_is_allowed(monkeypatch, agent):
     monkeypatch.delenv("CHATBOT_ALLOWED_SEFARIA_HOSTS")
 
