@@ -32,8 +32,9 @@ thinking, effort) are derived from the model id actually sent, so an env overrid
 3. **Add price rows.** Add the new model ids to `server/chat/V2/model_pricing.json` (or
    `model_pricing_overrides.json` if the branch has one; the main file is regenerated from LiteLLM).
    Without a row, cost tracking for that model is skipped.
-4. **Run the evals** on a preview deploy with `ANSWER_MODEL_PROFILE=<new-name>`: `evals/run_eval.py`, the
-   multi-turn harness, and the competitive benchmark. Compare against the current profile.
+4. **Run the evals** against a server started with `ANSWER_MODEL_PROFILE=<new-name>`: `evals/run_eval.py --all-scorers --local`
+   (the runner targets a local server, dev, beta or prod; it cannot reach PR previews), the multi-turn harness and the
+   competitive benchmark. Compare against the pinned baseline from the current profile, and record the profile with each result.
 5. **Flip it.** Set `ANSWER_MODEL_PROFILE` in the deploy config (helm values). Roll back by setting it back.
 
 Note: `model_defaults.py` and `model_profiles.py` are in the `push-prompts.yml` paths, so merging a change to either pushes prompts to Braintrust.
