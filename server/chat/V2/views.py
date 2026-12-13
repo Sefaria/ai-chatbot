@@ -1174,7 +1174,9 @@ def anon_claim_v2(request):
 
     anon_user_id = anonymous_user_id(data["anonId"])
     with transaction.atomic():
-        claimed = ChatSession.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
+        claimed = ChatSession.objects.filter(user_id=anon_user_id, is_deleted=False).update(
+            user_id=actor.user_id
+        )
         ChatMessage.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
 
     return Response({"claimedSessions": claimed})
