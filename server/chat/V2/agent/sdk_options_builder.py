@@ -78,7 +78,9 @@ class SDKOptionsBuilder:
         options_cls: type,
         model: str,
         max_tokens: int,
-        temperature: float,
+        temperature: float | None = None,
+        max_turns: int | None = None,
+        max_budget_usd: float | None = None,
         braintrust_api_key: str,
         braintrust_project: str,
         mcp_server_name: str,
@@ -89,7 +91,10 @@ class SDKOptionsBuilder:
         self.options_cls = options_cls
         self.model = model
         self.max_tokens = max_tokens
+        # Kept for callers; the Agent SDK has no temperature option, so it is not sent.
         self.temperature = temperature
+        self.max_turns = max_turns
+        self.max_budget_usd = max_budget_usd
         self.braintrust_api_key = braintrust_api_key
         self.braintrust_project = braintrust_project
         self.braintrust_logging_enabled = braintrust_logging_enabled
@@ -138,10 +143,12 @@ class SDKOptionsBuilder:
 
         debug_enabled = _sdk_debug_enabled()
 
-        if self._supports_option("max_tokens"):
-            options_kwargs["max_tokens"] = self.max_tokens
-        if self._supports_option("temperature"):
-            options_kwargs["temperature"] = self.temperature
+        # ClaudeAgentOptions has no max_tokens or temperature: they never reached the API.
+        # The output cap goes to the CLI through its environment (set below).
+        if self.max_turns is not None and self._supports_option("max_turns"):
+            options_kwargs["max_turns"] = self.max_turns
+        if self.max_budget_usd is not None and self._supports_option("max_budget_usd"):
+            options_kwargs["max_budget_usd"] = self.max_budget_usd
         if self._supports_option("include_partial_messages"):
             options_kwargs["include_partial_messages"] = True
         if self._supports_option("continue_conversation"):
@@ -150,6 +157,7 @@ class SDKOptionsBuilder:
             env: dict[str, str] = {
                 **_blanked_secrets(),
                 **_ISOLATION_ENV,
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(self.max_tokens),
                 "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
             }
             if self.braintrust_logging_enabled:
