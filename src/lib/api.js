@@ -415,6 +415,14 @@ export async function sendMessageStream(
                 callbacks.onProgress(data);
               } else if (currentEvent === 'partial' && callbacks.onPartial) {
                 callbacks.onPartial(data.text || '');
+              } else if (currentEvent === 'validation_failed') {
+                // The server rejected links in the streamed draft and is repairing it.
+                if (callbacks.onValidationFailed) {
+                  callbacks.onValidationFailed({
+                    rejectedHrefs: Array.isArray(data.rejected_hrefs) ? data.rejected_hrefs : [],
+                    stage: data.stage || 'repairing'
+                  });
+                }
               } else if (currentEvent === 'message') {
                 finalMessage = {
                   messageId: data.messageId,
@@ -426,6 +434,8 @@ export async function sendMessageStream(
                   stats: data.stats,
                   session: data.session,
                   recovered: data.recovered || false,
+                  replaced: data.replaced === true,
+                  linkValidation: data.link_validation || data.linkValidation || null,
                   narrationMessages: data.narrationMessages || [],
                   anonResponsesRemaining: data.anonResponsesRemaining,
                   anonMessagesSent: data.anonMessagesSent
