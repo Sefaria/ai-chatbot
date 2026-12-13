@@ -52,3 +52,18 @@ class TestSDKDebugSwitch:
         options = _build_options(monkeypatch, value)
         assert options.get("extra_args") == {"debug-to-stderr": None}
         assert "stderr" in options
+
+
+class TestLargeResultGuard:
+    def test_cli_token_limit_is_set_explicitly(self, monkeypatch):
+        options = _build_options(monkeypatch, None)
+        assert options["env"]["MAX_MCP_OUTPUT_TOKENS"] == "60000"
+
+    def test_capped_result_stays_below_cli_token_limit(self, monkeypatch):
+        """A capped tool result must never reach the CLI limit that saves results to a file."""
+        from chat.V2.agent.tool_executor import MAX_TOOL_RESULT_CHARS, _truncate_result
+
+        limit = int(_build_options(monkeypatch, None)["env"]["MAX_MCP_OUTPUT_TOKENS"])
+        worst_case = _truncate_result("א" * (MAX_TOOL_RESULT_CHARS * 3), "get_text", {})
+        # Conservative Hebrew-plus-JSON bound: 2.5 tokens per character, marker included.
+        assert len(worst_case) * 2.5 < limit
