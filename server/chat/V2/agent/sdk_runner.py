@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from claude_agent_sdk import ClaudeSDKClient
-from claude_agent_sdk.types import AssistantMessage, ResultMessage, StreamEvent, ToolUseBlock
+from claude_agent_sdk.types import (
+    AssistantMessage,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+    ToolUseBlock,
+)
 
 from .contracts import CancelCheck, TurnCancelled
+from .tool_surface import MCP_SERVER_NAME, check_effective_tools
+
+logger = logging.getLogger("chat.agent")
 
 
 @dataclass
@@ -27,6 +37,9 @@ class SDKRunResult:
     # the final answer, in the order it was superseded -- i.e. the narration
     # rounds that preceded the real answer.
     narration_segments: list[str] = field(default_factory=list)
+    # False when a non-Sefaria tool was visible in the CLI's init message, True when the
+    # surface was clean, None when the check could not run (no init message or no tools list).
+    tool_surface_ok: bool | None = None
 
 
 #: Ends each streamed text block so passages split by a tool call don't run
@@ -51,11 +64,17 @@ class ClaudeSDKRunner:
         assistant_message_cls: type = AssistantMessage,
         result_message_cls: type = ResultMessage,
         stream_event_cls: type = StreamEvent,
+        system_message_cls: type = SystemMessage,
+        mcp_server_name: str = MCP_SERVER_NAME,
+        tool_surface_enforce: bool = False,
     ):
+        self.mcp_server_name = mcp_server_name
+        self.tool_surface_enforce = tool_surface_enforce
         self.client_cls = client_cls
         self.assistant_message_cls = assistant_message_cls
         self.result_message_cls = result_message_cls
         self.stream_event_cls = stream_event_cls
+        self.system_message_cls = system_message_cls
 
     async def _receive(self, client, should_cancel):
         iterator = client.receive_response().__aiter__()
@@ -126,9 +145,19 @@ class ClaudeSDKRunner:
         if should_cancel and should_cancel():
             raise TurnCancelled()
 
+        tool_surface_ok: bool | None = None
+        init_seen = False
+
         async with self.client_cls(options=options) as client:
             await client.query(prompt_text)
             async for message in self._receive(client, should_cancel):
+                if isinstance(message, self.system_message_cls):
+                    if message.subtype == "init":
+                        init_seen = True
+                        tool_surface_ok = check_effective_tools(
+                            message.data, self.mcp_server_name, self.tool_surface_enforce
+                        )
+                    continue
                 if isinstance(message, self.assistant_message_cls):
                     llm_call_count += 1
                 if isinstance(message, self.result_message_cls):
@@ -193,6 +222,9 @@ class ClaudeSDKRunner:
 
             trace_id = getattr(client, "trace_id", None) or getattr(client, "last_trace_id", None)
 
+        if not init_seen:
+            logger.warning("Agent run never received an init message; tool surface not checked")
+
         return SDKRunResult(
             final_text=final_text,
             trace_id=trace_id,
@@ -201,6 +233,7 @@ class ClaudeSDKRunner:
             total_cost_usd=total_cost_usd,
             first_final_text_delta_elapsed_s=first_final_text_delta_elapsed_s,
             narration_segments=narration_segments,
+            tool_surface_ok=tool_surface_ok,
         )
 
     @staticmethod

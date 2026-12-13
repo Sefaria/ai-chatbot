@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 from dataclasses import dataclass
 
 import pytest
@@ -107,7 +108,9 @@ def test_stream_event_text_deltas_are_observed_without_changing_final_text():
 
 
 def test_first_final_text_delta_uses_last_text_message_before_result(monkeypatch):
-    timestamps = iter([100.0, 101.0, 102.0, 110.0])
+    # time.time is global, and the logging module reads it too, so keep the last value
+    # going once the scripted ones run out.
+    timestamps = itertools.chain([100.0, 101.0, 102.0, 110.0], itertools.repeat(110.0))
     monkeypatch.setattr(sdk_runner_module.time, "time", lambda: next(timestamps))
     runner = ClaudeSDKRunner(
         client_cls=FakeToolThenFinalClient,

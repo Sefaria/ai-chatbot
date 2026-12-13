@@ -2,20 +2,71 @@
 
 from __future__ import annotations
 
+import atexit
 import inspect
 import logging
 import os
+import shutil
+import tempfile
 from typing import Any
 
-_SDK_DEBUG_OFF_VALUES = frozenset({"0", "false", "no", "off"})
+_SDK_DEBUG_ON_VALUES = frozenset({"1", "true", "yes", "on"})
+
+# The CLI subprocess inherits the server's environment; names that look secret are blanked
+# unless the CLI needs them.
+_SECRET_NAME_PARTS = (
+    "KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "DATABASE_URL",
+    "DSN",
+)
+_CLI_SECRET_ALLOWLIST = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "BRAINTRUST_API_KEY",
+    }
+)
+
+_ISOLATION_ENV = {
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+}
+
+_empty_cwd: str | None = None
+
+
+def _empty_cli_cwd() -> str:
+    """One empty temporary directory per process, so the CLI finds no project files."""
+    global _empty_cwd
+    if _empty_cwd is None or not os.path.isdir(_empty_cwd):
+        _empty_cwd = tempfile.mkdtemp(prefix="agent-cwd-")
+        atexit.register(shutil.rmtree, _empty_cwd, ignore_errors=True)
+    return _empty_cwd
+
+
+def _blanked_secrets() -> dict[str, str]:
+    """Empty values for every inherited secret-looking variable the CLI does not need."""
+    return {
+        name: ""
+        for name in os.environ
+        if name not in _CLI_SECRET_ALLOWLIST
+        and any(part in name.upper() for part in _SECRET_NAME_PARTS)
+    }
 
 
 def _sdk_debug_enabled() -> bool:
-    """Read CLAUDE_SDK_DEBUG. Unset keeps debug on; explicit falsy strings turn it off."""
+    """Read CLAUDE_SDK_DEBUG. Unset means off; only explicit truthy strings turn it on."""
     raw = os.environ.get("CLAUDE_SDK_DEBUG")
     if raw is None:
-        return True
-    return raw.strip().lower() not in _SDK_DEBUG_OFF_VALUES
+        return False
+    return raw.strip().lower() in _SDK_DEBUG_ON_VALUES
 
 
 class SDKOptionsBuilder:
@@ -69,10 +120,21 @@ class SDKOptionsBuilder:
         """Construct options and return (options, system_prompt_in_options)."""
         options_kwargs: dict[str, Any] = {
             "model": self.model,
-            "permission_mode": "bypassPermissions",
+            "permission_mode": "dontAsk",
             "mcp_servers": {self.mcp_server_name: mcp_server},
             "allowed_tools": allowed_tools,
         }
+
+        # Only the MCP server passed above: no config files, no user/project settings.
+        if self._supports_option("strict_mcp_config"):
+            options_kwargs["strict_mcp_config"] = True
+        if self._supports_option("setting_sources"):
+            options_kwargs["setting_sources"] = []
+
+        # Limit the agent to its MCP tools: `tools=[]` sets the CLI's own tool list
+        # to empty (allowed_tools only controls approval).
+        if self._supports_option("tools"):
+            options_kwargs["tools"] = []
 
         debug_enabled = _sdk_debug_enabled()
 
@@ -86,12 +148,16 @@ class SDKOptionsBuilder:
             options_kwargs["continue_conversation"] = False
         if self._supports_option("env"):
             env: dict[str, str] = {
+                **_blanked_secrets(),
+                **_ISOLATION_ENV,
                 "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
             }
             if self.braintrust_logging_enabled:
                 env["BRAINTRUST_API_KEY"] = self.braintrust_api_key
                 env["BRAINTRUST_PROJECT"] = self.braintrust_project
             options_kwargs["env"] = env
+        if self._supports_option("cwd"):
+            options_kwargs["cwd"] = _empty_cli_cwd()
         if debug_enabled:
             if self._supports_option("extra_args"):
                 options_kwargs["extra_args"] = {"debug-to-stderr": None}
