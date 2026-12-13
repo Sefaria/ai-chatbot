@@ -630,3 +630,12 @@ async def test_in_flight_gauge_counts_running_calls(executor):
         await client.call_tool("get_text", {"reference": "Genesis 1:1"})
     assert seen == [1]
     assert _sample("mcp_tool_calls_in_flight") == 0
+
+
+async def test_in_flight_gauge_returns_to_zero_when_a_call_fails(executor):
+    executor.client.get_text = AsyncMock(side_effect=RuntimeError("boom"))
+    before = _sample("mcp_tool_calls_in_flight")
+    async with Client(build_server(executor)) as client:
+        with pytest.raises(ToolError):
+            await client.call_tool("get_text", {"reference": "Genesis 1:1"})
+    assert _sample("mcp_tool_calls_in_flight") == before
