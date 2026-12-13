@@ -54,6 +54,8 @@ def create_or_get_session(
         "last_activity": timezone.now(),
         **extra_defaults,
     }
+    # Like update_or_create, a callable default is evaluated.
+    defaults = {field: value() if callable(value) else value for field, value in defaults.items()}
 
     # The ownership check and the write happen under one row lock, so two callers racing on one
     # session id cannot both pass the check and the second take the session over.
