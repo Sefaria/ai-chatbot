@@ -40,6 +40,7 @@ def test_cli_env_carries_no_planted_secret(monkeypatch):
         if SECRET_NAME.search(name) and name not in {
             "ANTHROPIC_API_KEY",
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+            "MAX_MCP_OUTPUT_TOKENS",
         }:
             assert value == "", f"{name} reaches the CLI with a value"
     assert not set(PLANTED.values()) & set(env.values())

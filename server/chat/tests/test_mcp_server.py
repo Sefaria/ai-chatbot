@@ -541,3 +541,12 @@ def test_mcp_server_never_builds_a_client_that_reads_sefaria_api_key():
                 offenders.append(f"{path.name}:{node.lineno}")
 
     assert offenders == [], f"pass api_key=_get_mcp_sefaria_api_key(): {offenders}"
+
+
+def test_search_in_book_mcp_contract_is_unchanged_and_agent_gets_the_alias():
+    mcp = {t["name"]: t for t in tool_schemas.get_tools_for_surface("mcp")}["search_in_book"]
+    assert mcp["input_schema"]["required"] == ["query", "book_name"]
+    assert "book_title" not in mcp["input_schema"]["properties"]
+    agent = {t["name"]: t for t in tool_schemas.get_tools_for_labs(labs=True)}["search_in_book"]
+    assert "book_title" in agent["input_schema"]["properties"]
+    assert agent["input_schema"]["required"] == ["query"]

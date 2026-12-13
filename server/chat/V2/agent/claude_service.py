@@ -29,6 +29,7 @@ from .contracts import (
     CancelCheck,
     ConversationMessage,
     MessageContext,
+    TurnCancelled,
 )
 from .guardrail_gate import DefaultGuardrailGate
 from .router import Router
@@ -165,19 +166,35 @@ class ClaudeAgentService:
         """
         context = context or MessageContext()
 
-        async def run() -> AgentResponse:
-            return await self._orchestrator.run_turn(
-                messages=messages,
-                core_prompt_id=core_prompt_id,
-                on_progress=on_progress,
-                context=context,
-                should_cancel=should_cancel,
-            )
+        cancelled_turn: TurnCancelled | None = None
+
+        async def run() -> AgentResponse | None:
+            # A user-stopped turn is not an error: log it as cancelled, return a
+            # sentinel (None) as the span output, and re-raise below.
+            nonlocal cancelled_turn
+            try:
+                return await self._orchestrator.run_turn(
+                    messages=messages,
+                    core_prompt_id=core_prompt_id,
+                    on_progress=on_progress,
+                    context=context,
+                    should_cancel=should_cancel,
+                )
+            except TurnCancelled as cancelled:
+                if self.braintrust_logging_enabled:
+                    braintrust.current_span().log(
+                        output={"cancelled": True}, metadata={"outcome": "cancelled"}
+                    )
+                cancelled_turn = cancelled
+                return None
 
         if self.braintrust_logging_enabled:
             run = braintrust.traced(name="chat-agent", type="task")(run)
 
-        return await run()
+        result = await run()
+        if cancelled_turn is not None:
+            raise cancelled_turn
+        return result
 
     async def close(self) -> None:
         """Close the service and cleanup resources."""

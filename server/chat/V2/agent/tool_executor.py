@@ -10,8 +10,10 @@ This is the bridge between the Claude Agent SDK and the Sefaria API:
     → result is wrapped in ToolResult and returned to the SDK
 """
 
+import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +25,15 @@ from .sefaria_client import SefariaClient
 from .tool_schemas import MAX_REFS_PER_VALIDATION, MAX_RESULTS
 
 logger = logging.getLogger("chat.agent")
+
+#: Time the name-API lookup behind a bad-ref hint may take before the hint goes out without it.
+REF_REPAIR_LOOKUP_TIMEOUT_S = 3.0
+#: Wording in Sefaria's error body that says the ref itself is unknown or invalid.
+UNKNOWN_REF_ERROR_RE = re.compile(
+    r"unknown|invalid|bad ref|couldn.t understand|could not (?:find|understand)|not a valid"
+    r"|no such|not found|(?:does not|doesn.t) exist",
+    re.IGNORECASE,
+)
 
 # Bounds for the validate_response_links tool. Generous for a real answer, which
 # rarely carries more than a few dozen links.
@@ -102,7 +113,51 @@ class SefariaToolExecutor:
             return self._wrap(result, tool_name, tool_input)
         except Exception as e:
             logger.error(f"Tool execution error for {tool_name}: {e}")
-            return self._wrap_error(self._error_message(e))
+            message = self._error_message(e)
+            if self._is_bad_ref_error(tool_name, tool_input, e):
+                message += await self._ref_repair_hint(
+                    tool_input[BOOK_LEVEL_REF_TOOLS[tool_name]], message
+                )
+            return self._wrap_error(message)
+
+    def _is_bad_ref_error(
+        self, tool_name: str, tool_input: dict[str, Any], error: Exception
+    ) -> bool:
+        return (
+            self.bound_results
+            and tool_name in BOOK_LEVEL_REF_TOOLS
+            and bool(tool_input.get(BOOK_LEVEL_REF_TOOLS[tool_name]))
+            and isinstance(error, httpx.HTTPStatusError)
+            and error.response.status_code in (400, 404)
+        )
+
+    async def _ref_repair_hint(self, ref: str, error_text: str = "") -> str:
+        """Up to three titles or refs from Sefaria's name API for a ref that failed (one lookup).
+
+        The hint says the reference "does not exist in that form" only when Sefaria's own
+        error says the ref is unknown or invalid; any other 400/404 gets a neutral hint.
+        The name-API lookup has a short budget and the hint goes out without it on a timeout.
+        """
+        title = " ".join(t for t in str(ref).split() if not any(c.isdigit() for c in t))
+        suggestions: list[str] = []
+        if title:
+            try:
+                found = await asyncio.wait_for(
+                    self.client.clarify_name_argument(title, 3), REF_REPAIR_LOOKUP_TIMEOUT_S
+                )
+                if isinstance(found, dict) and not found.get("is_ref"):
+                    completions = found.get("completions")
+                    suggestions = [c for c in (completions or []) if isinstance(c, str) and c][:3]
+            except (httpx.HTTPError, ValueError, TimeoutError) as e:  # best effort
+                logger.warning("Ref repair lookup failed for %r: %s", title, e)
+        if UNKNOWN_REF_ERROR_RE.search(error_text):
+            hint = "\nThis reference does not exist in that form; "
+        else:
+            hint = "\nThe lookup failed for this reference; "
+        if suggestions:
+            hint += "try one of the suggestions, or search_in_book/clarify_name_argument."
+            return "\nSuggestions: " + "; ".join(suggestions) + hint
+        return hint + "try search_in_book/clarify_name_argument."
 
     def _error_message(self, error: Exception) -> str:
         """The error text for the model; on the chatbot path, Sefaria's own error body."""
@@ -236,8 +291,11 @@ class SefariaToolExecutor:
             )
 
         elif tool_name == "search_in_book":
+            book_name = input_data.get("book_name") or input_data.get("book_title")
+            if not book_name:
+                raise ValueError("search_in_book requires book_name (the book's English title)")
             return await self.client.search_in_book(
-                input_data["query"], input_data["book_name"], _bounded(input_data, "size", 10)
+                input_data["query"], book_name, _bounded(input_data, "size", 10)
             )
 
         elif tool_name == "search_in_dictionaries":
@@ -461,7 +519,7 @@ def describe_tool_call(tool_name: str, tool_input: dict[str, Any]) -> str:
         ),
         "semantic_search": lambda: f"Semantic search for {q(tool_input.get('query'))}",
         "search_in_book": lambda: (
-            f"Searching in {q(tool_input.get('book_name'))} for {q(tool_input.get('query'))}"
+            f"Searching in {q(tool_input.get('book_name') or tool_input.get('book_title'))} for {q(tool_input.get('query'))}"
         ),
         "search_in_dictionaries": lambda: (
             f"Searching dictionaries for {q(tool_input.get('query'))}"

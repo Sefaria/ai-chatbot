@@ -13,6 +13,7 @@ Adding a new tool:
 5. Add a description in describe_tool_call (tool_executor.py)
 """
 
+import copy
 from typing import Any
 
 # ============================================================================
@@ -645,15 +646,35 @@ def has_surface(schema: dict[str, Any], surface: str) -> bool:
     return surface in schema.get("surfaces", DEFAULT_SURFACES)
 
 
+def _agent_variant(tool: dict[str, Any]) -> dict[str, Any]:
+    """Chatbot-only schema tweaks; the public MCP contract stays as declared."""
+    if tool["name"] != "search_in_book":
+        return tool
+    schema = copy.deepcopy(tool)
+    props = schema["input_schema"]["properties"]
+    props["book_name"] = {
+        "type": "string",
+        "description": "The book's English title as on Sefaria, "
+        'e.g. "Shulchan Arukh, Orach Chayim". Required (or its alias book_title).',
+    }
+    props["book_title"] = {
+        "type": "string",
+        "description": "Alias of book_name; prefer book_name.",
+    }
+    schema["input_schema"]["required"] = ["query"]
+    return schema
+
+
 def get_tools_for_surface(surface: str) -> list[dict[str, Any]]:
     """Get every tool schema marked for a surface (e.g. "agent", "mcp")."""
-    return [tool for tool in ALL_TOOLS.values() if has_surface(tool, surface)]
+    tools = [tool for tool in ALL_TOOLS.values() if has_surface(tool, surface)]
+    return [_agent_variant(t) for t in tools] if surface == "agent" else tools
 
 
 def get_all_tools() -> list[dict[str, Any]]:
     """Get all generally available agent tool schemas."""
     return [
-        tool
+        _agent_variant(tool)
         for name, tool in ALL_TOOLS.items()
         if name not in LABS_TOOL_NAMES and has_surface(tool, "agent")
     ]
