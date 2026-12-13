@@ -78,6 +78,9 @@ class BraintrustTraceLogger:
             metadata={"status": "error", "error": error_str},
         )
 
+    def log_link_validation(self, *, bt_span: Any, summary: dict[str, Any]) -> None:
+        bt_span.log(metadata=summary)
+
     def log_success(
         self,
         *,
