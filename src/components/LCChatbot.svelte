@@ -48,7 +48,7 @@
   const THINKING_MESSAGE_FADE_MS = 600;
   // Hanukkah: the dreidel replaces the ✦ and the thinking lines switch to the Hanukkah set.
   // Set to false after Hanukkah 2026.
-  const HANUKKAH_ON = true;
+  const HANUKKAH_ON = false;
   // The release version of the deployed chatbot, used to tag analytics events with the build that produced them.
   // CI passes the version into the Docker build, and Vite bakes it in at build time.
   // In local dev there is no version, so fall back to null and gtag omits the field instead of sending an empty value.
