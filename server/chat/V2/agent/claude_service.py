@@ -40,7 +40,7 @@ from .tool_executor import SefariaToolExecutor
 from .tool_runtime import ToolRuntime
 from .tool_surface import MCP_SERVER_NAME
 from .trace_logger import BraintrustTraceLogger
-from .tracing_guard import install_tracing_guard
+from .tracing_guard import conversation_session, install_tracing_guard
 from .turn_orchestrator import TurnOrchestrator
 
 logger = logging.getLogger("chat.agent")
@@ -191,7 +191,8 @@ class ClaudeAgentService:
         if self.braintrust_logging_enabled:
             run = braintrust.traced(name="chat-agent", type="task")(run)
 
-        result = await run()
+        with conversation_session(context.session_id):
+            result = await run()
         if cancelled_turn is not None:
             raise cancelled_turn
         return result

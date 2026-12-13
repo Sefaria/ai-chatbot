@@ -294,6 +294,9 @@ class TurnOrchestrator:
         self.trace_logger.log_tool_surface(
             bt_span=bt_span, tool_surface_ok=sdk_result.tool_surface_ok
         )
+        self.trace_logger.log_agent_session(
+            bt_span=bt_span, agent_session_id=sdk_result.agent_session_id
+        )
         emit_synthesis_status_once()
         # The streamed answer text is complete; link validation and saving
         # still follow, but the client can stop showing "Writing…" now.
