@@ -838,29 +838,78 @@ class TestStreamingEndpointLabsPropagation:
         )
         return mock
 
-    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
-    @patch("chat.V2.views.get_agent_service")
-    def test_labs_true_propagates_to_agent(self, mock_get_agent, client, secret, mock_agent):
-        mock_get_agent.return_value = mock_agent
-
+    def _post_labs(self, client, secret, mock_agent, tag, sefaria_id, context):
+        payload_override = {"user_id": sefaria_id} if sefaria_id else None
         response = client.post(
             "/api/v2/chat/stream",
             data={
-                "userId": create_test_token("user_labs", secret),
-                "sessionId": "sess_labs_test",
-                "messageId": "msg_labs_test",
+                "userId": create_test_token(
+                    f"user_{tag}", secret, payload_override=payload_override
+                ),
+                "sessionId": f"sess_{tag}",
+                "messageId": f"msg_{tag}",
                 "timestamp": timezone.now().isoformat(),
                 "text": "Hello",
-                "context": {"labs": True},
+                "context": context,
             },
             format="json",
         )
-
         assert response.status_code == 200
         list(response.streaming_content)
+        return mock_agent.send_message.call_args.kwargs["context"]
 
-        ctx = mock_agent.send_message.call_args.kwargs["context"]
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_on_for_listed_staff_user(self, mock_get_agent, client, secret, mock_agent):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_staff", "42", {"labs": True})
         assert ctx.labs is True
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_on_for_listed_staff_even_without_request_field(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_staff2", "42", {})
+        assert ctx.labs is True
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_for_signed_in_non_staff_despite_request(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(
+            client, secret, mock_agent, "labs_other", "99", {"labs": True, "isStaff": True}
+        )
+        assert ctx.labs is False
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_without_sefaria_id_despite_request(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_noid", None, {"labs": True})
+        assert ctx.labs is False
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=()
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_when_no_staff_configured(self, mock_get_agent, client, secret, mock_agent):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_empty", "42", {"labs": True})
+        assert ctx.labs is False
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     @patch("chat.V2.views.get_agent_service")

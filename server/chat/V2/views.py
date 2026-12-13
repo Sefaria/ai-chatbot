@@ -476,7 +476,8 @@ def chat_stream_v2(request):
     context = data.get("context", {})
     page_url = context.get("pageUrl", "")
     prompt_slugs = data.get("promptSlugs") or {}
-    labs_enabled = context.get("labs", prompt_slugs.get("labs", False))
+    # Labs (and the sheet tools) are decided by the verified actor, never by the request.
+    labs_enabled = actor.labs_allowed
 
     appetizer_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     appetizer_future = appetizer_executor.submit(run_appetizer)

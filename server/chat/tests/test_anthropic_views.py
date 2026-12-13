@@ -272,6 +272,46 @@ class TestChatAnthropicEndpoint:
         )
         chat_anthropic_v2(request)
 
+    def _post_labs(self, factory, token, metadata):
+        request = factory.post(
+            "/api/v2/chat/anthropic",
+            data={"messages": [{"role": "user", "content": "Test"}], "metadata": metadata},
+            format="json",
+            HTTP_X_API_KEY=token,
+        )
+        chat_anthropic_v2(request)
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("12345",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_listed_staff_token_gets_labs(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_labs(factory, user_token, {})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is True
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("777",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_unlisted_token_does_not_get_labs_despite_metadata(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_labs(factory, user_token, {"labs": True})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is False
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("12345",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_token_without_a_user_id_does_not_get_labs(
+        self, mock_get_agent, factory, mock_agent_service, secret
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        token = create_test_token("test-user", secret)
+        self._post_labs(factory, token, {"labs": True})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is False
+
     @override_settings(
         CORE_PROMPT_SLUG="default-prompt",
         CHATBOT_USER_TOKEN_SECRET="test-secret-key",
