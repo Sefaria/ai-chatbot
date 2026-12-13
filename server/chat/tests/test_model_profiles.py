@@ -328,3 +328,22 @@ def test_settings_prompt_slugs_come_from_the_active_profile():
     expected = resolve_settings(settings.ANSWER_MODEL_PROFILE, os.environ)
     assert settings.CORE_PROMPT_SLUG == expected["CORE_PROMPT_SLUG"]
     assert settings.RESPONSE_FORMAT_PROMPT_SLUG == expected["RESPONSE_FORMAT_PROMPT_SLUG"]
+
+
+def test_sonnet_5_5_prompt_files_keep_grounding_rule_and_placeholder():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    p = get_profile("sonnet-5-5")
+    core = (root / p.core_prompt_file).read_text(encoding="utf8")
+    fmt = (root / p.response_format_prompt_file).read_text(encoding="utf8")
+    assert p.core_prompt_file.endswith("core_sonnet55.md")
+    assert p.response_format_prompt_file.endswith("response_format_sonnet55.md")
+    assert "{{{response_format}}}" in core
+    assert "{{response_format}}" not in core.replace("{{{response_format}}}", "")
+    assert "comes from a Sefaria tool result" in core
+    assert "<response_format>" in fmt
+    # Narration is limited, not banned: one short sentence before a tool call is allowed.
+    assert "you may write one short" in core
+    for banned in ("Do not narrate", "Never narrate between", "no narration"):
+        assert banned.lower() not in core.lower()
