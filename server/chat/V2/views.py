@@ -44,6 +44,7 @@ from .. import anon_access
 from ..auth import (
     AuthenticationRequired,
     InvalidUserToken,
+    LoggedOutHostRefused,
     UserTokenExpired,
     anonymous_user_id,
     authenticate_request,
@@ -303,6 +304,9 @@ def _is_client_event_rate_limited(user_id: str) -> bool:
     return count > CLIENT_STREAM_EVENT_RATE_LIMIT
 
 
+LOGGED_OUT_REFUSED_MESSAGE = "This site is not allowed to use the assistant for logged-out visitors. Log in to Sefaria to continue."
+
+
 def _authenticate_actor_or_response(request, data):
     """Authenticate a request payload or return an error Response."""
     try:
@@ -310,6 +314,14 @@ def _authenticate_actor_or_response(request, data):
     except UserTokenExpired:
         logger.warning("expired userId token")
         return Response({"error": "userId_expired"}, status=status.HTTP_401_UNAUTHORIZED)
+    except LoggedOutHostRefused:
+        # A logged-out visitor on a host this deployment does not allow.
+        origin = request.headers.get("Origin", "")
+        logger.warning(f"logged-out request refused, origin={origin!r}")
+        return Response(
+            {"error": "auth_required", "message": LOGGED_OUT_REFUSED_MESSAGE},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
     except (InvalidUserToken, AuthenticationRequired) as exc:
         logger.warning(f"invalid userId token: {exc}")
         return Response({"error": "invalid_userId"}, status=status.HTTP_401_UNAUTHORIZED)
