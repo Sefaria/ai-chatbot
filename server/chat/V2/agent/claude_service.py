@@ -96,7 +96,7 @@ class ClaudeAgentService:
         self.temperature = temperature
 
         self.sefaria_client = SefariaClient()
-        self.tool_executor = SefariaToolExecutor(self.sefaria_client)
+        self.tool_executor = SefariaToolExecutor(self.sefaria_client, bound_results=True)
         self._mcp_server_name = "sefaria"
 
         self._setup_braintrust_tracing()
