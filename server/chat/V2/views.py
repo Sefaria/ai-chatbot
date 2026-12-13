@@ -237,6 +237,8 @@ def _build_response_payload(
     trace_id: str | None = None,
     recovered: bool = False,
     narration_messages: list | None = None,
+    replaced: bool = False,
+    link_validation: str | None = None,
 ) -> dict:
     return {
         "messageId": response_message.message_id,
@@ -250,6 +252,8 @@ def _build_response_payload(
         "recovered": recovered,
         "status": response_message.status,
         "narrationMessages": _narration_messages_payload(narration_messages or []),
+        "replaced": replaced,
+        "link_validation": link_validation,
     }
 
 
@@ -723,6 +727,13 @@ def chat_stream_v2(request):
                     # Final-answer text goes out as its own event so the
                     # client can render it as it streams.
                     event_name = "partial" if update.type == "content_delta" else "progress"
+                    if update.type == "validation_failed":
+                        # Shared SSE contract with the widget: its own event, its own shape.
+                        event_name = "validation_failed"
+                        event_data = {
+                            "rejected_hrefs": update.rejected_hrefs or [],
+                            "stage": update.stage,
+                        }
                     yield f"event: {event_name}\ndata: {json.dumps(event_data)}\n\n"
 
                 except queue.Empty:
@@ -909,6 +920,8 @@ def chat_stream_v2(request):
                 trace_id=agent_response.trace_id,
                 stats=logging_result.stats,
                 narration_messages=logging_result.narration_messages,
+                replaced=agent_response.replaced,
+                link_validation=agent_response.link_validation,
             )
             final_data.update(_anon_payload_fields(actor))
 

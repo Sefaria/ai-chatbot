@@ -250,6 +250,94 @@ class ResponseLinkValidator:
         raise UpstreamLookupError(str(last_exc)) from last_exc
 
 
+class _AnchorUnlinker(HTMLParser):
+    """Finds the spans of the <a> tags to drop, reading anchors the way extract_hrefs does."""
+
+    def __init__(self, text: str, hrefs: set[str] | None) -> None:
+        super().__init__(convert_charrefs=False)
+        self.text = text
+        self.hrefs = hrefs  # None: drop every anchor
+        self.line_starts = [0]
+        for line in text.split("\n")[:-1]:
+            self.line_starts.append(self.line_starts[-1] + len(line) + 1)
+        self.spans: list[tuple[int, int]] = []
+        self._open: list[bool] = []
+
+    def _offset(self) -> int:
+        line, column = self.getpos()
+        return self.line_starts[line - 1] + column
+
+    def _drops(self, attrs: list[tuple[str, str | None]]) -> bool:
+        if self.hrefs is None:
+            return True
+        return any(
+            name.lower() == "href" and value and value.strip() in self.hrefs
+            for name, value in attrs
+        )
+
+    def _drop_start_tag(self) -> None:
+        start = self._offset()
+        self.spans.append((start, start + len(self.get_starttag_text() or "")))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "a":
+            return
+        drop = self._drops(attrs)
+        self._open.append(drop)
+        if drop:
+            self._drop_start_tag()
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "a" and self._drops(attrs):
+            self._drop_start_tag()
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() != "a" or not self._open or not self._open.pop():
+            return
+        start = self._offset()
+        end = self.text.find(">", start)
+        self.spans.append((start, end + 1 if end != -1 else len(self.text)))
+
+
+def unlink_anchors(text: str, hrefs: list[str] | None = None) -> str:
+    """Remove the <a> tags that link to ``hrefs`` (every anchor if None), keeping their text.
+
+    Anchors are found by the same HTMLParser extract_hrefs reads them with, so an anchor
+    the regex in strip_links misses (an unclosed one, a '>' inside an attribute, nested
+    tags) is still found.
+    """
+    unlinker = _AnchorUnlinker(text, None if hrefs is None else {h.strip() for h in hrefs})
+    unlinker.feed(text)
+    unlinker.close()
+    out: list[str] = []
+    cursor = 0
+    for start, end in sorted(unlinker.spans):
+        out.append(text[cursor:start])
+        cursor = max(cursor, end)
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def strip_links(text: str, hrefs: list[str]) -> str:
+    """Turn the links to ``hrefs`` into plain text, leaving the rest of ``text`` as is.
+
+    Markdown links are matched by INLINE_LINK_RE, the pattern extract_hrefs reads them
+    with; HTML anchors are found by the HTML parser, so an unclosed anchor ends where the
+    parser says it does and cannot swallow a later anchor.
+    """
+    bad = {href.strip() for href in hrefs}
+    if not bad:
+        return text
+
+    def unlink_markdown(match: re.Match[str]) -> str:
+        if match.group(1) or match.group(2).strip() not in bad:
+            return match.group(0)
+        whole = match.group(0)
+        return whole[whole.index("[") + 1 : whole.index("]")]
+
+    return unlink_anchors(INLINE_LINK_RE.sub(unlink_markdown, text), list(bad))
+
+
 def format_link_validation_issues(issues: list[LinkValidationIssue]) -> str:
     return "\n".join(f"- {issue.href}: {issue.reason}" for issue in issues)
 

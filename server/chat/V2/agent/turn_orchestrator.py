@@ -27,7 +27,12 @@ from .guardrail_gate import DefaultGuardrailGate
 from .metrics_mapper import build_agent_response, build_braintrust_metrics, map_usage
 from .progress import ProgressEmitter
 from .prompt_pipeline import build_turn_prompt
-from .response_link_validator import ResponseLinkValidator, format_link_validation_issues
+from .response_link_validator import (
+    ResponseLinkValidator,
+    extract_hrefs,
+    format_link_validation_issues,
+    strip_links,
+)
 from .router import Router
 from .sdk_options_builder import SDKOptionsBuilder
 from .sdk_runner import ClaudeSDKRunner
@@ -38,10 +43,10 @@ from .trace_logger import BraintrustTraceLogger
 MAX_RESPONSE_LINK_REPAIR_ATTEMPTS = 1
 LINK_REPAIR_INSTRUCTION = """The draft response below contains links that failed deterministic validation.
 
-Problematic links:
+Rejected links (not returned by any tool; never use these again):
 {issues}
 
-Rewrite the response for the user. Preserve the useful substance, but remove or replace the problematic links. Final response rules:
+Fix only these links and keep the rest of the response as it is. For each rejected link, find the real source with the search or lookup tools and link that, or, if you cannot find it, drop the link and name the source in plain words. Final response rules:
 - Do not include non-Sefaria links.
 - Sefaria topic, sheet, search, and other app-page links are allowed.
 - Sefaria text/source links must be valid text refs. Use validate_refs if you need to check a ref before linking it.
@@ -50,6 +55,12 @@ Rewrite the response for the user. Preserve the useful substance, but remove or 
 Draft response:
 {draft_response}
 """
+
+# How link validation ended: the final payload's `link_validation`.
+LINK_PASS = "pass"
+LINK_REPAIRED = "repaired"
+LINK_STRIPPED = "stripped"
+LINK_FALLBACK = "fallback"
 
 
 class TurnOrchestrator:
@@ -250,37 +261,14 @@ class TurnOrchestrator:
         raise_if_cancelled()
 
         validator = ResponseLinkValidator(self.tool_runtime.tool_executor.client)
-        output = sdk_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-        validation_result = await validator.validate_response(output)
-        repair_attempts = 0
 
-        while (
-            not validation_result.is_valid and repair_attempts < MAX_RESPONSE_LINK_REPAIR_ATTEMPTS
-        ):
-            # Link validation resolves every ref in the answer over the network,
-            # one at a time, so this is a multi-second gap late in the turn —
-            # exactly when a waiting user gives up and hits stop. Without this
-            # the repair prompt is still assembled and handed to the runner.
-            raise_if_cancelled()
-
-            repair_attempts += 1
-            emitter.emit(AgentProgressUpdate(type="status", text="Repairing response links..."))
-            repair_prompt = (
-                prompt_text
-                + SECTION_SEPARATOR
-                + LINK_REPAIR_INSTRUCTION.format(
-                    issues=format_link_validation_issues(validation_result.issues),
-                    draft_response=output,
-                )
-            )
+        async def run_repair(instruction: str):
             repair_result = await self.sdk_runner.run(
                 options=options,
-                prompt_text=repair_prompt,
+                prompt_text=prompt_text + SECTION_SEPARATOR + instruction,
                 on_first_final_text_delta=emit_synthesis_status_once,
                 should_cancel=should_cancel,
             )
-            output = repair_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-            validation_result = await validator.validate_response(output)
             sdk_result.llm_call_count += repair_result.llm_call_count
             if repair_result.total_cost_usd is not None:
                 sdk_result.total_cost_usd = (sdk_result.total_cost_usd or 0.0) + (
@@ -288,12 +276,19 @@ class TurnOrchestrator:
                 )
             if repair_result.trace_id:
                 sdk_result.trace_id = repair_result.trace_id
+            return repair_result
 
-        self.trace_logger.log_link_validation(
-            bt_span=bt_span, summary=validation_result.trace_summary()
+        output, validation_result, link_validation = await self.recover_links(
+            validator=validator,
+            draft=sdk_result.final_text.strip(),
+            run_repair=run_repair,
+            emitter=emitter,
+            raise_if_cancelled=raise_if_cancelled,
         )
-        if not validation_result.is_valid:
-            output = ERROR_FALLBACK_MESSAGE
+        self.trace_logger.log_link_validation(
+            bt_span=bt_span,
+            summary={**validation_result.trace_summary(), "link_validation": link_validation},
+        )
 
         latency_ms = int((time.time() - start_time) * 1000)
         trace_id = sdk_result.trace_id or bt_span.id
@@ -328,4 +323,74 @@ class TurnOrchestrator:
             usage=usage,
             total_cost_usd=sdk_result.total_cost_usd,
             narration_segments=sdk_result.narration_segments,
+            replaced=link_validation != LINK_PASS,
+            link_validation=link_validation,
         )
+
+    async def recover_links(
+        self,
+        *,
+        validator: ResponseLinkValidator,
+        draft: str,
+        run_repair: Callable[[str], Any],
+        emitter: ProgressEmitter,
+        raise_if_cancelled: Callable[[], None],
+    ) -> tuple[str, Any, str]:
+        """Validate the draft's links; fix only the failing ones, never the whole answer.
+
+        Returns (final text, last validation result, link_validation status). A rejection
+        emits `validation_failed` first, then the repair runs with the rejected refs named
+        and banned. If the repaired text still fails, only the bad links are unlinked to
+        plain text. The apology is reserved for a turn that produced no answer at all.
+        """
+        if not draft:
+            return ERROR_FALLBACK_MESSAGE, await validator.validate_response(""), LINK_FALLBACK
+
+        output = draft
+        validation_result = await validator.validate_response(output)
+        if validation_result.grounded:
+            return output, validation_result, LINK_PASS
+
+        repair_attempts = 0
+        while (
+            not validation_result.is_valid and repair_attempts < MAX_RESPONSE_LINK_REPAIR_ATTEMPTS
+        ):
+            # Link validation resolves every ref in the answer over the network,
+            # so this is a multi-second gap late in the turn: exactly when a
+            # waiting user gives up and hits stop.
+            raise_if_cancelled()
+
+            repair_attempts += 1
+            emitter.emit(
+                AgentProgressUpdate(
+                    type="validation_failed",
+                    rejected_hrefs=[issue.href for issue in validation_result.issues],
+                    stage="repairing",
+                )
+            )
+            repair_result = await run_repair(
+                LINK_REPAIR_INSTRUCTION.format(
+                    issues=format_link_validation_issues(validation_result.issues),
+                    draft_response=output,
+                )
+            )
+            repaired = repair_result.final_text.strip()
+            if not repaired:
+                break  # keep the draft, so the bad links can be stripped from it
+            output = repaired
+            validation_result = await validator.validate_response(output)
+
+        if validation_result.grounded:
+            return output, validation_result, LINK_REPAIRED
+
+        # A link that is rejected, or that could not be verified (Sefaria down after a
+        # retry), never ships as a clickable link: it becomes plain text.
+        unlinked = [issue.href for issue in validation_result.issues] + validation_result.unverified
+        output = strip_links(output, unlinked)
+        # Re-check locally, with no second network lookup: the links the first pass verified
+        # stay as they are, and only a link that was already bad can still be present.
+        bad = {href.strip() for href in unlinked}
+        leftover = [href for href in extract_hrefs(output) if href in bad]
+        if leftover:
+            output = strip_links(output, leftover)
+        return output, validation_result, LINK_STRIPPED
