@@ -179,5 +179,6 @@
     "assistant.personalization.toast.manage.aria": "Manage personalized answers",
     "assistant.personalization.toast.dismiss.aria": "Dismiss",
     "assistant.menu.personalization": "Personalization",
-    "assistant.menu.personalization.aria": "Personalization settings"
+    "assistant.menu.personalization.aria": "Personalization settings",
+    "assistant.repair.banner": "We found a problem with a link in this answer. Fixing it…"
 }
