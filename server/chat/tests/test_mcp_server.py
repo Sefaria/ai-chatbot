@@ -24,6 +24,7 @@ from prometheus_client import REGISTRY
 from chat.V2.agent import tool_schemas
 from chat.V2.agent.tool_executor import SefariaToolExecutor
 from mcp_server import app as app_module
+from mcp_server import metrics
 from mcp_server.app import build_app, build_server
 
 EXECUTOR_SOURCE = Path(SefariaToolExecutor.__module__.replace(".", "/") + ".py")
@@ -170,13 +171,17 @@ async def test_invalid_arguments_are_counted(executor):
     assert _sample(key[0], **key[1]) - before == 1
 
 
+# In-process calls have no HTTP request, so client and surface are unknown.
+NO_REQUEST = {"client": "unknown", "surface": "unknown"}
+
+
 def _sample(name, **labels):
     return REGISTRY.get_sample_value(name, {"server": "chatbot-mcp", **labels}) or 0.0
 
 
 async def test_tool_metrics_carry_the_server_label(executor):
     """Distinguishes this server's series from the old sefaria-mcp's during deprecation."""
-    calls = ("mcp_tool_calls_total", {"tool_name": "get_text", "status": "success"})
+    calls = ("mcp_tool_calls_total", {"tool_name": "get_text", "status": "success", **NO_REQUEST})
     durations = ("mcp_tool_duration_seconds_count", {"tool_name": "get_text"})
     payloads = ("mcp_tool_payload_bytes_count", {"tool_name": "get_text"})
     before = [_sample(n, **lbl) for n, lbl in (calls, durations, payloads)]
@@ -191,7 +196,7 @@ async def test_tool_metrics_carry_the_server_label(executor):
 async def test_tool_error_metrics_carry_the_server_label(executor):
     executor.client.get_text = AsyncMock(side_effect=RuntimeError("upstream is down"))
     errors = ("mcp_errors_total", {"tool_name": "get_text", "error_type": "ToolError"})
-    calls = ("mcp_tool_calls_total", {"tool_name": "get_text", "status": "error"})
+    calls = ("mcp_tool_calls_total", {"tool_name": "get_text", "status": "error", **NO_REQUEST})
     before = [_sample(n, **lbl) for n, lbl in (errors, calls)]
 
     async with Client(build_server(executor)) as client:
@@ -541,3 +546,87 @@ def test_mcp_server_never_builds_a_client_that_reads_sefaria_api_key():
                 offenders.append(f"{path.name}:{node.lineno}")
 
     assert offenders == [], f"pass api_key=_get_mcp_sefaria_api_key(): {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# Client, surface and in-flight metrics
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Claude-User", "claude"),
+        ("claude-code/2.1.0", "claude"),
+        ("Cursor/1.2.3", "cursor"),
+        ("openai-mcp/1.0", "chatgpt"),
+        ("Visual Studio Code", "vscode"),
+        ("python-httpx/0.28.1", "library"),
+        ("node", "library"),
+        ("SomethingNew/0.1", "other"),
+        ("", "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_client_label_is_bounded(raw, expected):
+    assert metrics.client_label(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        ("/mcp", "public"),
+        ("/mcp/", "public"),
+        ("/mcp/user", "user"),
+        ("/mcp/admin", "admin"),
+        ("/elsewhere", "other"),
+        (None, "unknown"),
+    ],
+)
+def test_surface_label(path, expected):
+    assert metrics.surface_label(path) == expected
+
+
+async def test_http_tool_call_is_labelled_by_client_and_surface(executor):
+    labels = {"tool_name": "get_text", "status": "success", "client": "cursor", "surface": "public"}
+    before = _sample("mcp_tool_calls_total", **labels)
+    call = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "get_text", "arguments": {"reference": "Genesis 1:1"}},
+    }
+    async with http_client(executor) as client:
+        headers = {**MCP_HEADERS, "Host": "chat.sefaria.org", "User-Agent": "Cursor/1.2.3"}
+        r = await client.post("/mcp", json=call, headers=headers)
+    assert r.status_code == 200
+    assert _sample("mcp_tool_calls_total", **labels) - before == 1
+
+
+async def test_initialize_is_counted_by_declared_client(executor):
+    labels = {"client": "claude", "surface": "public"}
+    before = _sample("mcp_initialize_total", **labels)
+    init = {
+        **INIT,
+        "params": {**INIT["params"], "clientInfo": {"name": "claude-ai", "version": "1"}},
+    }
+    async with http_client(executor) as client:
+        r = await client.post(
+            "/mcp", json=init, headers={**MCP_HEADERS, "Host": "chat.sefaria.org"}
+        )
+    assert r.status_code == 200
+    assert _sample("mcp_initialize_total", **labels) - before == 1
+
+
+async def test_in_flight_gauge_counts_running_calls(executor):
+    seen = []
+
+    async def get_text(*args, **kwargs):
+        seen.append(_sample("mcp_tool_calls_in_flight"))
+        return {"versions": [{"text": "In the beginning"}]}
+
+    executor.client.get_text = get_text
+    async with Client(build_server(executor)) as client:
+        await client.call_tool("get_text", {"reference": "Genesis 1:1"})
+    assert seen == [1]
+    assert _sample("mcp_tool_calls_in_flight") == 0

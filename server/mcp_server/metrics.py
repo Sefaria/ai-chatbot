@@ -11,17 +11,71 @@ prometheus_client has no const labels, so ``server`` is an ordinary label that
 import logging
 import os
 
-from prometheus_client import Counter, Histogram, start_http_server
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
 logger = logging.getLogger("mcp_server.metrics")
 
 DEFAULT_METRICS_PORT = 9090
 SERVER = "chatbot-mcp"
 
+# Which MCP app made a call, from a fixed list so the series count stays small. Matched
+# in order against the User-Agent (tool calls) or the declared clientInfo name (initialize):
+# the server is stateless, so a tool call never sees the handshake's clientInfo.
+# An app name only: nothing here identifies a person.
+KNOWN_CLIENTS = (
+    ("claude", "claude"),
+    ("cursor", "cursor"),
+    ("chatgpt", "chatgpt"),
+    ("openai", "chatgpt"),
+    ("windsurf", "windsurf"),
+    ("codeium", "windsurf"),
+    ("visual studio code", "vscode"),
+    ("vscode", "vscode"),
+    ("copilot", "vscode"),
+    ("gemini", "gemini"),
+    ("inspector", "inspector"),
+    ("mcp-remote", "mcp-remote"),
+    ("n8n", "n8n"),
+    ("python", "library"),
+    ("httpx", "library"),
+    ("node", "library"),
+    ("axios", "library"),
+)
+
+# The endpoint a request reached; anything without an HTTP request (in-process tests) is unknown.
+SURFACES = {"/mcp": "public", "/mcp/user": "user", "/mcp/admin": "admin"}
+
+
+def client_label(raw: str | None) -> str:
+    """Map a User-Agent or clientInfo name to a KNOWN_CLIENTS value, ``other`` or ``unknown``."""
+    if not raw:
+        return "unknown"
+    lowered = raw.lower()
+    return next((name for needle, name in KNOWN_CLIENTS if needle in lowered), "other")
+
+
+def surface_label(path: str | None) -> str:
+    if path is None:
+        return "unknown"
+    return SURFACES.get(path.rstrip("/") or "/", "other")
+
+
 tool_calls_total = Counter(
     "mcp_tool_calls_total",
     "Total number of MCP tool calls",
-    ["server", "tool_name", "status"],
+    ["server", "tool_name", "status", "client", "surface"],
+)
+
+initialize_total = Counter(
+    "mcp_initialize_total",
+    "MCP initialize handshakes, by declared client app",
+    ["server", "client", "surface"],
+)
+
+tool_calls_in_flight = Gauge(
+    "mcp_tool_calls_in_flight",
+    "MCP tool calls running now",
+    ["server"],
 )
 
 tool_duration_seconds = Histogram(
