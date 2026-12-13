@@ -16,6 +16,14 @@ You do **not** need to run evals for:
 - Infrastructure changes (deployment config, env vars) that don't touch the agent
 - Dataset-only additions (adding new questions to Braintrust without changing the chatbot)
 
+## Model-change checklist
+
+When the answering model or a prompt that changes its voice moves (for example to Sonnet 5.5):
+
+1. Run the regular eval (`python evals/run_eval.py --all-scorers`) and the multi-turn eval (`evals/multiturn/`).
+2. Run the competitive benchmark (`evals/competitive/`): LA against Claude, with Gemini and ChatGPT added only once their keys and a dollar cap are approved. Record each vendor's model id and the date in the experiment name, and report where LA loses.
+3. Compare the source-domain mix (sefaria, jewish, wikipedia, academic, christian, other) for the beginner questions against the previous run.
+
 ## How to run evals
 
 Make sure you have the required env vars set (see `server/.env`):
