@@ -251,6 +251,9 @@ class TurnOrchestrator:
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
 
+        self.trace_logger.log_agent_session(
+            bt_span=bt_span, agent_session_id=sdk_result.agent_session_id
+        )
         emit_synthesis_status_once()
         # The streamed answer text is complete; link validation and saving
         # still follow, but the client can stop showing "Writing…" now.

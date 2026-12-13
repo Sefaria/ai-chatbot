@@ -19,7 +19,7 @@ server/
 │       ├── utils.py             # Shared helpers (clients, config)
 │       ├── agent/
 │       │   ├── claude_service.py    # Claude Agent SDK integration
-│       │   ├── tracing_guard.py     # Thread-local Braintrust span suppression
+│       │   ├── tracing_guard.py     # Span suppression (load test) and session-id remap
 │       │   ├── sdk_options_builder.py # Claude SDK subprocess options
 │       │   ├── tool_executor.py     # Sefaria tool execution
 │       │   ├── tool_schemas.py      # Tool definitions
@@ -107,6 +107,9 @@ The `isLoadTest` boolean field on `POST /api/v2/chat/stream` enables a cost-opti
 load-test spans from leaking, `tracing_guard.py` intercepts `start_span` with a
 thread-local flag — load-test threads run inside `suppress_tracing()` so every
 `start_span` call returns `NOOP_SPAN`.
+The guard also remaps session ids: inside `conversation_session(...)` every span's
+`metadata.session_id` is the customer conversation id and the Claude Agent run id moves to
+`metadata.agent_session_id` (dropped from `session_id` when the turn has no conversation id).
 
 Run the load test script against Docker Compose:
 

@@ -23,6 +23,8 @@ class SDKRunResult:
     usage: dict[str, Any] | None
     total_cost_usd: float | None
     first_final_text_delta_elapsed_s: float | None = None
+    # The Claude Agent run id (not the customer conversation id).
+    agent_session_id: str | None = None
     # Text discarded from final_text because a later tool call proved it wasn't
     # the final answer, in the order it was superseded -- i.e. the narration
     # rounds that preceded the real answer.
@@ -95,6 +97,7 @@ class ClaudeSDKRunner:
         final_text = ""
         narration_segments: list[str] = []
         trace_id = None
+        agent_session_id: str | None = None
         llm_call_count = 0
         usage: dict[str, Any] | None = None
         total_cost_usd: float | None = None
@@ -135,6 +138,7 @@ class ClaudeSDKRunner:
                     if final_text_delta_candidate_elapsed_s is not None:
                         notify_first_final_text_delta()
                     usage = message.usage
+                    agent_session_id = getattr(message, "session_id", None) or agent_session_id
                     total_cost_usd = message.total_cost_usd
                     first_final_text_delta_elapsed_s = final_text_delta_candidate_elapsed_s
                 elif isinstance(message, self.stream_event_cls):
@@ -200,6 +204,7 @@ class ClaudeSDKRunner:
             usage=usage,
             total_cost_usd=total_cost_usd,
             first_final_text_delta_elapsed_s=first_final_text_delta_elapsed_s,
+            agent_session_id=agent_session_id,
             narration_segments=narration_segments,
         )
 
