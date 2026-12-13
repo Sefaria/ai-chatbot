@@ -1292,6 +1292,31 @@ class TestApiKeyHeader:
             "www.sefaria.org": None,
         }
 
+    async def test_cauldron_key_never_goes_to_extra_hosts(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "www.sefaria.org,www.sefariastaging.org")
+
+        async def call(client):
+            http = await client._get_client()
+            for host in (
+                "www.la-p13n-r3.cauldron.sefaria.org",
+                "www.sefaria.org",
+                "www.sefariastaging.org",
+            ):
+                await http.get(f"https://{host}/api/calendars")
+
+        seen = await self._run(
+            monkeypatch, call, base_url="https://www.la-p13n-r3.cauldron.sefaria.org"
+        )
+
+        sent = {r.url.host: r.headers.get("x-api-key") for r in seen}
+        assert sent == {
+            "www.la-p13n-r3.cauldron.sefaria.org": self.CAULDRON_KEY,
+            "www.sefaria.org": None,
+            "www.sefariastaging.org": None,
+        }
+
     async def test_request_from_a_cauldron_page_sends_the_cauldron_key(self, monkeypatch):
         from chat import sefaria_base_url
 
