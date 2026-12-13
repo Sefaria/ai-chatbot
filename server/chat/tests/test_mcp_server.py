@@ -350,12 +350,20 @@ async def test_no_sse_transport(executor):
         assert (await client.post("/messages/", json={})).status_code == 404
 
 
-async def test_mcp_does_not_redirect_trailing_slash(executor):
+async def test_mcp_serves_trailing_slash_without_redirect(executor):
+    """Users paste https://chat.sefaria.org/mcp/; clients don't reliably follow POST redirects."""
     async with http_client(executor) as client:
         r = await client.post(
             "/mcp/", json=INIT, headers={**MCP_HEADERS, "Host": "chat.sefaria.org"}
         )
-    assert r.status_code == 404
+    assert r.status_code == 200
+    assert "serverInfo" in r.text
+
+
+async def test_healthz_serves_trailing_slash(executor):
+    async with http_client(executor) as client:
+        r = await client.get("/mcp/healthz/")
+    assert r.status_code == 200
 
 
 async def test_healthz_is_unguarded(executor):
@@ -430,3 +438,106 @@ def test_env_list_parses_and_strips(monkeypatch):
 def test_env_int(monkeypatch, raw, expected):
     monkeypatch.setenv("X_INT", raw)
     assert app_module._env_int("X_INT", 8088) == expected
+
+
+async def test_mcp_executors_never_send_the_sefaria_api_key(monkeypatch):
+    """The public MCP process builds its own clients; none may carry SEFARIA_API_KEY."""
+    import functools
+
+    import httpx
+
+    from chat.V2.agent import sefaria_client as sefaria_client_module
+    from mcp_server.app import build_mcp_executor
+
+    monkeypatch.delenv("MCP_SEFARIA_API_KEY", raising=False)
+    monkeypatch.setenv("SEFARIA_API_KEY", "sfr_test_fake_key")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        sefaria_client_module.httpx,
+        "AsyncClient",
+        functools.partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+    )
+
+    executor = build_mcp_executor()
+    try:
+        await executor.client._get_json("api/calendars")
+    finally:
+        await executor.client.close()
+
+    assert len(seen) == 1
+    assert "x-api-key" not in seen[0].headers
+
+
+async def _mcp_executor_requests(monkeypatch) -> list:
+    """Run one request through the public MCP executor and return what Sefaria received."""
+    import functools
+
+    import httpx
+
+    from chat.V2.agent import sefaria_client as sefaria_client_module
+    from mcp_server.app import build_mcp_executor
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        sefaria_client_module.httpx,
+        "AsyncClient",
+        functools.partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+    )
+    executor = build_mcp_executor()
+    try:
+        await executor.client._get_json("api/calendars")
+    finally:
+        await executor.client.close()
+    return seen
+
+
+async def test_mcp_executor_sends_mcp_key(monkeypatch):
+    monkeypatch.delenv("SEFARIA_API_KEY", raising=False)
+    monkeypatch.setenv("MCP_SEFARIA_API_KEY", "sfr_mcpkey123")
+
+    seen = await _mcp_executor_requests(monkeypatch)
+
+    assert len(seen) == 1
+    assert seen[0].url.host == "www.sefaria.org"
+    assert seen[0].headers["x-api-key"] == "sfr_mcpkey123"
+
+
+async def test_mcp_never_sends_library_assistant_key(monkeypatch):
+    monkeypatch.setenv("SEFARIA_API_KEY", "sfr_lakey456")
+    monkeypatch.setenv("MCP_SEFARIA_API_KEY", "sfr_mcpkey123")
+
+    seen = await _mcp_executor_requests(monkeypatch)
+
+    assert len(seen) == 1
+    assert seen[0].headers["x-api-key"] == "sfr_mcpkey123"
+    assert "sfr_lakey456" not in str(seen[0].headers)
+
+
+def test_mcp_server_never_builds_a_client_that_reads_sefaria_api_key():
+    """A bare SefariaClient() or SefariaToolExecutor() would send SEFARIA_API_KEY from the MCP."""
+    import ast
+
+    mcp_dir = Path(app_module.__file__).resolve().parent
+    offenders = []
+    for path in sorted(mcp_dir.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            keywords = {k.arg for k in node.keywords}
+            if name == "SefariaClient" and "api_key" not in keywords:
+                offenders.append(f"{path.name}:{node.lineno}")
+            if name == "SefariaToolExecutor" and not node.args and "client" not in keywords:
+                offenders.append(f"{path.name}:{node.lineno}")
+
+    assert offenders == [], f"pass api_key=_get_mcp_sefaria_api_key(): {offenders}"
