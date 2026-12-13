@@ -55,8 +55,8 @@ profile's slugs from Braintrust, so the order is:
    PROMPT_SLUG_OVERRIDE=response-format-sonnet55-sandbox python prompts/response_format.py --profile sonnet-5-5
    ```
 
-2. Run the link-validity regression set (at least 20 en/he prompts, including the shiur prompt) on a preview with
-   `ANSWER_MODEL_PROFILE=sonnet-5-5`. First-pass `links_are_valid` must not drop below today's and safety must not
+2. Run the link-validity regression set (at least 20 en/he prompts, including the shiur prompt) against a local
+   server started with `ANSWER_MODEL_PROFILE=sonnet-5-5` (`run_eval.py --local`). First-pass `links_are_valid` must not drop below today's and safety must not
    get worse.
 3. Only if the gate passes, flip `ANSWER_MODEL_PROFILE=sonnet-5-5` in the deploy config.
 
