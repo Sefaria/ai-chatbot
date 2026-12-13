@@ -152,6 +152,10 @@ def _mark_turn_completed(user_message_id: int) -> None:
     )
 
 
+class _SkipSummary(Exception):
+    """Control flow: leave the conversation summary untouched this turn."""
+
+
 def _mark_turn_failed(user_message_id: int, error: str = "") -> None:
     now = timezone.now()
     ChatMessage.objects.filter(id=user_message_id).update(
@@ -861,6 +865,10 @@ def chat_stream_v2(request):
 
             summary_text = None
             try:
+                # The error fallback is not conversation content: summarizing it
+                # would write the error text into the memory later turns read.
+                if agent_response.content.strip() == ERROR_FALLBACK_MESSAGE:
+                    raise _SkipSummary()
                 summary_service = get_summary_service()
                 new_summary = summary_service.update_summary(
                     session=session,
@@ -878,6 +886,8 @@ def chat_stream_v2(request):
                     response_message.total_cost_usd = Decimal(str(agent_response.total_cost_usd))
                     response_message.save(update_fields=["total_cost_usd"])
                     logging_result.stats["totalCostUsd"] = agent_response.total_cost_usd
+            except _SkipSummary:
+                logger.info("Skipping summary update for the error fallback reply")
             except Exception:
                 logger.exception("Summary update failed after agent success")
 
