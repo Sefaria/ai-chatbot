@@ -1,0 +1,2 @@
+{"id": "ex-translation-1", "query": "Translate Genesis 1:1 for me", "subtype": "ref_only", "expected_language": "en", "has_published_translation": true, "page_url": "https://www.sefaria.org/Genesis.1.1", "notes": "Illustrative shape only, not a collected case.", "example": true}
+{"id": "ex-translation-2", "query": "Can you translate Genesis 1:1 into Spanish?", "subtype": "other_language", "expected_language": "es", "has_published_translation": true, "notes": "Illustrative shape only. expected_language is the language the user asked the answer in.", "example": true}
