@@ -10,6 +10,8 @@ import shutil
 import tempfile
 from typing import Any
 
+_MAX_MCP_OUTPUT_TOKENS = 60_000
+
 _SDK_DEBUG_ON_VALUES = frozenset({"1", "true", "yes", "on"})
 
 # The CLI subprocess inherits the server's environment; names that look secret are blanked
@@ -37,6 +39,8 @@ _ISOLATION_ENV = {
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    # Load the Sefaria tools up front instead of spending a model call on ToolSearch.
+    "ENABLE_TOOL_SEARCH": "false",
 }
 
 _empty_cwd: str | None = None
@@ -158,6 +162,9 @@ class SDKOptionsBuilder:
                 **_blanked_secrets(),
                 **_ISOLATION_ENV,
                 "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(self.max_tokens),
+                # Tool results are capped near 20,000 characters (tool_executor), up to ~2.5 tokens each; keep the CLI
+                # limit above that so a result is never saved to a file the model cannot read.
+                "MAX_MCP_OUTPUT_TOKENS": str(_MAX_MCP_OUTPUT_TOKENS),
                 "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
             }
             if self.braintrust_logging_enabled:

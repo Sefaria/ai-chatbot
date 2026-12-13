@@ -72,6 +72,26 @@ def _user_agent() -> str:
     return f"{base} ({env})" if env else base
 
 
+def _knn_timeout() -> float:
+    """Request timeout for knn-search: ``settings.SEMANTIC_SEARCH_TIMEOUT_S`` (default 8).
+
+    Failed knn calls take ~15 s at the median against ~1.6 s for successes, so a short
+    cap hands slow queries to the keyword fallback early. The MCP process runs without
+    Django settings, so the environment is read directly then.
+    """
+    from django.conf import settings
+
+    raw = (
+        getattr(settings, "SEMANTIC_SEARCH_TIMEOUT_S", None)
+        if settings.configured
+        else os.environ.get("SEMANTIC_SEARCH_TIMEOUT_S")
+    )
+    try:
+        return float(raw) if raw else 8.0
+    except (TypeError, ValueError):
+        return 8.0
+
+
 def _get_configured_sefaria_base_url() -> str:
     """The deployment's Sefaria: `SEFARIA_API_BASE_URL`, else production."""
     return os.environ.get("SEFARIA_API_BASE_URL") or DEFAULT_SEFARIA_BASE_URL
@@ -385,10 +405,14 @@ class SefariaClient:
         url = f"{self.base_url}/api/knn-search"
         client = await self._get_client()
 
+        # A timeout or 504 means knn is slow, so retrying doubles the wait: go straight to
+        # the keyword fallback. Fast failures (connection error, 502, 503) get one retry.
         last_error: httpx.HTTPError | None = None
         for attempt in (1, 2):
             try:
-                response = await client.post(url, json=payload, headers=headers)
+                response = await client.post(
+                    url, json=payload, headers=headers, timeout=_knn_timeout()
+                )
                 response.raise_for_status()
                 logger.info("semantic_search answered via knn (attempt %d)", attempt)
                 return response.json()
@@ -401,9 +425,16 @@ class SefariaClient:
                 if e.response.status_code < 500:
                     raise
                 last_error = e
+                slow = e.response.status_code == 504
             except httpx.TimeoutException as e:
                 last_error = e
+                slow = True
+            except httpx.TransportError as e:
+                last_error = e
+                slow = False
             logger.warning("semantic_search attempt %d failed: %s", attempt, last_error)
+            if slow:
+                break
 
         try:
             fallback = await self.text_search(query, size=limit)

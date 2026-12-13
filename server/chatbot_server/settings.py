@@ -288,6 +288,8 @@ AGENT_MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "25"))
 AGENT_REPAIR_MAX_TURNS = int(os.environ.get("AGENT_REPAIR_MAX_TURNS", "3"))
 AGENT_MAX_BUDGET_USD = float(os.environ.get("AGENT_MAX_BUDGET_USD", "1.0"))
 AGENT_TURN_TIMEOUT_S = float(os.environ.get("AGENT_TURN_TIMEOUT_S", "180"))
+# SEMANTIC_SEARCH_TIMEOUT_S: knn-search request timeout; a timeout or 504 goes straight to the keyword fallback.
+SEMANTIC_SEARCH_TIMEOUT_S = float(os.environ.get("SEMANTIC_SEARCH_TIMEOUT_S", "8"))
 AGENT_DUPLICATE_TOOL_CALL_LIMIT = int(os.environ.get("AGENT_DUPLICATE_TOOL_CALL_LIMIT", "3"))
 
 # ============================================================================

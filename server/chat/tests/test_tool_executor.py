@@ -116,6 +116,12 @@ class TestToolDispatch:
                 "search_in_book",
                 ("light", "Genesis", 5),
             ),
+            (
+                "search_in_book",
+                {"query": "light", "book_title": "Genesis"},
+                "search_in_book",
+                ("light", "Genesis", 10),
+            ),
             ("search_in_dictionaries", {"query": "torah"}, "search_in_dictionaries", ("torah",)),
             (
                 "get_english_translations",
@@ -467,6 +473,7 @@ class TestBoundedResults:
     def client(self):
         client = Mock()
         client.get_text = AsyncMock(return_value={"text": "x" * 50_000})
+        client.clarify_name_argument = AsyncMock(return_value={"completions": []})
         client.resolve_ref = AsyncMock(
             return_value={"is_ref": True, "url_ref": "Genesis.1", "en": "Genesis 1", "he": ""}
         )
@@ -605,6 +612,136 @@ class TestBoundedResults:
         assert result.is_error
         assert "more specific ref" in result.content[0]["text"]
 
+    @staticmethod
+    def _not_found(client):
+        import httpx
+
+        request = httpx.Request("GET", "https://x/api/v3/texts/Ramban")
+        response = httpx.Response(404, json={"error": "Unknown ref"}, request=request)
+        client.get_text = AsyncMock(
+            side_effect=httpx.HTTPStatusError("404", request=request, response=response)
+        )
+
+    @pytest.mark.asyncio
+    async def test_failed_ref_gets_suggestions_from_the_name_api(self, client):
+        self._not_found(client)
+        client.clarify_name_argument = AsyncMock(
+            return_value={
+                "completions": ["Ramban on Sukkah", "Rashba on Sukkah", "Ran on Sukkah", "x"]
+            }
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Ramban on Sukkah 9b"}
+        )
+        text = result.content[0]["text"]
+        assert result.is_error and "Unknown ref" in text
+        assert "Ramban on Sukkah; Rashba on Sukkah; Ran on Sukkah" in text and "; x" not in text
+        assert "search_in_book/clarify_name_argument" in text
+        client.clarify_name_argument.assert_awaited_once_with("Ramban on Sukkah", 3)
+
+    @pytest.mark.asyncio
+    async def test_title_with_digits_keeps_its_numeral_words(self, client):
+        self._not_found(client)
+        client.clarify_name_argument = AsyncMock(return_value={"completions": ["II Kings"]})
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "II Kings 2:1"}
+        )
+        assert "Suggestions: II Kings" in result.content[0]["text"]
+        client.clarify_name_argument.assert_awaited_once_with("II Kings", 3)
+
+    @pytest.mark.asyncio
+    async def test_valid_ref_per_name_api_gets_no_suggestions(self, client):
+        self._not_found(client)
+        client.clarify_name_argument = AsyncMock(
+            return_value={"is_ref": True, "completions": ["Ramban on Sukkah"]}
+        )
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Ramban on Sukkah 9b"}
+        )
+        assert "Suggestions:" not in result.content[0]["text"]
+
+    @pytest.mark.asyncio
+    async def test_bad_request_400_gets_the_repair_hint(self, client):
+        import httpx
+
+        request = httpx.Request("GET", "https://x/api/v3/texts/Zohar")
+        response = httpx.Response(400, json={"error": "Bad ref"}, request=request)
+        client.get_text = AsyncMock(
+            side_effect=httpx.HTTPStatusError("400", request=request, response=response)
+        )
+        client.clarify_name_argument = AsyncMock(return_value={"completions": ["Zohar"]})
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Zohar 1:205b"}
+        )
+        text = result.content[0]["text"]
+        assert result.is_error and "Bad ref" in text and "Suggestions: Zohar" in text
+        assert "does not exist in that form" in text
+
+    @pytest.mark.asyncio
+    async def test_failed_ref_without_suggestions_keeps_error_and_hint(self, client):
+        self._not_found(client)
+        client.clarify_name_argument = AsyncMock(return_value={"completions": []})
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Zohar 1:205b"}
+        )
+        text = result.content[0]["text"]
+        assert "Unknown ref" in text and "Suggestions:" not in text
+        assert "does not exist in that form" in text
+
+    @staticmethod
+    def _http_error(client, status, body):
+        import httpx
+
+        request = httpx.Request("GET", "https://x/api/v3/texts/Zohar")
+        response = httpx.Response(status, json=body, request=request)
+        client.get_text = AsyncMock(
+            side_effect=httpx.HTTPStatusError(str(status), request=request, response=response)
+        )
+
+    @pytest.mark.asyncio
+    async def test_hint_is_neutral_when_the_error_does_not_say_the_ref_is_unknown(self, client):
+        self._http_error(client, 400, {"error": "Please pass a more specific ref"})
+        client.clarify_name_argument = AsyncMock(return_value={"completions": []})
+        result = await SefariaToolExecutor(client, bound_results=True).execute(
+            "get_text", {"reference": "Zohar 1:205b"}
+        )
+        text = result.content[0]["text"]
+        assert "more specific ref" in text and "does not exist" not in text
+        assert "search_in_book/clarify_name_argument" in text
+
+    @pytest.mark.asyncio
+    async def test_slow_name_api_does_not_hold_up_the_error(self, client, monkeypatch):
+        import asyncio
+
+        from chat.V2.agent import tool_executor
+
+        monkeypatch.setattr(tool_executor, "REF_REPAIR_LOOKUP_TIMEOUT_S", 0.05)
+
+        async def never(*args):
+            await asyncio.sleep(10)
+
+        self._not_found(client)
+        client.clarify_name_argument = never
+        result = await asyncio.wait_for(
+            SefariaToolExecutor(client, bound_results=True).execute(
+                "get_text", {"reference": "Zohar 1:205b"}
+            ),
+            timeout=2,
+        )
+        text = result.content[0]["text"]
+        assert "Unknown ref" in text and "Suggestions:" not in text
+        assert "does not exist in that form" in text
+
+    @pytest.mark.asyncio
+    async def test_mcp_path_gets_no_repair_hint(self, client):
+        self._not_found(client)
+        client.clarify_name_argument = AsyncMock()
+        result = await SefariaToolExecutor(client).execute(
+            "get_text", {"reference": "Zohar 1:205b"}
+        )
+        assert result.is_error and "does not exist in that form" not in result.content[0]["text"]
+        client.clarify_name_argument.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_default_executor_result_unchanged_for_mcp(self, client):
         executor = SefariaToolExecutor(client)
@@ -651,3 +788,10 @@ class TestSemanticSearchTrim:
         client.semantic_search.assert_awaited_once_with("light", None, 10)
         out = json.loads(result.content[0]["text"])["results"]
         assert len(out) == 25 and len(out[0]["text"]) == 1300
+
+
+async def test_search_in_book_without_a_book_name_is_a_tool_error(executor, mock_client):
+    result = await executor.execute("search_in_book", {"query": "light"})
+    assert result.is_error
+    assert "book_name" in str(result.content)
+    mock_client.search_in_book.assert_not_awaited()

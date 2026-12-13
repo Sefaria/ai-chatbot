@@ -40,6 +40,7 @@ def test_cli_env_carries_no_planted_secret(monkeypatch):
         if SECRET_NAME.search(name) and name not in {
             "ANTHROPIC_API_KEY",
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+            "MAX_MCP_OUTPUT_TOKENS",
         }:
             assert value == "", f"{name} reaches the CLI with a value"
     assert not set(PLANTED.values()) & set(env.values())
@@ -65,6 +66,11 @@ def test_cli_reads_no_claude_md_or_memory_and_sends_no_extra_traffic(monkeypatch
     assert env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
     assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+
+
+def test_cli_loads_the_sefaria_tools_up_front_without_a_tool_search_round_trip(monkeypatch):
+    env = _options(monkeypatch)["env"]
+    assert env["ENABLE_TOOL_SEARCH"] == "false"
 
 
 def test_cli_runs_in_an_empty_directory(monkeypatch):

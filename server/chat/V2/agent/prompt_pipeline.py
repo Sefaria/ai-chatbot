@@ -11,7 +11,9 @@ from .contracts import ConversationMessage, MessageContext
 @dataclass
 class PromptBuildResult:
     conversation_text: str
-    full_prompt: str
+    system_prompt: str  # static core prompt only: byte-stable across turns for prompt caching
+    user_prompt: str  # per-turn summary + page context + conversation
+    full_prompt: str  # system_prompt + user_prompt, for SDKs without a system_prompt option
     summary_included: bool
 
 
@@ -30,9 +32,21 @@ def build_turn_prompt(
     core_prompt: str,
     context: MessageContext,
 ) -> PromptBuildResult:
-    """Build full prompt text (core prompt + summary/context + conversation)."""
+    """Build the turn prompt.
+
+    The system prompt is the static core prompt only, so it is identical across turns
+    and can be cached. The per-turn summary, page context and conversation go in the
+    user prompt.
+    """
+    if not core_prompt.strip():
+        raise ValueError("core_prompt cannot be empty")
     conversation_text = format_conversation(messages)
-    full_prompt, summary_included = build_prompt(
+    user_prompt, summary_included = build_prompt(
+        conversation_text,
+        summary_text=context.summary_text,
+        page_url=context.page_url,
+    )
+    full_prompt, _ = build_prompt(
         conversation_text,
         core_prompt=core_prompt,
         summary_text=context.summary_text,
@@ -40,6 +54,8 @@ def build_turn_prompt(
     )
     return PromptBuildResult(
         conversation_text=conversation_text,
+        system_prompt=core_prompt,
+        user_prompt=user_prompt,
         full_prompt=full_prompt,
         summary_included=summary_included,
     )
