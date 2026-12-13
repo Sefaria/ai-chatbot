@@ -425,3 +425,65 @@ test.describe('Logged-out use of the assistant', () => {
     await expect(assistant.input).toHaveValue('');
   });
 });
+
+test.describe('a refused logged-out host', () => {
+  test('explains why, offers no Retry, and keeps the question', async ({ page, context }) => {
+    const assistant = await setUp(page, context, { refuseLoggedOut: true });
+
+    await assistant.send('Where am I refused?');
+
+    const error = assistant.host.getByTestId('la-send-error');
+    await expect(error).toHaveText(t('assistant.error.send.logged_out_refused'));
+    await expect(assistant.host.getByRole('button', { name: t('assistant.messages.retry') })).toHaveCount(0);
+    await expect(assistant.input).toHaveValue('Where am I refused?');
+  });
+});
+
+test.describe('other send failures', () => {
+  test('an expired login says so, offers no Retry, and keeps the question', async ({ page, context }) => {
+    const assistant = await setUp(page, context, { failSend: { status: 401, error: 'userId_expired' } });
+
+    await assistant.send('Am I still logged in?');
+
+    const error = assistant.host.getByTestId('la-send-error');
+    await expect(error).toHaveText(t('assistant.error.send.login_expired'));
+    await expect(assistant.host.getByRole('button', { name: t('assistant.messages.retry') })).toHaveCount(0);
+    await expect(assistant.input).toHaveValue('Am I still logged in?');
+  });
+
+  test('Retry comes back once the visitor logs in', async ({ page, context }) => {
+    const assistant = await setUp(page, context, { failSend: { status: 401, error: 'userId_expired' } });
+    const retry = assistant.host.getByRole('button', { name: t('assistant.messages.retry') });
+
+    await assistant.send('Can I retry after logging in?');
+    await expect(retry).toHaveCount(0);
+
+    await page.evaluate(() => document.querySelector('lc-chatbot').setAttribute('user-id', 'new-user'));
+    await expect(retry).toBeVisible();
+    await expect(assistant.host.getByTestId('la-send-error')).toHaveCount(0);
+  });
+
+  test('a server error says so and offers Retry', async ({ page, context }) => {
+    const assistant = await setUp(page, context, { failSend: { status: 500, error: 'boom' } });
+
+    await assistant.send('Will this work?');
+
+    const error = assistant.host.getByTestId('la-send-error');
+    await expect(error).toHaveText(t('assistant.error.send.server'));
+    await expect(assistant.host.getByRole('button', { name: t('assistant.messages.retry') })).toBeVisible();
+  });
+
+  test('the error code shows on a preview host only', async ({ page, context }) => {
+    const assistant = await setUp(page, context, { refuseLoggedOut: true });
+    const error = assistant.host.getByTestId('la-send-error');
+
+    await assistant.send('On the live host');
+    await expect(error).toHaveText(t('assistant.error.send.logged_out_refused'));
+
+    await page.evaluate(() => {
+      document.querySelector('lc-chatbot').setAttribute('api-base-url', 'https://7.ai-server.coolifydev.sefaria.org/api');
+    });
+    await assistant.send('On a preview host');
+    await expect(error.last()).toContainText(t('assistant.error.send.code').replace('{code}', 'auth_required'));
+  });
+});

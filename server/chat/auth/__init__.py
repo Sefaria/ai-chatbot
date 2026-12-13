@@ -14,6 +14,7 @@ from .auth_service import (
     AuthenticationError,
     AuthenticationRequired,
     InvalidUserToken,
+    LoggedOutHostRefused,
     UserTokenExpired,
     authenticate_request,
 )
@@ -25,5 +26,6 @@ __all__ = [
     "AuthenticationError",
     "AuthenticationRequired",
     "InvalidUserToken",
+    "LoggedOutHostRefused",
     "UserTokenExpired",
 ]

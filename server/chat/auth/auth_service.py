@@ -44,6 +44,10 @@ class AuthenticationRequired(AuthenticationError):
         super().__init__("Authentication required", "auth_required")
 
 
+class LoggedOutHostRefused(AuthenticationRequired):
+    """Raised when a logged-out visitor comes from a host this deployment does not allow."""
+
+
 class InvalidUserToken(AuthenticationError):
     """Raised when a user token is invalid."""
 
@@ -94,7 +98,7 @@ def authenticate_request(request, body_data: dict | None = None) -> Actor:
     # visitors. A script can still send a Sefaria Origin.
     if body_data and body_data.get("anonId"):
         if request_sefaria_base_url() is None:
-            raise AuthenticationRequired()
+            raise LoggedOutHostRefused()
         return Actor(user_id=anonymous_user_id(body_data["anonId"]), is_anonymous=True)
 
     raise AuthenticationRequired()

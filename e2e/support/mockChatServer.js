@@ -21,6 +21,10 @@
  *   they're in the user's chat history. (Done.)
  *
  * Options:
+ * - refuseLoggedOut: a logged-out visitor's question is refused with 401 auth_required, like a host
+ *   the server doesn't allow.
+ * - failSend: { status, error }: every question is refused with that status and error code
+ *   (a server error, an expired login).
  * - longAnswers: answers taller than the message list, for scrolling checks.
  *   The last paragraph of answer n is `End of answer n.`
  */
@@ -33,7 +37,10 @@ const LONG_ANSWER_PARAGRAPHS = 30;
  * @param {import('@playwright/test').BrowserContext} context
  * @param {{ longAnswers?: boolean }} [options]
  */
-export async function mockChatServer(context, { longAnswers = false, failedClaims = 0 } = {}) {
+export async function mockChatServer(
+  context,
+  { longAnswers = false, failedClaims = 0, refuseLoggedOut = false, failSend = null } = {},
+) {
   // failedClaims: how many claims fail (500) before claims work again.
   let claimsToFail = failedClaims;
   const limit = getFreeAnswerLimit();
@@ -75,6 +82,15 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
 
   function answer(route, body) {
     const owner = body.userId || body.anonId;
+    if (failSend) {
+      return route.fulfill({ status: failSend.status, json: { error: failSend.error } });
+    }
+    if (refuseLoggedOut && !body.userId) {
+      return route.fulfill({
+        status: 401,
+        json: { error: 'auth_required', message: 'This site is not allowed.' },
+      });
+    }
     let remaining;
     if (!body.userId) {
       const used = answersOwnedBy(owner);
