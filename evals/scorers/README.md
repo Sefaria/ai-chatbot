@@ -195,3 +195,12 @@ export BRAINTRUST_API_KEY=<your-key>
 export OPENAI_API_KEY=<your-key>
 braintrust push built/my_scorer.py
 ```
+
+## Faithfulness (R20s): tool results are not recorded yet
+
+`code_scorers/faithfulness.py` reads tool results from `metadata["tool_results"]` or from trace events with
+`type: "tool_result"`. Nothing in the repo writes either today, so the scorer returns score `None` with the
+reason "not wired: no tool results recorded in the trace" (distinct from "no claims", which is not applicable).
+The producer that runs the agent (the multi-turn harness or the trace logger) must record one item per tool call:
+`{"name": "get_text", "input": {"reference": "Genesis 1:1"}, "content": <raw tool result, dict or JSON string>}`.
+The ref is read from `ref`, `tref` or `reference` on the item, its `input` or the payload.
