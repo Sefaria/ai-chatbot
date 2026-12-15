@@ -160,7 +160,11 @@ Agent tools (18, plus 3 Labs-gated):
 18. `get_manuscript_image`
 
 Labs-gated (`LABS_TOOL_NAMES`, require a user token): `search_user_source_sheets`,
-`get_source_sheet`, `create_source_sheet`.
+`get_source_sheet`, `create_source_sheet`. Labs is decided on the server from the verified
+token: only a signed-in user whose Sefaria id is in `LABS_STAFF_USER_IDS` (comma separated)
+gets these tools and the Lab features, on both the streaming and the Anthropic-compatible
+endpoint. The request's own `labs` and `isStaff` fields are ignored, and an empty list turns
+Labs off for everyone. Eval tokens need a listed user id to exercise the Labs tools.
 
 MCP-only: `validate_response_links`, which checks a client's draft response for
 unsafe or unresolvable links. The public MCP server (`chat.sefaria.org/mcp`) serves

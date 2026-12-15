@@ -2,19 +2,34 @@
 Pricing utility — token usage to USD conversion + per-turn cost accumulation.
 
 Pricing data is loaded from model_pricing.json (auto-updated from LiteLLM via
-GitHub Action). CostAccumulator collects auxiliary LLM costs during a turn via
+GitHub Action) with the hand-kept rows of model_pricing_overrides.json merged on
+top, so the weekly update never deletes a manual price. CostAccumulator collects auxiliary LLM costs during a turn via
 a contextvars.ContextVar so services don't need to thread usage through returns.
 """
 
 import contextvars
 import json
 import logging
+import threading
 from pathlib import Path
 
 logger = logging.getLogger("chat.pricing")
 
 _PRICING_PATH = Path(__file__).parent / "model_pricing.json"
-_MODEL_PRICING: dict[str, dict[str, float]] = json.loads(_PRICING_PATH.read_text())
+_OVERRIDES_PATH = Path(__file__).parent / "model_pricing_overrides.json"
+
+
+def _load_pricing(
+    base_path: Path = _PRICING_PATH, overrides_path: Path = _OVERRIDES_PATH
+) -> dict[str, dict[str, float]]:
+    """Generated prices plus manual overrides (an override wins over a generated row)."""
+    pricing = json.loads(base_path.read_text())
+    if overrides_path.is_file():
+        pricing.update(json.loads(overrides_path.read_text()))
+    return pricing
+
+
+_MODEL_PRICING: dict[str, dict[str, float]] = _load_pricing()
 
 
 def compute_cost(
@@ -52,10 +67,12 @@ _cost_accumulator_var: contextvars.ContextVar["CostAccumulator | None"] = contex
 
 class CostAccumulator:
     """Collects LLM costs during a single turn. Mutable so changes are visible
-    across asyncio.to_thread boundaries (ContextVar copies the reference)."""
+    across asyncio.to_thread boundaries (ContextVar copies the reference).
+    `add` is thread-safe: the appetizer thread and the agent thread both add."""
 
     def __init__(self) -> None:
         self._total: float = 0.0
+        self._lock = threading.Lock()
 
     def add(
         self,
@@ -73,7 +90,8 @@ class CostAccumulator:
             cache_read_tokens,
         )
         if cost is not None:
-            self._total += cost
+            with self._lock:
+                self._total += cost
         elif (
             input_tokens > 0
             or output_tokens > 0

@@ -195,6 +195,21 @@ ROUTER_PROMPT_SLUG = os.environ.get("ROUTER_PROMPT_SLUG", "router-classifier")
 REWRITER_PROMPT_SLUG = os.environ.get("REWRITER_PROMPT_SLUG", "question-rewriter")
 TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation")
 RESPONSE_FORMAT_PROMPT_SLUG = os.environ.get("RESPONSE_FORMAT_PROMPT_SLUG", "response-format")
+# Core prompt slugs a client may pick, besides CORE_PROMPT_SLUG. "core-v2" is the live v2
+# core prompt that existing clients and evals select; PROMPT_SLUG_ALLOWLIST (comma
+# separated) adds more.
+PROMPT_SLUG_ALLOWLIST = ("core-v2",) + tuple(
+    s.strip() for s in os.environ.get("PROMPT_SLUG_ALLOWLIST", "").split(",") if s.strip()
+)
+
+# Sefaria user ids (comma separated) that may use Lab features and the sheet tools. The server
+# decides this from the verified token identity; the request's own `labs` field is never trusted.
+# is_staff in Braintrust traces and the topics_eligible flag follow this list too: is_staff means
+# "on LABS_STAFF_USER_IDS", so a deployment that leaves it empty logs real staff as non-staff,
+# and the X-Is-Staff header and isStaff field are ignored. Set it in every deployment.
+LABS_STAFF_USER_IDS = tuple(
+    s.strip() for s in os.environ.get("LABS_STAFF_USER_IDS", "").split(",") if s.strip()
+)
 
 # ============================================================================
 # Chat User Token Configuration

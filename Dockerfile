@@ -21,6 +21,8 @@ RUN adduser -D -u 1001 appuser \
     && chmod 1777 /tmp
 
 COPY /server /server
+# Repo prompt text: the fallback when Braintrust is unreachable.
+COPY /prompts/prompt_text /prompts/prompt_text
 WORKDIR /server
 RUN pip install -U -r requirements.txt
 RUN mkdir -p static/js

@@ -80,6 +80,7 @@ pytest                                    # Run tests
 | `APPETIZER_MODEL` | No | Model for the topic appetizer (default: same as `AGENT_MODEL`) |
 | `LOAD_TEST_MODEL` | No | Model for load test requests (default: claude-haiku-4-5-20251001) |
 | `CHATBOT_USER_TOKEN_SECRET` | Outside debug | AES-GCM key for userId tokens (default `secret` only when `DJANGO_DEBUG=True`; startup fails with the default or empty value otherwise) |
+| `LABS_STAFF_USER_IDS` | No | Comma-separated Sefaria user ids allowed to use Lab features and the sheet tools; read from the verified token, never from the request. Empty (default) turns Labs off for everyone, so set it in each deployment. Eval and load-test tokens need a listed user id to exercise the Labs tools. Verified staff may also pick any core prompt slug |
 | `DJANGO_DEBUG` | No | Default `False`; set `True` for local development |
 | `DJANGO_SECRET_KEY` | Outside debug | Django secret; startup fails with the dev placeholder otherwise |
 | `DB_HOST`, `DB_NAME`, etc. | No | PostgreSQL (SQLite default) |

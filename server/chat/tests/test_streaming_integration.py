@@ -730,55 +730,54 @@ class TestStreamingEndpointIsStaffPropagation:
         )
         return mock
 
-    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
-    @patch("chat.V2.views.get_agent_service")
-    def test_is_staff_true_propagates_to_agent(self, mock_get_agent, client, secret, mock_agent):
-        """isStaff=true in context should propagate to MessageContext.is_staff."""
-        mock_get_agent.return_value = mock_agent
-
+    def _post_staff(self, client, secret, tag, sefaria_id, context):
         response = client.post(
             "/api/v2/chat/stream",
             data={
-                "userId": create_test_token("user_staff", secret),
-                "sessionId": "sess_staff_test",
-                "messageId": "msg_staff_test",
+                "userId": create_test_token(
+                    f"user_{tag}",
+                    secret,
+                    payload_override={"user_id": sefaria_id} if sefaria_id else None,
+                ),
+                "sessionId": f"sess_{tag}",
+                "messageId": f"msg_{tag}",
                 "timestamp": timezone.now().isoformat(),
                 "text": "Hello",
-                "context": {"isStaff": True},
+                "context": context,
             },
             format="json",
         )
-
         assert response.status_code == 200
         list(response.streaming_content)
 
-        ctx = mock_agent.send_message.call_args.kwargs["context"]
-        assert ctx.is_staff is True
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_is_staff_comes_from_the_verified_actor(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        """A listed staff user is staff even when the client omits isStaff."""
+        mock_get_agent.return_value = mock_agent
+        self._post_staff(client, secret, "staff_ok", "42", {})
+        assert mock_agent.send_message.call_args.kwargs["context"].is_staff is True
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_client_sent_is_staff_is_ignored(self, mock_get_agent, client, secret, mock_agent):
+        """isStaff=true from an unlisted user must not mark the trace as staff."""
+        mock_get_agent.return_value = mock_agent
+        self._post_staff(client, secret, "staff_fake", "99", {"isStaff": True})
+        assert mock_agent.send_message.call_args.kwargs["context"].is_staff is False
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     @patch("chat.V2.views.get_agent_service")
     def test_missing_is_staff_defaults_to_false(self, mock_get_agent, client, secret, mock_agent):
-        """Missing isStaff in context should default to False."""
         mock_get_agent.return_value = mock_agent
-
-        response = client.post(
-            "/api/v2/chat/stream",
-            data={
-                "userId": create_test_token("user_nostaff", secret),
-                "sessionId": "sess_nostaff_test",
-                "messageId": "msg_nostaff_test",
-                "timestamp": timezone.now().isoformat(),
-                "text": "Hello",
-                "context": {},
-            },
-            format="json",
-        )
-
-        assert response.status_code == 200
-        list(response.streaming_content)
-
-        ctx = mock_agent.send_message.call_args.kwargs["context"]
-        assert ctx.is_staff is False
+        self._post_staff(client, secret, "nostaff", None, {})
+        assert mock_agent.send_message.call_args.kwargs["context"].is_staff is False
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     @patch("chat.V2.views.get_agent_service")
@@ -838,29 +837,78 @@ class TestStreamingEndpointLabsPropagation:
         )
         return mock
 
-    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
-    @patch("chat.V2.views.get_agent_service")
-    def test_labs_true_propagates_to_agent(self, mock_get_agent, client, secret, mock_agent):
-        mock_get_agent.return_value = mock_agent
-
+    def _post_labs(self, client, secret, mock_agent, tag, sefaria_id, context):
+        payload_override = {"user_id": sefaria_id} if sefaria_id else None
         response = client.post(
             "/api/v2/chat/stream",
             data={
-                "userId": create_test_token("user_labs", secret),
-                "sessionId": "sess_labs_test",
-                "messageId": "msg_labs_test",
+                "userId": create_test_token(
+                    f"user_{tag}", secret, payload_override=payload_override
+                ),
+                "sessionId": f"sess_{tag}",
+                "messageId": f"msg_{tag}",
                 "timestamp": timezone.now().isoformat(),
                 "text": "Hello",
-                "context": {"labs": True},
+                "context": context,
             },
             format="json",
         )
-
         assert response.status_code == 200
         list(response.streaming_content)
+        return mock_agent.send_message.call_args.kwargs["context"]
 
-        ctx = mock_agent.send_message.call_args.kwargs["context"]
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_on_for_listed_staff_user(self, mock_get_agent, client, secret, mock_agent):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_staff", "42", {"labs": True})
         assert ctx.labs is True
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_on_for_listed_staff_even_without_request_field(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_staff2", "42", {})
+        assert ctx.labs is True
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_for_signed_in_non_staff_despite_request(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(
+            client, secret, mock_agent, "labs_other", "99", {"labs": True, "isStaff": True}
+        )
+        assert ctx.labs is False
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=("42",)
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_without_sefaria_id_despite_request(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_noid", None, {"labs": True})
+        assert ctx.labs is False
+
+    @override_settings(
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens", LABS_STAFF_USER_IDS=()
+    )
+    @patch("chat.V2.views.get_agent_service")
+    def test_labs_off_when_no_staff_configured(self, mock_get_agent, client, secret, mock_agent):
+        mock_get_agent.return_value = mock_agent
+        ctx = self._post_labs(client, secret, mock_agent, "labs_empty", "42", {"labs": True})
+        assert ctx.labs is False
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     @patch("chat.V2.views.get_agent_service")
@@ -1375,7 +1423,7 @@ class TestAppetizerTimeMetric:
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     @patch("chat.V2.views._get_bt_logger")
     @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
-    @patch("chat.V2.views.concurrent.futures.ThreadPoolExecutor")
+    @patch("chat.V2.views._create_traced_executor")
     @patch("chat.V2.views.get_agent_service")
     def test_time_to_appetizer_emitted_as_metric(
         self,
@@ -1404,7 +1452,11 @@ class TestAppetizerTimeMetric:
             def shutdown(self, *a, **k):
                 pass
 
-        mock_executor_cls.side_effect = lambda *a, **k: _SyncExecutor()
+        # The appetizer takes the first executor (run inline); the agent takes the next.
+        real_executors = [_SyncExecutor()]
+        mock_executor_cls.side_effect = lambda *a, **k: (
+            real_executors.pop() if real_executors else ThreadPoolExecutor(max_workers=1)
+        )
 
         appetizer_service = MagicMock()
         appetizer_service.find_appetizer = AsyncMock(
@@ -1440,6 +1492,283 @@ class TestAppetizerTimeMetric:
         assert ttf >= 0.0
         # One-decimal rounding.
         assert round(ttf, 1) == ttf
+
+
+@pytest.mark.django_db
+class TestAppetizerCostInTurnTotal:
+    """The appetizer's LLM cost is part of the turn total, counted once."""
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views._create_traced_executor")
+    @patch("chat.V2.views.get_agent_service")
+    def test_appetizer_cost_is_added_once_to_the_turn_total(
+        self, mock_get_agent, mock_executor_cls, mock_get_appetizer, mock_bt_logger
+    ):
+        from chat.V2.appetizer.appetizer_service import AppetizerResult, TopicInfo
+        from chat.V2.pricing import compute_cost, get_cost_accumulator
+
+        agent_cost = 0.02
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response",
+                tool_calls=[],
+                latency_ms=42,
+                trace_id="trace_cost",
+                total_cost_usd=agent_cost,
+            )
+        )
+        mock_get_agent.return_value = mock_agent
+
+        class _SyncExecutor:
+            def __init__(self, *a, **k):
+                pass
+
+            def submit(self, fn, *a, **k):
+                fn(*a, **k)
+
+            def shutdown(self, *a, **k):
+                pass
+
+        # The appetizer takes the first executor (run inline); the agent takes the next.
+        real_executors = [_SyncExecutor()]
+        mock_executor_cls.side_effect = lambda *a, **k: (
+            real_executors.pop() if real_executors else ThreadPoolExecutor(max_workers=1)
+        )
+
+        model = "claude-haiku-4-5-20251001"
+        appetizer_cost = compute_cost(model, 1000, 100)
+
+        async def find_appetizer(*args, **kwargs):
+            # What tracked_messages_create does inside the appetizer call.
+            accumulator = get_cost_accumulator()
+            assert accumulator is not None, "no cost accumulator bound in the appetizer"
+            accumulator.add(model, 1000, 100)
+            return AppetizerResult(
+                topics=[TopicInfo("shabbat", "Shabbat", "https://www.sefaria.org/topics/shabbat")],
+                metrics={},
+            )
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+        mock_bt_logger.return_value = MagicMock()
+
+        secret = "test-secret-key-for-tokens"
+        response = APIClient().post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_cost", secret),
+                "sessionId": "sess_cost",
+                "messageId": "msg_cost",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Tell me about Shabbat",
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        list(response.streaming_content)
+
+        reply = ChatMessage.objects.get(session_id="sess_cost", role=ChatMessage.Role.ASSISTANT)
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost + appetizer_cost)
+
+
+@pytest.mark.django_db
+class TestLateAppetizerCost:
+    """An appetizer that finishes after the row is saved still lands in the turn total."""
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views._create_traced_executor")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cost_arriving_after_persistence_is_back_patched(
+        self, mock_get_agent, mock_executor_cls, mock_get_appetizer, mock_bt_logger
+    ):
+        from concurrent.futures import Future
+
+        from chat.V2.pricing import compute_cost, get_cost_accumulator
+
+        agent_cost = 0.02
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response",
+                tool_calls=[],
+                latency_ms=42,
+                trace_id="trace_late",
+                total_cost_usd=agent_cost,
+            )
+        )
+        mock_get_agent.return_value = mock_agent
+        mock_bt_logger.return_value = MagicMock()
+
+        deferred = {}
+
+        class _DeferredExecutor:
+            """Holds the appetizer back until the test lets it run."""
+
+            def submit(self, fn, *a, **k):
+                deferred["fn"] = fn
+                deferred["future"] = Future()
+                return deferred["future"]
+
+            def shutdown(self, *a, **k):
+                pass
+
+        executors = [_DeferredExecutor()]
+        mock_executor_cls.side_effect = lambda *a, **k: (
+            executors.pop() if executors else ThreadPoolExecutor(max_workers=1)
+        )
+
+        model = "claude-haiku-4-5-20251001"
+        late_cost = compute_cost(model, 1000, 100)
+
+        async def find_appetizer(*args, **kwargs):
+            get_cost_accumulator().add(model, 1000, 100)
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+
+        secret = "test-secret-key-for-tokens"
+        response = APIClient().post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_late", secret),
+                "sessionId": "sess_late",
+                "messageId": "msg_late",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Tell me about Shabbat",
+            },
+            format="json",
+        )
+        list(response.streaming_content)
+
+        reply = ChatMessage.objects.get(session_id="sess_late", role=ChatMessage.Role.ASSISTANT)
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost)
+        session = ChatSession.objects.get(session_id="sess_late")
+        assert float(session.total_cost_usd) == pytest.approx(agent_cost)
+
+        # The appetizer finishes only now, after the response was persisted.
+        deferred["fn"]()
+        deferred["future"].set_result(None)
+
+        reply.refresh_from_db()
+        assert float(reply.total_cost_usd) == pytest.approx(agent_cost + late_cost)
+        session.refresh_from_db()
+        assert float(session.total_cost_usd) == pytest.approx(agent_cost + late_cost)
+
+
+@pytest.mark.django_db
+class TestAppetizerUsesTracedExecutor:
+    """The appetizer thread runs in the traced executor so its spans join the trace."""
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.views.get_agent_service")
+    def test_appetizer_submitted_to_traced_executor(self, mock_get_agent, mock_bt_logger):
+        mock_agent = MagicMock()
+        mock_agent.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response", tool_calls=[], latency_ms=1, trace_id="t_traced"
+            )
+        )
+        mock_get_agent.return_value = mock_agent
+        mock_bt_logger.return_value = MagicMock()
+
+        with patch("chat.V2.views._create_traced_executor") as factory:
+            factory.side_effect = lambda: ThreadPoolExecutor(max_workers=1)
+            response = APIClient().post(
+                "/api/v2/chat/stream",
+                data={
+                    "userId": create_test_token("user_traced", "test-secret-key-for-tokens"),
+                    "sessionId": "sess_traced",
+                    "messageId": "msg_traced",
+                    "timestamp": timezone.now().isoformat(),
+                    "text": "Tell me about Shabbat",
+                },
+                format="json",
+            )
+            list(response.streaming_content)
+        # One executor for the appetizer, one for the agent turn.
+        assert factory.call_count == 2
+
+
+@pytest.mark.django_db
+class TestAppetizerRootSpan:
+    """The appetizer gets its own root span; the agent trace keeps chat-agent as its root."""
+
+    @staticmethod
+    def _post(suffix):
+        response = APIClient().post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token(f"user_{suffix}", "test-secret-key-for-tokens"),
+                "sessionId": f"sess_{suffix}",
+                "messageId": f"msg_{suffix}",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Tell me about Shabbat",
+            },
+            format="json",
+        )
+        list(response.streaming_content)
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views.get_agent_service")
+    def test_appetizer_runs_under_its_own_root_span_and_no_turn_span_exists(
+        self, mock_get_agent, mock_get_appetizer, mock_bt_logger
+    ):
+        started = []
+        appetizer_span = MagicMock()
+        appetizer_span.__enter__.return_value = appetizer_span
+        mock_bt_logger.return_value.start_span.side_effect = lambda **kw: (
+            started.append(kw) or appetizer_span
+        )
+        seen = {}
+
+        async def find_appetizer(*args, **kwargs):
+            seen["inside_span"] = appetizer_span.__enter__.called and not (
+                appetizer_span.__exit__.called
+            )
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+        mock_get_agent.return_value.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response", tool_calls=[], latency_ms=1, trace_id="t"
+            )
+        )
+
+        self._post("root")
+
+        assert [kw["name"] for kw in started] == ["appetizer"]
+        assert started[0]["metadata"] == {"session_id": "sess_root", "message_id": "msg_root"}
+        assert seen["inside_span"] is True
+        appetizer_span.__exit__.assert_called_once()
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    @patch("chat.V2.appetizer.appetizer_service.get_appetizer_service")
+    @patch("chat.V2.views.get_agent_service")
+    def test_appetizer_still_runs_when_the_span_cannot_open(
+        self, mock_get_agent, mock_get_appetizer, mock_bt_logger
+    ):
+        mock_bt_logger.return_value.start_span.side_effect = RuntimeError("boom")
+        ran = []
+
+        async def find_appetizer(*args, **kwargs):
+            ran.append(True)
+
+        mock_get_appetizer.return_value.find_appetizer = find_appetizer
+        mock_get_agent.return_value.send_message = AsyncMock(
+            return_value=AgentResponse(
+                content="Response", tool_calls=[], latency_ms=1, trace_id="t"
+            )
+        )
+
+        self._post("nospan")
+
+        assert ran == [True]
 
 
 @pytest.mark.django_db
