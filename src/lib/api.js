@@ -384,6 +384,10 @@ export async function sendMessageStream(
   let cancelled = false;
   let streamError = '';
   let streamReadError = null;
+  // SSE parser state lives outside the read loop: an event's `event:` and
+  // `data:` lines can arrive in different network chunks.
+  let currentEvent = null;
+  let currentData = '';
   
   try {
     while (true) {
@@ -394,11 +398,8 @@ export async function sendMessageStream(
       buffer += decoder.decode(value, { stream: true });
       
       // Process complete SSE events
-      const lines = buffer.split('\n');
+      const lines = buffer.split('\n').map((line) => line.replace(/\r$/, ''));
       buffer = lines.pop() || ''; // Keep incomplete line in buffer
-      
-      let currentEvent = null;
-      let currentData = '';
       
       for (const line of lines) {
         if (line.startsWith('event: ')) {
