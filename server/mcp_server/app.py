@@ -27,11 +27,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -48,6 +50,7 @@ from .tool import SefariaTool, UserSefariaTool
 logger = logging.getLogger("mcp_server")
 
 SURFACE = "mcp"
+SKILLS_DIR = Path(__file__).parent / "skills"
 USER_SURFACE = "mcp_user"
 HTTP_PATH = "/mcp"
 USER_HTTP_PATH = "/mcp/user"
@@ -169,6 +172,7 @@ def build_server(executor: SefariaToolExecutor | None = None) -> FastMCP:
 
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
+    mcp.add_provider(SkillsDirectoryProvider(SKILLS_DIR))
 
     return mcp
 
