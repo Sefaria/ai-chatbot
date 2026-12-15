@@ -389,6 +389,17 @@ export class AssistantPage {
     return this.page.locator('[data-testid="la-tooltip"]');
   }
 
+  // Answer repair (a rejected link in a streamed draft)
+
+  get repairBanner() {
+    return this.host.getByRole('status').filter({ hasText: t('assistant.repair.banner') });
+  }
+
+  /** The streamed draft, while the answer is being repaired. */
+  get streamingAnswer() {
+    return this.messageList.locator('.lc-streaming-content');
+  }
+
   // Errors
 
   get alerts() {

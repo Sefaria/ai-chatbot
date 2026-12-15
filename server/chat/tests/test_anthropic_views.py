@@ -260,29 +260,100 @@ class TestChatAnthropicEndpoint:
         # Check origin metadata
         assert response.data["metadata"]["origin"] == DEFAULT_ORIGIN
 
-    @override_settings(
-        CORE_PROMPT_SLUG="default-prompt", CHATBOT_USER_TOKEN_SECRET="test-secret-key"
-    )
-    @patch("chat.V2.anthropic_views.get_agent_service")
-    def test_uses_custom_prompt_slug_from_metadata(
-        self, mock_get_agent, factory, mock_agent_service, user_token
-    ):
-        mock_get_agent.return_value = mock_agent_service
-
+    def _post_slug(self, factory, user_token, slug):
         request = factory.post(
             "/api/v2/chat/anthropic",
             data={
                 "messages": [{"role": "user", "content": "Test"}],
-                "metadata": {"core_prompt_slug": "custom-prompt"},
+                "metadata": {"core_prompt_slug": slug},
             },
             format="json",
             HTTP_X_API_KEY=user_token,
         )
         chat_anthropic_v2(request)
 
-        # Verify the agent was called with the custom prompt slug
-        call_kwargs = mock_agent_service.send_message.call_args.kwargs
-        assert call_kwargs["core_prompt_id"] == "custom-prompt"
+    def _post_labs(self, factory, token, metadata):
+        request = factory.post(
+            "/api/v2/chat/anthropic",
+            data={"messages": [{"role": "user", "content": "Test"}], "metadata": metadata},
+            format="json",
+            HTTP_X_API_KEY=token,
+        )
+        chat_anthropic_v2(request)
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("12345",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_listed_staff_token_gets_labs(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_labs(factory, user_token, {})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is True
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("777",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_unlisted_token_does_not_get_labs_despite_metadata(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_labs(factory, user_token, {"labs": True})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is False
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key", LABS_STAFF_USER_IDS=("12345",))
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_token_without_a_user_id_does_not_get_labs(
+        self, mock_get_agent, factory, mock_agent_service, secret
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        token = create_test_token("test-user", secret)
+        self._post_labs(factory, token, {"labs": True})
+        ctx = mock_agent_service.send_message.call_args.kwargs["context"]
+        assert ctx.labs is False
+
+    @override_settings(
+        CORE_PROMPT_SLUG="default-prompt",
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key",
+        LABS_STAFF_USER_IDS=("12345",),
+    )
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_verified_staff_may_use_any_prompt_slug(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_slug(factory, user_token, "custom-prompt")
+        assert mock_agent_service.send_message.call_args.kwargs["core_prompt_id"] == (
+            "custom-prompt"
+        )
+
+    @override_settings(
+        CORE_PROMPT_SLUG="default-prompt",
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key",
+        LABS_STAFF_USER_IDS=("777",),
+    )
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_unlisted_user_cannot_pick_an_arbitrary_prompt_slug(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_slug(factory, user_token, "custom-prompt")
+        assert mock_agent_service.send_message.call_args.kwargs["core_prompt_id"] == (
+            "default-prompt"
+        )
+
+    @override_settings(
+        CORE_PROMPT_SLUG="default-prompt",
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key",
+        PROMPT_SLUG_ALLOWLIST=("core-v2",),
+    )
+    @patch("chat.V2.anthropic_views.get_agent_service")
+    def test_allow_listed_prompt_slug_passes_for_anyone(
+        self, mock_get_agent, factory, mock_agent_service, user_token
+    ):
+        mock_get_agent.return_value = mock_agent_service
+        self._post_slug(factory, user_token, "core-v2")
+        assert mock_agent_service.send_message.call_args.kwargs["core_prompt_id"] == "core-v2"
 
     @override_settings(
         CORE_PROMPT_SLUG="default-prompt", CHATBOT_USER_TOKEN_SECRET="test-secret-key"
@@ -624,7 +695,11 @@ class TestChatAnthropicHTTPIntegration:
         assert "id" in content[1]
         assert content[1]["id"].startswith("toolu_")
 
-    @override_settings(CORE_PROMPT_SLUG="test-prompt", CHATBOT_USER_TOKEN_SECRET="test-secret-key")
+    @override_settings(
+        CORE_PROMPT_SLUG="test-prompt",
+        CHATBOT_USER_TOKEN_SECRET="test-secret-key",
+        PROMPT_SLUG_ALLOWLIST=("custom-prompt",),
+    )
     @patch("chat.V2.anthropic_views.get_agent_service")
     def test_metadata_passed_through_http(
         self, mock_get_agent, client, mock_agent_service, user_token

@@ -23,6 +23,7 @@
   import { flushSync, tick, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { renderMarkdown } from '../lib/markdown.js';
+  import { isRejectedHref, stripRejectedLinks } from '../lib/rejectedLinks.js';
   import { pushSheetEntry, popSheetEntry, hasSheetEntry, forgetSheetEntry, isOnSheetEntry, adoptSheetEntry } from '../lib/sheetHistory.js';
   import { keyboardViewport } from '../lib/keyboardViewport.svelte.js';
   import { sheetDrag } from '../lib/sheetDrag.js';
@@ -172,6 +173,9 @@
   const TOOL_WAIT_MARKER = '';
   let streamingMarkdown = $state('');
   let streamEl = $state(null);
+  // Links the server rejected in the streamed draft while it repairs the answer
+  // (validation_failed). null when no repair is under way. They show as plain text.
+  let repairingHrefs = $state(null);
   let streamTextDone = $state(false);
   // Shimmers "Synthesizing response" while playback is at a tool-wait marker;
   // static while real words are actively being revealed.
@@ -198,9 +202,21 @@
   $effect(() => {
     if (!streamEl) return;
     streamEl.innerHTML = renderMarkdown(streamingMarkdown);
+    if (repairingHrefs) disableRejectedLinks(streamEl, repairingHrefs);
     const activeRequest = activeRequests[sessionId];
     if (activeRequest) fadeInNewWords(streamEl, activeRequest);
   });
+
+  // A rejected link stays in the text but stops being a link.
+  function disableRejectedLinks(root, hrefs) {
+    root.querySelectorAll('a[href]').forEach((link) => {
+      if (!isRejectedHref(link.getAttribute('href'), hrefs)) return;
+      link.removeAttribute('href');
+      link.removeAttribute('target');
+      link.setAttribute('aria-disabled', 'true');
+      link.classList.add('lc-link-inert');
+    });
+  }
 
   // The streamed HTML is re-rendered on every update, so each word keeps the
   // time it first appeared and resumes its fade from there (negative delay).
@@ -1270,6 +1286,7 @@
     appetizerData = activeRequests[sessionId]?.appetizerData || null;
     streamingMarkdown = activeRequests[sessionId]?.streamingMarkdown || '';
     streamTextDone = !!activeRequests[sessionId]?.streamTextDone;
+    repairingHrefs = activeRequests[sessionId]?.rejectedHrefs || null;
     pendingFeedback = activeRequests[sessionId]?.pendingFeedback || null;
     stopThinkingMessages();
     if (streamingMarkdown && !streamTextDone) {
@@ -1699,6 +1716,11 @@
           if (request.stopping || !delta) return;
           queueStreamDelta(delta);
         },
+        onValidationFailed: ({ rejectedHrefs }) => {
+          if (request.stopping) return;
+          request.rejectedHrefs = rejectedHrefs;
+          if (sessionId === sendingSessionId) repairingHrefs = rejectedHrefs;
+        },
         onError: (error) => {
           console.error('[lc-chatbot] Stream error:', error);
         }
@@ -1744,7 +1766,7 @@
         stats: null,
         appetizerData: i === 0 && request.appetizerData ? {...request.appetizerData} : null,
         // Already on screen as streamed text, so don't animate it in again.
-        noEntryAnimation: didStream,
+        noEntryAnimation: didStream && !response.replaced,
         feedback: null
       }));
 
@@ -1843,7 +1865,8 @@
         // (incomplete, but real) -- on top of, not instead of, the usual "stopped,
         // edit or resend" notice and input restore, so it's still clear the
         // answer was cut off and the question is still there to tweak or resend.
-        const streamedText = request.streamingMarkdown;
+        // A draft under repair keeps its text, but not the links the server rejected.
+        const streamedText = stripRejectedLinks(request.streamingMarkdown, request.rejectedHrefs);
         const cancelledMessages = sentMessages.map(m => m.messageId === request.messageId
           ? {...m, processingState: 'cancelled'} : m);
         // withStoppedTurns inserts the notice right after the cancelled question --
@@ -1900,11 +1923,18 @@
         const baseMessages = sessionId === sendingSessionId
           ? messages
           : (cachedPayload?.messages || [userMessage]);
+        const failure = { ...describeSendFailure(e), userId };
         const failedMessages = baseMessages.map(m =>
           m.messageId === userMessage.messageId
-            ? { ...m, status: STATUS_FAILED }
+            ? { ...m, status: STATUS_FAILED, failure }
             : m
         );
+        if (!failure.retry) {
+          // Retrying can't help: keep the question in the text box for after logging in
+          conversationDrafts[sendingSessionId] = text;
+          setStorage(STORAGE_KEYS.DRAFT + ':' + sendingSessionId, { text });
+          if (sessionId === sendingSessionId) inputText = text;
+        }
         if (sessionId === sendingSessionId) {
           messages = failedMessages;
           saveMessagesToStorage();
@@ -1933,6 +1963,7 @@
       if (sessionId === sendingSessionId) {
         stopThinkingMessages();
         appetizerData = null;
+        repairingHrefs = null;
         streamingMarkdown = '';
         streamTextDone = false;
         pendingFeedback = null;
@@ -2064,6 +2095,24 @@
 
   function handleTouchMove() {
     if (isCurrentSessionSending) autoScrollEnabled = false;
+  }
+
+  // Why a send failed, for the message under the question. `retry` is false where sending
+  // the same request again cannot help (the server will refuse it the same way).
+  function describeSendFailure(e) {
+    if (e?.status === 401 && e?.code === 'auth_required') {
+      return { messageKey: 'assistant.error.send.logged_out_refused', code: e.code, retry: false };
+    }
+    if (e?.status === 401 && ['userId_expired', 'invalid_userId'].includes(e?.code)) {
+      return { messageKey: 'assistant.error.send.login_expired', code: e.code, retry: false };
+    }
+    return { messageKey: 'assistant.error.send.server', code: e?.code || (e?.status ? String(e.status) : ''), retry: true };
+  }
+
+  // A no-retry failure only holds for the login it happened under: once the visitor
+  // logs in (or switches account) the cause is gone, so the Retry button comes back.
+  function failureBlocksRetry(failure) {
+    return failure?.retry === false && failure.userId === userId;
   }
 
   async function retryMessage(messageId) {
@@ -2910,9 +2959,16 @@
               <div class="message-meta-row">
                 <div class="message-meta">
                   {#if item.status === STATUS_FAILED}
-                    <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
-                      {$_('assistant.messages.retry')}
-                    </button>
+                    {#if item.failure?.messageKey && (item.failure.retry !== false || failureBlocksRetry(item.failure))}
+                      <span class="send-error" role="alert" data-testid="la-send-error">
+                        {$_(item.failure.messageKey)}{#if testingVersion && item.failure.code} ({$_('assistant.error.send.code', { values: { code: item.failure.code } })}){/if}
+                      </span>
+                    {/if}
+                    {#if !failureBlocksRetry(item.failure)}
+                      <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
+                        {$_('assistant.messages.retry')}
+                      </button>
+                    {/if}
                   {/if}
                   <span class="message-timestamp">{formatMessageTimestamp(item.timestamp)}</span>
                 </div>
@@ -2944,7 +3000,10 @@
                   {/if}
                 </div>
               {/if}
-              {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone)}
+              {#if repairingHrefs && !isCurrentSessionStopping}
+                <div class="lc-repair-banner" role="status">{$_('assistant.repair.banner')}</div>
+              {/if}
+              {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone) && !(repairingHrefs && streamingMarkdown)}
                 <div class="lc-thinking-block" class:is-writing={!!streamingMarkdown} class:is-paused={toolWaitActive}>
                   <div class="lc-thinking-step">
                     {#if HANUKKAH_ON}
@@ -4540,6 +4599,12 @@
     color: var(--module-primary);
   }
 
+  .send-error {
+    font-size: 12px;
+    color: var(--lc-error);
+    margin-inline-end: 8px;
+  }
+
   .retry-btn {
     font-size: 11px;
     color: var(--lc-error);
@@ -4574,6 +4639,20 @@
   }
 
   /* Live thinking message shown while the backend prepares the final response. */
+  .lc-repair-banner {
+    margin-top: var(--global-dimension-100, 8px);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #f5f1e6;
+    color: #666;
+    font-size: 13px;
+  }
+  .lc-streaming-content :global(.lc-link-inert) {
+    color: inherit;
+    text-decoration: none;
+    cursor: default;
+    pointer-events: none;
+  }
   .lc-thinking-block {
     display: flex;
     flex-direction: column;

@@ -289,6 +289,143 @@ class TestSemanticSearch:
 
         assert result == expected_results
 
+    @staticmethod
+    def _status_error(code):
+        import httpx
+
+        req = httpx.Request("POST", "https://www.sefaria.org/api/knn-search")
+        return httpx.HTTPStatusError(
+            "boom", request=req, response=httpx.Response(code, request=req)
+        )
+
+    @staticmethod
+    def _ok(payload):
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return payload
+
+        return R()
+
+    @pytest.mark.asyncio
+    async def test_linked_refs_can_be_turned_off(self, client):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=self._ok({"results": []}))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            await client.semantic_search("q", include_linked_refs=False)
+            await client.semantic_search("q")
+        first, second = (c.kwargs["json"] for c in mock_client.post.await_args_list)
+        assert first["include_linked_refs"] is False
+        assert second["include_linked_refs"] is True
+
+    @pytest.mark.asyncio
+    async def test_retries_once_on_5xx_then_succeeds(self, client):
+        expected = {"results": [{"ref": "Genesis 1:1"}]}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[self._status_error(503), self._ok(expected)])
+        with patch.object(client, "_get_client", return_value=mock_client):
+            result = await client.semantic_search("q")
+        assert result == expected
+        assert mock_client.post.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_timeout_goes_straight_to_keyword_without_knn_retry(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=httpx.ReadTimeout("slow"))
+        keyword = [{"ref": "Genesis 1:1"}]
+        with (
+            patch.object(client, "_get_client", return_value=mock_client),
+            patch.object(client, "text_search", AsyncMock(return_value=keyword)) as ts,
+        ):
+            result = await client.semantic_search("q", limit=5)
+        assert mock_client.post.await_count == 1
+        ts.assert_awaited_once_with("q", size=5)
+        assert result == {"fallback": "keyword_search", "results": keyword}
+
+    @pytest.mark.asyncio
+    async def test_504_goes_straight_to_keyword_without_knn_retry(self, client):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=self._status_error(504))
+        keyword = [{"ref": "Genesis 1:1"}]
+        with (
+            patch.object(client, "_get_client", return_value=mock_client),
+            patch.object(client, "text_search", AsyncMock(return_value=keyword)),
+        ):
+            result = await client.semantic_search("q")
+        assert mock_client.post.await_count == 1
+        assert result["fallback"] == "keyword_search"
+
+    @pytest.mark.asyncio
+    async def test_connect_error_retries_once_then_succeeds(self, client):
+        import httpx
+
+        expected = {"results": []}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[httpx.ConnectError("x"), self._ok(expected)])
+        with patch.object(client, "_get_client", return_value=mock_client):
+            assert await client.semantic_search("q") == expected
+        assert mock_client.post.await_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc_name", ["ReadError", "RemoteProtocolError"])
+    async def test_dropped_connection_retries_once_then_succeeds(self, client, exc_name):
+        import httpx
+
+        expected = {"results": []}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            side_effect=[getattr(httpx, exc_name)("x"), self._ok(expected)]
+        )
+        with patch.object(client, "_get_client", return_value=mock_client):
+            assert await client.semantic_search("q") == expected
+        assert mock_client.post.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_knn_request_uses_short_timeout_setting(self, client, settings):
+        settings.SEMANTIC_SEARCH_TIMEOUT_S = 3
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=self._ok({"results": []}))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            await client.semantic_search("q")
+        assert mock_client.post.await_args.kwargs["timeout"] == 3.0
+
+    @pytest.mark.asyncio
+    async def test_knn_timeout_defaults_to_8_seconds(self, client, settings):
+        del settings.SEMANTIC_SEARCH_TIMEOUT_S
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=self._ok({"results": []}))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            await client.semantic_search("q")
+        assert mock_client.post.await_args.kwargs["timeout"] == 8.0
+
+    @pytest.mark.asyncio
+    async def test_4xx_other_than_404_is_not_retried(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=self._status_error(400))
+        with patch.object(client, "_get_client", return_value=mock_client):
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.semantic_search("q")
+        assert mock_client.post.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_raises_original_error_when_keyword_fallback_also_fails(self, client):
+        import httpx
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=self._status_error(500))
+        with (
+            patch.object(client, "_get_client", return_value=mock_client),
+            patch.object(client, "text_search", AsyncMock(side_effect=httpx.ConnectError("x"))),
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.semantic_search("q")
+
 
 class TestTextSearch:
     """Test text_search empty result handling."""

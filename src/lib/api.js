@@ -384,6 +384,10 @@ export async function sendMessageStream(
   let cancelled = false;
   let streamError = '';
   let streamReadError = null;
+  // SSE parser state lives outside the read loop: an event's `event:` and
+  // `data:` lines can arrive in different network chunks.
+  let currentEvent = null;
+  let currentData = '';
   
   try {
     while (true) {
@@ -394,11 +398,8 @@ export async function sendMessageStream(
       buffer += decoder.decode(value, { stream: true });
       
       // Process complete SSE events
-      const lines = buffer.split('\n');
+      const lines = buffer.split('\n').map((line) => line.replace(/\r$/, ''));
       buffer = lines.pop() || ''; // Keep incomplete line in buffer
-      
-      let currentEvent = null;
-      let currentData = '';
       
       for (const line of lines) {
         if (line.startsWith('event: ')) {
@@ -414,6 +415,14 @@ export async function sendMessageStream(
                 callbacks.onProgress(data);
               } else if (currentEvent === 'partial' && callbacks.onPartial) {
                 callbacks.onPartial(data.text || '');
+              } else if (currentEvent === 'validation_failed') {
+                // The server rejected links in the streamed draft and is repairing it.
+                if (callbacks.onValidationFailed) {
+                  callbacks.onValidationFailed({
+                    rejectedHrefs: Array.isArray(data.rejected_hrefs) ? data.rejected_hrefs : [],
+                    stage: data.stage || 'repairing'
+                  });
+                }
               } else if (currentEvent === 'message') {
                 finalMessage = {
                   messageId: data.messageId,
@@ -425,6 +434,8 @@ export async function sendMessageStream(
                   stats: data.stats,
                   session: data.session,
                   recovered: data.recovered || false,
+                  replaced: data.replaced === true,
+                  linkValidation: data.link_validation || data.linkValidation || null,
                   narrationMessages: data.narrationMessages || [],
                   anonResponsesRemaining: data.anonResponsesRemaining,
                   anonMessagesSent: data.anonMessagesSent

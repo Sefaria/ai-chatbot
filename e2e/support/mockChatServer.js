@@ -21,25 +21,73 @@
  *   they're in the user's chat history. (Done.)
  *
  * Options:
+ * - refuseLoggedOut: a logged-out visitor's question is refused with 401 auth_required, like a host
+ *   the server doesn't allow.
+ * - failSend: { status, error }: every question is refused with that status and error code
+ *   (a server error, an expired login).
+ * - repairAnswers: each answer first streams a draft with a bad link, then `validation_failed`,
+ *   then, once the test calls the returned `finishRepair()`, the repaired final message with
+ *   `replaced: true` (the R13 contract). The response is really streamed, so a test can look at
+ *   the page between `validation_failed` and the final message.
+ * - repairWithoutDraft: like repairAnswers, but `validation_failed` arrives before any partial text.
  * - longAnswers: answers taller than the message list, for scrolling checks.
  *   The last paragraph of answer n is `End of answer n.`
  */
 
+import http from 'node:http';
 import { getFreeAnswerLimit } from './freeAnswerLimit.js';
 
 const LONG_ANSWER_PARAGRAPHS = 30;
+export const BAD_LINK = 'https://www.sefaria.org/Made_Up_Text.1';
 
 /**
  * @param {import('@playwright/test').BrowserContext} context
  * @param {{ longAnswers?: boolean }} [options]
  */
-export async function mockChatServer(context, { longAnswers = false, failedClaims = 0 } = {}) {
+export async function mockChatServer(
+  context,
+  { longAnswers = false, failedClaims = 0, refuseLoggedOut = false, repairAnswers = false, repairWithoutDraft = false, failSend = null } = {},
+) {
   // failedClaims: how many claims fail (500) before claims work again.
   let claimsToFail = failedClaims;
   const limit = getFreeAnswerLimit();
   let answersGiven = 0;
   /** sessionId → { owner, messages } — owner is the anonId or the user token. */
   const sessions = new Map();
+
+  // Repair modes stream through a small local server, so the page sees the events at different times.
+  const repairing = repairAnswers || repairWithoutDraft;
+  let finishRepair = () => {};
+  let streamServer = null;
+  let streamPort = 0;
+  const streams = new Map();
+  if (repairing) {
+    const gate = new Promise((resolve) => {
+      finishRepair = resolve;
+    });
+    streamServer = http.createServer(async (req, res) => {
+      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'POST' });
+        return res.end();
+      }
+      const stream = streams.get(req.url.slice(1));
+      if (!stream) {
+        res.writeHead(404, cors);
+        return res.end();
+      }
+      res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+      res.write(stream.before);
+      await gate;
+      res.end(stream.after);
+    });
+    await new Promise((resolve) => streamServer.listen(0, '127.0.0.1', resolve));
+    streamPort = streamServer.address().port;
+    context.on('close', () => {
+      streamServer.closeAllConnections?.();
+      streamServer.close();
+    });
+  }
 
   function answerText(n) {
     if (!longAnswers) {
@@ -75,6 +123,15 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
 
   function answer(route, body) {
     const owner = body.userId || body.anonId;
+    if (failSend) {
+      return route.fulfill({ status: failSend.status, json: { error: failSend.error } });
+    }
+    if (refuseLoggedOut && !body.userId) {
+      return route.fulfill({
+        status: 401,
+        json: { error: 'auth_required', message: 'This site is not allowed.' },
+      });
+    }
     let remaining;
     if (!body.userId) {
       const used = answersOwnedBy(owner);
@@ -116,11 +173,22 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
       }
     }
 
-    return route.fulfill({
-      status: 200,
-      contentType: 'text/event-stream',
-      body: sseEvent('progress', { type: 'status', text: 'Thinking...' }) + sseEvent('message', message),
-    });
+    const thinking = sseEvent('progress', { type: 'status', text: 'Thinking...' });
+    if (repairing) {
+      const draft = repairWithoutDraft
+        ? ''
+        : sseEvent('partial', { text: `Draft ${n} with [a made-up source](${BAD_LINK}) in it.` })
+          + sseEvent('progress', { type: 'content_done' });
+      message.replaced = true;
+      message.link_validation = 'repaired';
+      const id = String(n);
+      streams.set(id, {
+        before: thinking + draft + sseEvent('validation_failed', { rejected_hrefs: [BAD_LINK], stage: 'repairing' }),
+        after: sseEvent('message', message),
+      });
+      return route.continue({ url: `http://127.0.0.1:${streamPort}/${id}` });
+    }
+    return route.fulfill({ status: 200, contentType: 'text/event-stream', body: thinking + sseEvent('message', message) });
   }
 
   function claim(route, body) {
@@ -209,6 +277,8 @@ export async function mockChatServer(context, { longAnswers = false, failedClaim
     // client-event, cancel, feedback: accept and ignore.
     return route.fulfill({ json: { success: true } });
   });
+
+  return { finishRepair: () => finishRepair() };
 }
 
 function sseEvent(event, data) {

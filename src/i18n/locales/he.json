@@ -54,6 +54,10 @@
     "assistant.menu.help.aria": "עזרה",
     "assistant.menu.optOut.aria": "כיבוי בהגדרת",
     "assistant.input.aria": "שדה טקסט",
+    "assistant.error.send.logged_out_refused": "באתר הזה לא ניתן להשתמש בעוזר עבור גולשים שלא מחוברים. היכנסו לחשבון ספריא ונסו שוב.",
+    "assistant.error.send.login_expired": "פג תוקף ההתחברות. היכנסו שוב כדי לשלוח את השאלה.",
+    "assistant.error.send.server": "משהו השתבש בשליחת השאלה.",
+    "assistant.error.send.code": "קוד: {code}",
     "assistant.error.timeout": "זה לוקח יותר זמן מהמצופה.",
     "assistant.settings.back": "→ חזרה ",
     "assistant.settings.back.aria": "חזרה לשיחה",
@@ -174,5 +178,6 @@
     "assistant.personalization.toast.manage.aria": "ניהול התשובות המותאמות אישית",
     "assistant.personalization.toast.dismiss.aria": "סגירה",
     "assistant.menu.personalization": "התאמה אישית",
-    "assistant.menu.personalization.aria": "הגדרות התאמה אישית"
+    "assistant.menu.personalization.aria": "הגדרות התאמה אישית",
+    "assistant.repair.banner": "מצאנו בעיה בקישור בתשובה הזו. מתקנים אותו…"
 }

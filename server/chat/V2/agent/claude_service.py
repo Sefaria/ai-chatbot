@@ -21,7 +21,7 @@ from braintrust.wrappers.claude_agent_sdk import setup_claude_agent_sdk
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, create_sdk_mcp_server, tool
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 
-from chatbot_server.model_defaults import AGENT_MAX_TOKENS, AGENT_TEMPERATURE
+from chatbot_server.model_profiles import effort_for_model, thinking_for_model
 
 from ..prompts import PromptService, get_prompt_service
 from ..utils import get_anthropic_client, get_braintrust_config
@@ -31,6 +31,7 @@ from .contracts import (
     CancelCheck,
     ConversationMessage,
     MessageContext,
+    TurnCancelled,
 )
 from .guardrail_gate import DefaultGuardrailGate
 from .router import Router
@@ -39,8 +40,9 @@ from .sdk_runner import ClaudeSDKRunner
 from .sefaria_client import SefariaClient
 from .tool_executor import SefariaToolExecutor
 from .tool_runtime import ToolRuntime
+from .tool_surface import MCP_SERVER_NAME
 from .trace_logger import BraintrustTraceLogger
-from .tracing_guard import install_tracing_guard
+from .tracing_guard import conversation_session, install_tracing_guard
 from .turn_orchestrator import TurnOrchestrator
 
 logger = logging.getLogger("chat.agent")
@@ -57,8 +59,7 @@ class ClaudeAgentService:
         api_key: str | None = None,
         model: str | None = None,
         max_iterations: int = 10,
-        max_tokens: int = AGENT_MAX_TOKENS,
-        temperature: float = AGENT_TEMPERATURE,
+        max_tokens: int | None = None,
         prompt_service: PromptService | None = None,
         is_load_test: bool = False,
     ):
@@ -92,21 +93,24 @@ class ClaudeAgentService:
             django_settings.LOAD_TEST_MODEL if is_load_test else django_settings.AGENT_MODEL
         )
         self.max_iterations = max_iterations
-        self.max_tokens = max_tokens
-        self.temperature = temperature
+        self.max_tokens = max_tokens or django_settings.AGENT_MAX_OUTPUT_TOKENS
 
         self.sefaria_client = SefariaClient()
-        self.tool_executor = SefariaToolExecutor(self.sefaria_client)
-        self._mcp_server_name = "sefaria"
+        self.tool_executor = SefariaToolExecutor(self.sefaria_client, bound_results=True)
+        self._mcp_server_name = MCP_SERVER_NAME
 
         self._setup_braintrust_tracing()
 
         tool_runtime = ToolRuntime(tool_executor=self.tool_executor, decorator_fn=tool)
+        profile = django_settings.ACTIVE_MODEL_PROFILE
         options_builder = SDKOptionsBuilder(
             options_cls=ClaudeAgentOptions,
             model=self.model,
             max_tokens=self.max_tokens,
-            temperature=self.temperature,
+            max_turns=django_settings.AGENT_MAX_TURNS,
+            max_budget_usd=django_settings.AGENT_MAX_BUDGET_USD,
+            thinking=thinking_for_model(self.model, profile),
+            effort=effort_for_model(self.model, profile),
             braintrust_api_key=self.braintrust_api_key,
             braintrust_project=self.braintrust_project,
             braintrust_logging_enabled=self.braintrust_logging_enabled,
@@ -117,6 +121,10 @@ class ClaudeAgentService:
             client_cls=ClaudeSDKClient,
             assistant_message_cls=AssistantMessage,
             result_message_cls=ResultMessage,
+            timeout_s=django_settings.AGENT_TURN_TIMEOUT_S,
+            duplicate_tool_call_limit=django_settings.AGENT_DUPLICATE_TOOL_CALL_LIMIT,
+            mcp_server_name=self._mcp_server_name,
+            tool_surface_enforce=django_settings.AGENT_TOOL_SURFACE_ENFORCE,
         )
         guardrail_gate = DefaultGuardrailGate(logger=logger)
         trace_logger = BraintrustTraceLogger()
@@ -163,19 +171,36 @@ class ClaudeAgentService:
         """
         context = context or MessageContext()
 
-        async def run() -> AgentResponse:
-            return await self._orchestrator.run_turn(
-                messages=messages,
-                core_prompt_id=core_prompt_id,
-                on_progress=on_progress,
-                context=context,
-                should_cancel=should_cancel,
-            )
+        cancelled_turn: TurnCancelled | None = None
+
+        async def run() -> AgentResponse | None:
+            # A user-stopped turn is not an error: log it as cancelled, return a
+            # sentinel (None) as the span output, and re-raise below.
+            nonlocal cancelled_turn
+            try:
+                return await self._orchestrator.run_turn(
+                    messages=messages,
+                    core_prompt_id=core_prompt_id,
+                    on_progress=on_progress,
+                    context=context,
+                    should_cancel=should_cancel,
+                )
+            except TurnCancelled as cancelled:
+                if self.braintrust_logging_enabled:
+                    braintrust.current_span().log(
+                        output={"cancelled": True}, metadata={"outcome": "cancelled"}
+                    )
+                cancelled_turn = cancelled
+                return None
 
         if self.braintrust_logging_enabled:
             run = braintrust.traced(name="chat-agent", type="task")(run)
 
-        return await run()
+        with conversation_session(context.session_id):
+            result = await run()
+        if cancelled_turn is not None:
+            raise cancelled_turn
+        return result
 
     async def close(self) -> None:
         """Close the service and cleanup resources."""

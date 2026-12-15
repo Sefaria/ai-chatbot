@@ -189,12 +189,26 @@ BRAINTRUST_LOGGING_ENABLED = os.environ.get("BRAINTRUST_LOGGING_ENABLED", "true"
 
 # Prompt slug defaults (Braintrust)
 # These slugs identify which Braintrust prompt to fetch for each service.
-CORE_PROMPT_SLUG = os.environ.get("CORE_PROMPT_SLUG", "core-8fbc")
+# CORE_PROMPT_SLUG and RESPONSE_FORMAT_PROMPT_SLUG come from the active model profile (below).
 GUARDRAIL_PROMPT_SLUG = os.environ.get("GUARDRAIL_PROMPT_SLUG", "guardrail-checker")
 ROUTER_PROMPT_SLUG = os.environ.get("ROUTER_PROMPT_SLUG", "router-classifier")
 REWRITER_PROMPT_SLUG = os.environ.get("REWRITER_PROMPT_SLUG", "question-rewriter")
 TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation")
-RESPONSE_FORMAT_PROMPT_SLUG = os.environ.get("RESPONSE_FORMAT_PROMPT_SLUG", "response-format")
+# Core prompt slugs a client may pick, besides CORE_PROMPT_SLUG. "core-v2" is the live v2
+# core prompt that existing clients and evals select; PROMPT_SLUG_ALLOWLIST (comma
+# separated) adds more.
+PROMPT_SLUG_ALLOWLIST = ("core-v2",) + tuple(
+    s.strip() for s in os.environ.get("PROMPT_SLUG_ALLOWLIST", "").split(",") if s.strip()
+)
+
+# Sefaria user ids (comma separated) that may use Lab features and the sheet tools. The server
+# decides this from the verified token identity; the request's own `labs` field is never trusted.
+# is_staff in Braintrust traces and the topics_eligible flag follow this list too: is_staff means
+# "on LABS_STAFF_USER_IDS", so a deployment that leaves it empty logs real staff as non-staff,
+# and the X-Is-Staff header and isStaff field are ignored. Set it in every deployment.
+LABS_STAFF_USER_IDS = tuple(
+    s.strip() for s in os.environ.get("LABS_STAFF_USER_IDS", "").split(",") if s.strip()
+)
 
 # ============================================================================
 # Chat User Token Configuration
@@ -243,14 +257,19 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 #
 # Model defaults: Sonnet for the main agent, Haiku for lightweight tasks
 # (guardrail classification, summarization). Override via env vars.
-from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
-from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
-from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
-from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
+from .model_profiles import get_profile, resolve_settings
 
-AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
-APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)
-GUARDRAIL_MODEL = os.environ.get("GUARDRAIL_MODEL", _GUARDRAIL_MODEL_DEFAULT)
+# ANSWER_MODEL_PROFILE picks the model ids, prompt slugs and API flags (model_profiles.py).
+# The per-setting env vars below still win over the profile when set.
+ANSWER_MODEL_PROFILE = os.environ.get("ANSWER_MODEL_PROFILE", "sonnet-4-6")
+ACTIVE_MODEL_PROFILE = get_profile(ANSWER_MODEL_PROFILE)
+_PROFILE_SETTINGS = resolve_settings(ANSWER_MODEL_PROFILE, os.environ)
+
+AGENT_MODEL = _PROFILE_SETTINGS["AGENT_MODEL"]
+APPETIZER_MODEL = _PROFILE_SETTINGS["APPETIZER_MODEL"]
+GUARDRAIL_MODEL = _PROFILE_SETTINGS["GUARDRAIL_MODEL"]
+CORE_PROMPT_SLUG = _PROFILE_SETTINGS["CORE_PROMPT_SLUG"]
+RESPONSE_FORMAT_PROMPT_SLUG = _PROFILE_SETTINGS["RESPONSE_FORMAT_PROMPT_SLUG"]
 GUARDRAIL_OUTPUT_CONFIG = {
     "format": {
         "type": "json_schema",
@@ -271,9 +290,33 @@ GUARDRAIL_OUTPUT_CONFIG = {
         },
     }
 }
-ROUTER_MODEL = os.environ.get("ROUTER_MODEL", _ROUTER_MODEL_DEFAULT)
-SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-4-5-20251001")
+ROUTER_MODEL = _PROFILE_SETTINGS["ROUTER_MODEL"]
+SUMMARY_MODEL = _PROFILE_SETTINGS["SUMMARY_MODEL"]
 LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
+
+# ============================================================================
+# Agent turn and spend caps
+# ============================================================================
+# - AGENT_MAX_TURNS: model calls the agent loop may take (default 25; tune from the measured
+#   distribution). The repair pass is held to AGENT_REPAIR_MAX_TURNS.
+# - AGENT_MAX_BUDGET_USD: spend cap per turn; the link-repair rerun draws on what is left of it.
+# - AGENT_TURN_TIMEOUT_S: wall-clock limit per agent run.
+# - AGENT_DUPLICATE_TOOL_CALL_LIMIT: identical tool calls (same tool, same input) allowed in one run.
+AGENT_MAX_OUTPUT_TOKENS = int(os.environ.get("AGENT_MAX_OUTPUT_TOKENS", "8000"))
+AGENT_MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "25"))
+AGENT_REPAIR_MAX_TURNS = int(os.environ.get("AGENT_REPAIR_MAX_TURNS", "3"))
+AGENT_MAX_BUDGET_USD = float(os.environ.get("AGENT_MAX_BUDGET_USD", "1.0"))
+AGENT_TURN_TIMEOUT_S = float(os.environ.get("AGENT_TURN_TIMEOUT_S", "180"))
+# SEMANTIC_SEARCH_TIMEOUT_S: knn-search request timeout; a timeout or 504 goes straight to the keyword fallback.
+SEMANTIC_SEARCH_TIMEOUT_S = float(os.environ.get("SEMANTIC_SEARCH_TIMEOUT_S", "8"))
+AGENT_DUPLICATE_TOOL_CALL_LIMIT = int(os.environ.get("AGENT_DUPLICATE_TOOL_CALL_LIMIT", "3"))
+
+# ============================================================================
+# Agent tool surface
+# ============================================================================
+# - AGENT_TOOL_SURFACE_ENFORCE: when true, a non-Sefaria tool in the CLI's init message aborts the turn;
+#   by default (false) it is only logged and flagged on the trace (tool_surface_ok=false).
+AGENT_TOOL_SURFACE_ENFORCE = os.environ.get("AGENT_TOOL_SURFACE_ENFORCE", "false").lower() == "true"
 
 # ============================================================================
 # Sefaria API Configuration (optional)

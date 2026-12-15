@@ -19,7 +19,7 @@ server/
 │       ├── utils.py             # Shared helpers (clients, config)
 │       ├── agent/
 │       │   ├── claude_service.py    # Claude Agent SDK integration
-│       │   ├── tracing_guard.py     # Thread-local Braintrust span suppression
+│       │   ├── tracing_guard.py     # Span suppression (load test) and session-id remap
 │       │   ├── sdk_options_builder.py # Claude SDK subprocess options
 │       │   ├── tool_executor.py     # Sefaria tool execution
 │       │   ├── tool_schemas.py      # Tool definitions
@@ -76,10 +76,12 @@ pytest                                    # Run tests
 | `ANTHROPIC_API_KEY` | Yes | Claude API key |
 | `BRAINTRUST_API_KEY` | Yes | Prompt management & tracing |
 | `BRAINTRUST_PROJECT` | No | Braintrust project name |
-| `AGENT_MODEL` | No | Model for normal requests (default: claude-sonnet-4-6) |
-| `APPETIZER_MODEL` | No | Model for the topic appetizer (default: same as `AGENT_MODEL`) |
+| `ANSWER_MODEL_PROFILE` | No | Model profile: ids, prompt slugs and API flags (default: `sonnet-4-6`); see [`docs/MODEL_UPGRADE.md`](../docs/MODEL_UPGRADE.md) |
+| `AGENT_MODEL` | No | Model for normal requests (default: from the profile; wins over it when set) |
+| `APPETIZER_MODEL` | No | Model for the topic appetizer (default: from the profile, `claude-haiku-5-5`; wins over it when set) |
 | `LOAD_TEST_MODEL` | No | Model for load test requests (default: claude-haiku-4-5-20251001) |
 | `CHATBOT_USER_TOKEN_SECRET` | Outside debug | AES-GCM key for userId tokens (default `secret` only when `DJANGO_DEBUG=True`; startup fails with the default or empty value otherwise) |
+| `LABS_STAFF_USER_IDS` | No | Comma-separated Sefaria user ids allowed to use Lab features and the sheet tools; read from the verified token, never from the request. Empty (default) turns Labs off for everyone, so set it in each deployment. Eval and load-test tokens need a listed user id to exercise the Labs tools. Verified staff may also pick any core prompt slug |
 | `DJANGO_DEBUG` | No | Default `False`; set `True` for local development |
 | `DJANGO_SECRET_KEY` | Outside debug | Django secret; startup fails with the dev placeholder otherwise |
 | `DB_HOST`, `DB_NAME`, etc. | No | PostgreSQL (SQLite default) |
@@ -106,6 +108,9 @@ The `isLoadTest` boolean field on `POST /api/v2/chat/stream` enables a cost-opti
 load-test spans from leaking, `tracing_guard.py` intercepts `start_span` with a
 thread-local flag — load-test threads run inside `suppress_tracing()` so every
 `start_span` call returns `NOOP_SPAN`.
+The guard also remaps session ids: inside `conversation_session(...)` every span's
+`metadata.session_id` is the customer conversation id and the Claude Agent run id moves to
+`metadata.agent_session_id` (dropped from `session_id` when the turn has no conversation id).
 
 Run the load test script against Docker Compose:
 

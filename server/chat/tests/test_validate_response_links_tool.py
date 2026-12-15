@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from chat.V2.agent.tool_executor import SefariaToolExecutor
@@ -88,12 +89,40 @@ class TestValidation:
     @pytest.mark.asyncio
     async def test_unreachable_sefaria_is_reported_not_silently_passed(self):
         executor = SefariaToolExecutor()
-        executor.client.strict_resolve_ref = AsyncMock(side_effect=RuntimeError("network down"))
+        executor.client.strict_resolve_ref = AsyncMock(
+            side_effect=httpx.ConnectError("network down")
+        )
 
         report = await _validate(executor, f"<p>{GOOD_LINK}</p>")
 
         # Failing open here would let unverified links through as "safe".
         assert report["safe_to_send"] is False
+        assert [issue["link"] for issue in report["issues"]] == [
+            "https://www.sefaria.org/Genesis.1.1"
+        ]
+        assert set(report) == {"safe_to_send", "links_checked", "issues"}
+
+    @pytest.mark.asyncio
+    async def test_unreachable_sefaria_on_chatbot_path_is_not_safe(self):
+        executor = SefariaToolExecutor(bound_results=True)
+        executor.client.strict_resolve_ref = AsyncMock(
+            side_effect=httpx.ConnectError("network down")
+        )
+
+        report = await _validate(executor, f"<p>{GOOD_LINK}</p>")
+
+        assert report["safe_to_send"] is False
+        assert report["unverified"] == ["https://www.sefaria.org/Genesis.1.1"]
+
+    @pytest.mark.asyncio
+    async def test_programming_errors_are_not_swallowed_as_unreachable(self):
+        executor = SefariaToolExecutor()
+        executor.client.strict_resolve_ref = AsyncMock(side_effect=AttributeError("bad refactor"))
+
+        result = await executor.execute(TOOL, {"response": f"<p>{GOOD_LINK}</p>"})
+
+        assert result.is_error
+        assert "bad refactor" in result.content[0]["text"]
 
 
 class TestBounds:
@@ -173,3 +202,14 @@ class TestWorstCaseTime:
         started = time.perf_counter()
         extract_hrefs(text, all_forms=True)
         assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.asyncio
+async def test_chatbot_path_verdict_matches_the_final_gate_for_unverified_links():
+    executor = SefariaToolExecutor(bound_results=True)
+    executor.client.strict_resolve_ref = AsyncMock(side_effect=ValueError("bad json"))
+
+    report = await _validate(executor, f"<p>{GOOD_LINK}</p>")
+
+    assert report["safe_to_send"] is False
+    assert report["unverified"] == ["https://www.sefaria.org/Genesis.1.1"]

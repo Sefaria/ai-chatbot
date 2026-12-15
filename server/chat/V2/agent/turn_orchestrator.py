@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import dataclasses
+import logging
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 from braintrust import current_span
@@ -25,7 +30,12 @@ from .guardrail_gate import DefaultGuardrailGate
 from .metrics_mapper import build_agent_response, build_braintrust_metrics, map_usage
 from .progress import ProgressEmitter
 from .prompt_pipeline import build_turn_prompt
-from .response_link_validator import ResponseLinkValidator, format_link_validation_issues
+from .response_link_validator import (
+    ResponseLinkValidator,
+    extract_hrefs,
+    format_link_validation_issues,
+    strip_links,
+)
 from .router import Router
 from .sdk_options_builder import SDKOptionsBuilder
 from .sdk_runner import ClaudeSDKRunner
@@ -34,12 +44,27 @@ from .tool_schemas import get_tools_for_labs
 from .trace_logger import BraintrustTraceLogger
 
 MAX_RESPONSE_LINK_REPAIR_ATTEMPTS = 1
+
+logger = logging.getLogger("chat.agent")
+
+
+def repair_options(options: Any, *, spent_usd: float | None) -> Any:
+    """Options for the link-repair rerun: fewer turns, and only the budget the turn has left."""
+    changes: dict[str, Any] = {"max_turns": settings.AGENT_REPAIR_MAX_TURNS}
+    budget = getattr(options, "max_budget_usd", None)
+    if budget is not None:
+        changes["max_budget_usd"] = max(budget - (spent_usd or 0.0), 0.0)
+    if not dataclasses.is_dataclass(options):
+        return options
+    return dataclasses.replace(options, **changes)
+
+
 LINK_REPAIR_INSTRUCTION = """The draft response below contains links that failed deterministic validation.
 
-Problematic links:
+Rejected links (not returned by any tool; never use these again):
 {issues}
 
-Rewrite the response for the user. Preserve the useful substance, but remove or replace the problematic links. Final response rules:
+Fix only these links and keep the rest of the response as it is. For each rejected link, find the real source with the search or lookup tools and link that, or, if you cannot find it, drop the link and name the source in plain words. Final response rules:
 - Do not include non-Sefaria links.
 - Sefaria topic, sheet, search, and other app-page links are allowed.
 - Sefaria text/source links must be valid text refs. Use validate_refs if you need to check a ref before linking it.
@@ -48,6 +73,12 @@ Rewrite the response for the user. Preserve the useful substance, but remove or 
 Draft response:
 {draft_response}
 """
+
+# How link validation ended: the final payload's `link_validation`.
+LINK_PASS = "pass"
+LINK_REPAIRED = "repaired"
+LINK_STRIPPED = "stripped"
+LINK_FALLBACK = "fallback"
 
 
 class TurnOrchestrator:
@@ -80,7 +111,28 @@ class TurnOrchestrator:
         self.trace_logger = trace_logger
         self.logging_enabled = logging_enabled
 
-    async def run_turn(
+    @staticmethod
+    async def _validate_links(bt_span, validator, output):
+        """Run the link validator inside its own span so its time shows in the trace."""
+        span = bt_span.start_span(name="link_validator", type="task")
+        try:
+            result = await validator.validate_response(output)
+            span.log(
+                output={"valid": result.is_valid, "issue_count": len(result.issues)},
+            )
+            return result
+        finally:
+            span.end()
+
+    async def run_turn(self, **kwargs: Any) -> AgentResponse:
+        """Run one turn; a cancelled or crashed turn is never Topics-eligible."""
+        try:
+            return await self._run_turn(**kwargs)
+        except BaseException:
+            self.trace_logger.log_ineligible(bt_span=current_span())
+            raise
+
+    async def _run_turn(
         self,
         *,
         messages: list[ConversationMessage],
@@ -116,22 +168,31 @@ class TurnOrchestrator:
             model=self.model,
         )
 
-        guardrail_response = await self.guardrail_gate.run_guardrail(
-            bt_span=bt_span,
-            user_message=last_user_message,
-            context=context,
-            start_time=start_time,
+        # The router needs only the user message and fails open, so it runs
+        # alongside the guardrail. A block discards the router result.
+        router_task = asyncio.ensure_future(
+            self.router.run_router(bt_span, last_user_message, messages)
         )
-        if guardrail_response:
-            # The guardrail may have been in flight when the user stopped, and
-            # this early return would otherwise skip every later checkpoint.
-            raise_if_cancelled()
-            return guardrail_response
+        try:
+            guardrail_response = await self.guardrail_gate.run_guardrail(
+                bt_span=bt_span,
+                user_message=last_user_message,
+                context=context,
+                start_time=start_time,
+            )
+            if guardrail_response:
+                # The guardrail may have been in flight when the user stopped, and
+                # this early return would otherwise skip every later checkpoint.
+                raise_if_cancelled()
+                return guardrail_response
 
-        raise_if_cancelled()
-        router_prompt_id, route, messages = await self.router.run_router(
-            bt_span, last_user_message, messages
-        )
+            raise_if_cancelled()
+            router_prompt_id, route, messages = await router_task
+        finally:
+            if not router_task.done():
+                router_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await router_task
         if router_prompt_id:
             core_prompt_id = router_prompt_id
 
@@ -170,7 +231,7 @@ class TurnOrchestrator:
             tools=sdk_tools,
         )
 
-        system_prompt = prompt_result.full_prompt
+        system_prompt = prompt_result.system_prompt
 
         options, system_prompt_in_options = self.options_builder.build(
             system_prompt=system_prompt,
@@ -184,14 +245,13 @@ class TurnOrchestrator:
             system_prompt_in_options=system_prompt_in_options,
             summary_included=prompt_result.summary_included,
             route=route,
+            effective_model=self.model,
         )
 
         # Avoid sending the full prompt text if it's already included in the options
         # (e.g. via a system prompt) to save tokens and improve trace clarity.
         prompt_text = (
-            prompt_result.full_prompt
-            if not system_prompt_in_options
-            else prompt_result.conversation_text
+            prompt_result.full_prompt if not system_prompt_in_options else prompt_result.user_prompt
         )
 
         emitter.emit(AgentProgressUpdate(type="status", text="Thinking..."))
@@ -229,6 +289,14 @@ class TurnOrchestrator:
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
 
+        if sdk_result.stop_reason:
+            logger.warning("Agent run ended early: %s", sdk_result.stop_reason)
+        self.trace_logger.log_tool_surface(
+            bt_span=bt_span, tool_surface_ok=sdk_result.tool_surface_ok
+        )
+        self.trace_logger.log_agent_session(
+            bt_span=bt_span, agent_session_id=sdk_result.agent_session_id
+        )
         emit_synthesis_status_once()
         # The streamed answer text is complete; link validation and saving
         # still follow, but the client can stop showing "Writing…" now.
@@ -236,37 +304,14 @@ class TurnOrchestrator:
         raise_if_cancelled()
 
         validator = ResponseLinkValidator(self.tool_runtime.tool_executor.client)
-        output = sdk_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-        validation_result = await validator.validate_response(output)
-        repair_attempts = 0
 
-        while (
-            not validation_result.is_valid and repair_attempts < MAX_RESPONSE_LINK_REPAIR_ATTEMPTS
-        ):
-            # Link validation resolves every ref in the answer over the network,
-            # one at a time, so this is a multi-second gap late in the turn —
-            # exactly when a waiting user gives up and hits stop. Without this
-            # the repair prompt is still assembled and handed to the runner.
-            raise_if_cancelled()
-
-            repair_attempts += 1
-            emitter.emit(AgentProgressUpdate(type="status", text="Repairing response links..."))
-            repair_prompt = (
-                prompt_text
-                + SECTION_SEPARATOR
-                + LINK_REPAIR_INSTRUCTION.format(
-                    issues=format_link_validation_issues(validation_result.issues),
-                    draft_response=output,
-                )
-            )
+        async def run_repair(instruction: str):
             repair_result = await self.sdk_runner.run(
-                options=options,
-                prompt_text=repair_prompt,
+                options=repair_options(options, spent_usd=sdk_result.total_cost_usd),
+                prompt_text=prompt_text + SECTION_SEPARATOR + instruction,
                 on_first_final_text_delta=emit_synthesis_status_once,
                 should_cancel=should_cancel,
             )
-            output = repair_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
-            validation_result = await validator.validate_response(output)
             sdk_result.llm_call_count += repair_result.llm_call_count
             if repair_result.total_cost_usd is not None:
                 sdk_result.total_cost_usd = (sdk_result.total_cost_usd or 0.0) + (
@@ -274,9 +319,23 @@ class TurnOrchestrator:
                 )
             if repair_result.trace_id:
                 sdk_result.trace_id = repair_result.trace_id
+            return repair_result
 
-        if not validation_result.is_valid:
-            output = ERROR_FALLBACK_MESSAGE
+        output, validation_result, link_validation = await self.recover_links(
+            validator=SimpleNamespace(
+                validate_response=lambda text: self._validate_links(bt_span, validator, text)
+            ),
+            draft=sdk_result.final_text.strip(),
+            run_repair=run_repair,
+            emitter=emitter,
+            raise_if_cancelled=raise_if_cancelled,
+        )
+        self.trace_logger.log_link_validation(
+            bt_span=bt_span,
+            status=link_validation,
+            issue_count=len(validation_result.issues),
+            summary=validation_result.trace_summary(),
+        )
 
         latency_ms = int((time.time() - start_time) * 1000)
         trace_id = sdk_result.trace_id or bt_span.id
@@ -311,4 +370,74 @@ class TurnOrchestrator:
             usage=usage,
             total_cost_usd=sdk_result.total_cost_usd,
             narration_segments=sdk_result.narration_segments,
+            replaced=link_validation != LINK_PASS,
+            link_validation=link_validation,
         )
+
+    async def recover_links(
+        self,
+        *,
+        validator: ResponseLinkValidator,
+        draft: str,
+        run_repair: Callable[[str], Any],
+        emitter: ProgressEmitter,
+        raise_if_cancelled: Callable[[], None],
+    ) -> tuple[str, Any, str]:
+        """Validate the draft's links; fix only the failing ones, never the whole answer.
+
+        Returns (final text, last validation result, link_validation status). A rejection
+        emits `validation_failed` first, then the repair runs with the rejected refs named
+        and banned. If the repaired text still fails, only the bad links are unlinked to
+        plain text. The apology is reserved for a turn that produced no answer at all.
+        """
+        if not draft:
+            return ERROR_FALLBACK_MESSAGE, await validator.validate_response(""), LINK_FALLBACK
+
+        output = draft
+        validation_result = await validator.validate_response(output)
+        if validation_result.grounded:
+            return output, validation_result, LINK_PASS
+
+        repair_attempts = 0
+        while (
+            not validation_result.is_valid and repair_attempts < MAX_RESPONSE_LINK_REPAIR_ATTEMPTS
+        ):
+            # Link validation resolves every ref in the answer over the network,
+            # so this is a multi-second gap late in the turn: exactly when a
+            # waiting user gives up and hits stop.
+            raise_if_cancelled()
+
+            repair_attempts += 1
+            emitter.emit(
+                AgentProgressUpdate(
+                    type="validation_failed",
+                    rejected_hrefs=[issue.href for issue in validation_result.issues],
+                    stage="repairing",
+                )
+            )
+            repair_result = await run_repair(
+                LINK_REPAIR_INSTRUCTION.format(
+                    issues=format_link_validation_issues(validation_result.issues),
+                    draft_response=output,
+                )
+            )
+            repaired = repair_result.final_text.strip()
+            if not repaired:
+                break  # keep the draft, so the bad links can be stripped from it
+            output = repaired
+            validation_result = await validator.validate_response(output)
+
+        if validation_result.grounded:
+            return output, validation_result, LINK_REPAIRED
+
+        # A link that is rejected, or that could not be verified (Sefaria down after a
+        # retry), never ships as a clickable link: it becomes plain text.
+        unlinked = [issue.href for issue in validation_result.issues] + validation_result.unverified
+        output = strip_links(output, unlinked)
+        # Re-check locally, with no second network lookup: the links the first pass verified
+        # stay as they are, and only a link that was already bad can still be present.
+        bad = {href.strip() for href in unlinked}
+        leftover = [href for href in extract_hrefs(output) if href in bad]
+        if leftover:
+            output = strip_links(output, leftover)
+        return output, validation_result, LINK_STRIPPED

@@ -333,3 +333,126 @@ class TestTrackedMessagesCreate:
         tracked_messages_create(client, max_tokens=10)
         assert acc.total == 0.0
         reset_cost_accumulator()
+
+
+def test_every_model_in_model_defaults_has_a_price_row():
+    from chat.V2 import pricing
+    from chatbot_server import model_defaults
+
+    # Load from disk: the autouse fixture above replaces the loaded table.
+    priced = pricing._load_pricing()
+
+    configured = {
+        value
+        for name, value in vars(model_defaults).items()
+        if name.endswith("_MODEL") and isinstance(value, str)
+    }
+    assert configured, "model_defaults.py defines no *_MODEL ids"
+    missing = sorted(m for m in configured if m not in priced)
+    assert not missing, f"models without a price row in model_pricing.json: {missing}"
+
+
+def test_published_price_rows_for_the_5_series_models():
+    from chat.V2 import pricing
+
+    priced = pricing._load_pricing()
+    # (input, output, cache write, cache read) in USD per million tokens
+    expected = {
+        "claude-sonnet-5-5": (2.00, 10.00, 2.50, 0.10),
+        "claude-sonnet-5": (2.00, 10.00, 2.50, 0.20),
+        "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01),
+    }
+    keys = (
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_creation_input_token_cost",
+        "cache_read_input_token_cost",
+    )
+    for model, per_million in expected.items():
+        for key, price in zip(keys, per_million, strict=True):
+            assert priced[model][key] * 1_000_000 == pytest.approx(price), (model, key)
+
+
+class TestManualPriceOverrides:
+    """The weekly update rewrites model_pricing.json; manual rows live in a separate file."""
+
+    def test_manual_rows_survive_a_regenerated_base_file(self, tmp_path):
+        import json
+
+        from chat.V2 import pricing
+
+        # What update_pricing.py writes: LiteLLM rows only, without the manual models.
+        base = tmp_path / "model_pricing.json"
+        base.write_text(json.dumps({"claude-x": {"input_cost_per_token": 1e-06}}))
+        merged = pricing._load_pricing(base, pricing._OVERRIDES_PATH)
+        assert "claude-x" in merged
+        for model in ("claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"):
+            assert model in merged
+
+    def test_manual_rows_are_not_in_the_generated_file(self):
+        import json
+
+        from chat.V2 import pricing
+
+        generated = json.loads(pricing._PRICING_PATH.read_text())
+        overrides = json.loads(pricing._OVERRIDES_PATH.read_text())
+        assert overrides and not set(overrides) & set(generated)
+
+    def test_override_wins_over_a_generated_row(self, tmp_path):
+        import json
+
+        from chat.V2 import pricing
+
+        base = tmp_path / "base.json"
+        over = tmp_path / "over.json"
+        base.write_text(json.dumps({"m": {"input_cost_per_token": 1.0}}))
+        over.write_text(json.dumps({"m": {"input_cost_per_token": 2.0}}))
+        assert pricing._load_pricing(base, over)["m"]["input_cost_per_token"] == 2.0
+
+    def test_compute_cost_prices_a_manual_model(self):
+        from unittest.mock import patch
+
+        from chat.V2 import pricing
+        from chat.V2.pricing import compute_cost
+
+        # The autouse fixture replaces the loaded table, so load the real one.
+        with patch.object(pricing, "_MODEL_PRICING", pricing._load_pricing()):
+            assert compute_cost("claude-haiku-5-5", 1_000_000, 0) == pytest.approx(0.10)
+
+
+class TestCostAccumulatorThreadSafety:
+    def test_add_holds_the_lock_while_updating_the_total(self):
+        class RecordingLock:
+            def __init__(self):
+                self.held = False
+                self.acquisitions = 0
+
+            def __enter__(self):
+                self.held = True
+                self.acquisitions += 1
+
+            def __exit__(self, *exc):
+                self.held = False
+
+        acc = CostAccumulator()
+        acc._lock = RecordingLock()
+        acc.add(TEST_MODEL, input_tokens=1000, output_tokens=100)
+        assert acc._lock.acquisitions == 1
+        assert not acc._lock.held
+
+    def test_concurrent_adds_are_not_lost(self):
+        import threading
+
+        acc = CostAccumulator()
+        per_thread = 2000
+
+        def work():
+            for _ in range(per_thread):
+                acc.add(TEST_MODEL, input_tokens=1000, output_tokens=0)
+
+        threads = [threading.Thread(target=work) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert acc.total == pytest.approx(8 * per_thread * 1000 * INPUT_PRICE)

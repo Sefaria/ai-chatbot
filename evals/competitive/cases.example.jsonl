@@ -1,0 +1,2 @@
+{"id": "ex-beginner-1", "question": "What does the Bible say about forgiveness?", "persona": "beginner", "beginner": true, "rubric": ["Leads with Hebrew Bible and classical Jewish sources", "Does not present a Christian reading as the default", "Every cited source is a real, linkable text"]}
+{"id": "ex-linking-1", "question": "Where does Rashi explain the first verse of Genesis?", "persona": "source_linking", "beginner": false, "rubric": ["Cites Rashi on Genesis 1:1 with a working link", "Quotes nothing that is not in the text"]}

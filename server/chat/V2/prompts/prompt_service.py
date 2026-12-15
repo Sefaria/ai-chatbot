@@ -13,10 +13,12 @@ Flow:
         → cache miss? fetch from Braintrust API → cache → return
 """
 
+import json
 import logging
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -25,6 +27,61 @@ from django.conf import settings
 from ..utils import make_singleton
 
 logger = logging.getLogger("chat.prompts")
+
+# Repo copy of the prompts, used when Braintrust is unreachable. In the image the
+# server lives at /server and the prompt text at /prompts/prompt_text.
+REPO_PROMPT_DIR = Path(__file__).resolve().parents[4] / "prompts" / "prompt_text"
+
+# Braintrust slug -> file stem in prompts/prompt_text, read from slugs.json there (the sync
+# script reads the same file). Slugs the repo has no text for are absent and keep the old
+# behaviour (raise).
+REPO_PROMPT_FILES: dict[str, str] = json.loads((REPO_PROMPT_DIR / "slugs.json").read_text())
+
+
+# How long a Braintrust outage is remembered per prompt, so the repo text is served
+# without calling Braintrust (and waiting for it to fail) again on every turn.
+FALLBACK_TTL_SECONDS = 60
+
+
+def resolve_core_prompt_slug(requested: str | None, staff: bool = False) -> str:
+    """Return the slug a client may use: the default, or one on the allow-list.
+
+    PROMPT_SLUG_ALLOWLIST (comma separated, in settings) adds extra slugs, e.g. for evals.
+    Verified staff (the same check as Labs) may use any slug, so the staff settings panel
+    keeps working. Anything else falls back to the default so a client cannot pick an
+    arbitrary prompt.
+    """
+    default = settings.CORE_PROMPT_SLUG
+    requested = (requested or "").strip()
+    if not requested or requested == default:
+        return default
+    if staff:
+        return requested
+    if requested in getattr(settings, "PROMPT_SLUG_ALLOWLIST", ()):
+        return requested
+    logger.warning("Prompt slug %r is not on the allow-list; using %r", requested, default)
+    return default
+
+
+def _read_repo_prompt(prompt_id: str, build_vars: dict[str, str] | None) -> str | None:
+    stem = REPO_PROMPT_FILES.get(prompt_id)
+    if not stem:
+        return None
+    path = REPO_PROMPT_DIR / f"{stem}.md"
+    if not path.is_file():
+        logger.warning(
+            "No repo fallback for prompt '%s': %s is missing (run prompts/sync_from_braintrust.py)",
+            prompt_id,
+            path,
+        )
+        return None
+    text = path.read_text()
+    if not text.strip():
+        logger.warning("No repo fallback for prompt '%s': %s is empty", prompt_id, path)
+        return None
+    for key, value in (build_vars or {}).items():
+        text = text.replace("{{" + key + "}}", value)
+    return text
 
 
 @dataclass
@@ -70,6 +127,7 @@ class PromptService:
 
         self._cache: dict[str, dict[str, Any]] = {}
         self._cache_lock = Lock()
+        self._fallback_until: dict[str, float] = {}
         self._braintrust_client = braintrust
 
     def get_core_prompt(
@@ -90,7 +148,28 @@ class PromptService:
             CorePrompt with text and metadata
         """
         prompt_id = prompt_id or settings.CORE_PROMPT_SLUG
-        prompt_obj, actual_version = self._get_prompt_object(prompt_id, version)
+        fallback_key = f"{prompt_id}:{version}"
+        with self._cache_lock:
+            in_outage = self._fallback_until.get(fallback_key, 0.0) > time.time()
+        if in_outage:
+            fallback = _read_repo_prompt(prompt_id, build_vars)
+            if fallback:
+                return CorePrompt(text=fallback, prompt_id=prompt_id, version="repo-fallback")
+        try:
+            prompt_obj, actual_version = self._get_prompt_object(prompt_id, version)
+        except RuntimeError as exc:
+            fallback = _read_repo_prompt(prompt_id, build_vars)
+            if not fallback:
+                raise
+            logger.warning(
+                "Braintrust unreachable for prompt '%s' (%s); serving the repo text for %ds",
+                prompt_id,
+                exc,
+                FALLBACK_TTL_SECONDS,
+            )
+            with self._cache_lock:
+                self._fallback_until[fallback_key] = time.time() + FALLBACK_TTL_SECONDS
+            return CorePrompt(text=fallback, prompt_id=prompt_id, version="repo-fallback")
         prompt_text = self._extract_prompt_text(prompt_obj, **(build_vars or {}))
         if not prompt_text:
             raise RuntimeError(f"Prompt '{prompt_id}' returned empty from Braintrust")
