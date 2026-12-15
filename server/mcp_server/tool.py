@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from fastmcp.exceptions import ToolError
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import get_access_token, get_http_request
 from fastmcp.tools.base import Tool, ToolResult
 from jsonschema import Draft202012Validator
 from mcp.types import TextContent, ToolAnnotations
@@ -35,6 +35,18 @@ def _text_of(content: list[dict[str, Any]]) -> str:
         block.get("text", "") if block.get("type") == "text" else json.dumps(block)
         for block in content
     )
+
+
+def request_labels() -> dict[str, str]:
+    """``client`` and ``surface`` labels for the current HTTP request, ``unknown`` without one."""
+    try:
+        request = get_http_request()
+    except RuntimeError:
+        return {"client": "unknown", "surface": "unknown"}
+    return {
+        "client": metrics.client_label(request.headers.get("user-agent")),
+        "surface": metrics.surface_label(request.url.path),
+    }
 
 
 class SefariaTool(Tool):
@@ -74,6 +86,10 @@ class SefariaTool(Tool):
         return f"Invalid arguments for {self.name}: " + "; ".join(messages)
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        with metrics.labels(metrics.tool_calls_in_flight).track_inprogress():
+            return await self._call(arguments)
+
+    async def _call(self, arguments: dict[str, Any]) -> ToolResult:
         started = time.time()
         arguments = arguments or {}
         invalid = self._argument_errors(arguments)
@@ -110,7 +126,9 @@ class SefariaTool(Tool):
     ) -> None:
         labels = metrics.labels
         labels(metrics.tool_duration_seconds, tool_name=self.name).observe(time.time() - started)
-        labels(metrics.tool_calls_total, tool_name=self.name, status=status).inc()
+        labels(
+            metrics.tool_calls_total, tool_name=self.name, status=status, **request_labels()
+        ).inc()
         if error_type is not None:
             labels(metrics.errors_total, tool_name=self.name, error_type=error_type).inc()
         if payload_bytes is not None:
