@@ -705,6 +705,23 @@ def test_claim_moves_only_this_visitors_chats(client, user_token):
 
 
 @override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
+def test_claim_leaves_a_deleted_logged_out_chat_behind(client, user_token):
+    Visitor(client).use_up(1)
+    ChatSession.objects.filter(session_id=SESSION_ID).update(is_deleted=True)
+
+    response = claim(client, user_token)
+
+    assert response.status_code == 200
+    assert response.data == {"claimedSessions": 0}
+    assert ChatSession.objects.get(session_id=SESSION_ID).user_id == anonymous_user_id(ANON_ID)
+    assert set(
+        ChatMessage.objects.filter(session_id=SESSION_ID).values_list("user_id", flat=True)
+    ) == {anonymous_user_id(ANON_ID)}
+    conversations = client.get("/api/history/conversations", {"userId": user_token})
+    assert SESSION_ID not in str(conversations.content)
+
+
+@override_settings(CHATBOT_USER_TOKEN_SECRET=SECRET)
 @pytest.mark.parametrize(
     "body",
     [
