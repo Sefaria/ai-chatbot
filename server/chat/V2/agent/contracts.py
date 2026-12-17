@@ -57,6 +57,8 @@ class MessageContext:
     sefaria_user_id: str | None = None
     encrypted_user_token: str | None = None
     turn_number: int | None = None
+    # Where on the host the question was asked (the request context's `source`), e.g. "voice"
+    source: str | None = None
 
 
 @dataclass

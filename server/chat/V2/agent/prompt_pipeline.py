@@ -37,6 +37,7 @@ def build_turn_prompt(
         core_prompt=core_prompt,
         summary_text=context.summary_text,
         page_url=context.page_url,
+        voice=context.source == "voice",
     )
     return PromptBuildResult(
         conversation_text=conversation_text,

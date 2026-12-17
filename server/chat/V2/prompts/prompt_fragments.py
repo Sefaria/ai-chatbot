@@ -44,6 +44,20 @@ PAGE_CONTEXT_SECTION = (
     "If the context is relevant, use that information in your response."
 )
 
+# The question was spoken in the widget's voice mode, and the answer is read aloud as it
+# streams. Short, so the listener quickly reaches the source and can ask to hear it.
+VOICE_MODE_SECTION = (
+    "Voice mode:\n"
+    "The user asked this out loud on a phone, and your answer is read aloud as you write it. "
+    "These rules override the response length and format rules above:\n"
+    "- Answer in at most two short sentences, about 40 words in all. No titles, headings, "
+    "lists or sign-off.\n"
+    "- Link exactly one source, in the first sentence: the single most relevant verse or short "
+    'passage (not a whole chapter or daf), as <a class="response-link" '
+    'href="https://www.sefaria.org/...">.\n'
+    "- Write nothing before your final answer: no narration of what you are about to do."
+)
+
 
 def build_prompt(
     user_message: str,
@@ -51,10 +65,11 @@ def build_prompt(
     core_prompt: str | None = None,
     summary_text: str | None = None,
     page_url: str | None = None,
+    voice: bool = False,
 ) -> tuple[str, bool]:
     """Assemble a prompt from a user message, optional system instructions, and context.
 
-    Order: core_prompt → summary → page context → user_message.
+    Order: core_prompt → summary → page context → voice mode → user_message.
     This follows Anthropic's long-context guidance: place long reference material
     (system instructions, context) first, and the query last — closest to where
     the model generates its response — to maximize instruction recall.
@@ -77,6 +92,8 @@ def build_prompt(
         summary_included = True
     if page_url:
         parts.append(PAGE_CONTEXT_SECTION.format(page_url=page_url))
+    if voice:
+        parts.append(VOICE_MODE_SECTION)
 
     parts.append(user_message)
 

@@ -9,6 +9,7 @@ no limit.
 """
 
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 from django.core.cache import cache
@@ -22,6 +23,10 @@ REMOTE_CONFIG_KEY = "feature.chatbot.anonymous_free_answers"
 CACHE_KEY = "anon_access:free_answer_limit"
 CACHE_SECONDS = 60
 REQUEST_TIMEOUT_SECONDS = 3
+# Sefarias whose logged-out visitors have no limit, whatever the remote config says. The
+# la-voice proof of concept (voice mode) runs on a feature cauldron, whose remote config
+# is shared with every other feature cauldron, so the limit can't be lifted there.
+NO_LIMIT_HOSTS = {"la-voice.cauldron.sefaria.org", "www.la-voice.cauldron.sefaria.org"}
 
 
 def get_anon_answer_limit() -> int | None:
@@ -30,6 +35,8 @@ def get_anon_answer_limit() -> int | None:
     Read from the current request's Sefaria, cached per Sefaria.
     """
     base_url = _get_default_sefaria_base_url().rstrip("/")
+    if urlsplit(base_url).hostname in NO_LIMIT_HOSTS:
+        return None
     cache_key = f"{CACHE_KEY}:{base_url}"
     cached = cache.get(cache_key)
     if cached is not None:

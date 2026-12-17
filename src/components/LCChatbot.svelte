@@ -35,6 +35,9 @@
   import TopicAppetizer from './TopicAppetizer.svelte';
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
+  import VoiceBar from './VoiceBar.svelte';
+  import { VoiceMode } from '../lib/voice/voiceMode.svelte.js';
+  import { isVoiceSupported } from '../lib/voice/speechIO.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
@@ -131,6 +134,32 @@
 
   function trackAssistantClick(featureName) {
     track('assistant_click', { feature_name: featureName });
+  }
+
+  // Voice mode (phones, browsers with speech recognition and synthesis): see lib/voice/.
+  const voiceSupported = isVoiceSupported();
+  const voice = new VoiceMode({
+    ask: askByVoice,
+    t: (key, lang, values) => get(_)(key, { locale: lang || interfaceLang, values }),
+    track: (action, params = {}) => track('assistant_voice', { action, ...params }),
+    setDraft: (text) => { inputText = text; },
+    // While the answer streams, the streaming element; once it's in, the answer's message
+    answerElement: () => (isCurrentSessionSending ? streamEl : lastAnswerElement())
+  });
+
+  $effect(() => {
+    if (loginRequired) untrack(() => voice.exit('login_required'));
+  });
+
+  function askByVoice(text) {
+    if (isCurrentSessionSending || limitReached || loginRequired) return false;
+    inputText = text;
+    handleSend({ source: 'voice' });
+    return true;
+  }
+
+  function lastAnswerElement() {
+    return [...(messageListRef?.querySelectorAll('.message.assistant .message-content') || [])].at(-1);
   }
 
   // State
@@ -836,6 +865,7 @@
         else if (opener?.isConnected) opener.focus();
       });
     }
+    voice.exit('closed');
     isOpen = false;
     showSettings = false;
     setStorage(STORAGE_KEYS.UI, { isOpen: false, mode });
@@ -944,6 +974,7 @@
   }
 
   function handleNewChat() {
+    voice.exit('new_chat');
     conversationNavigation += 1;
     conversationDrafts[sessionId] = inputText;
     const { sessionId: newSessionId } = getOrCreateSession(true, !!userId);
@@ -1232,6 +1263,7 @@
 
   async function openConversation(conversation) {
     if (!conversation?.sessionId) return;
+    voice.exit('chat_switched');
     const navigation = ++conversationNavigation;
     // Phones show the history list and the chat one at a time.
     if (isFullscreen) showHistoryPanel = false;
@@ -1490,7 +1522,7 @@
       streamingMarkdown: '', streamTextDone: false, pendingFeedback: null,
       playedStreamText: '', streamQueue: [], streamDelayMs: null, streamTimer: null,
       contentDoneReceived: false, wordRevealTimes: [], synthesizingShownAt: 0,
-      toolWaitActive: false
+      toolWaitActive: false, fromVoice: source === 'voice', answered: false
     };
     const request = activeRequests[sendingSessionId];
     delete stopErrors[sendingSessionId];
@@ -1498,7 +1530,7 @@
     // Reset auto-scroll on each new send
     resetScroll();
     // gtag drops an undefined prompts_left (logged in, or not known).
-    track('assistant_message_sent', { length: text.length, prompts_left: promptsLeft() });
+    track('assistant_message_sent', { length: text.length, prompts_left: promptsLeft(), input_method: source === 'voice' ? 'voice' : 'text' });
     // Clear input and draft
     inputText = '';
     setStorage(STORAGE_KEYS.DRAFT, { text: '' });
@@ -1697,6 +1729,7 @@
         },
         onPartial: (delta) => {
           if (request.stopping || !delta) return;
+          if (request.fromVoice) voice.answerDelta(delta.split(TOOL_WAIT_MARKER).join(''));
           queueStreamDelta(delta);
         },
         onError: (error) => {
@@ -1773,6 +1806,7 @@
       const completedMessages = [...sentMessages, ...narrationMessages, assistantMessage];
       if (sessionId === sendingSessionId) {
         messages = completedMessages;
+        request.answered = true;
         saveMessagesToStorage();
         // A streamed answer is already in view; jumping to its start would be jarring.
         if (!didStream) scrollToResponseStart();
@@ -1950,6 +1984,14 @@
             // (phones already started this in the stop handler above)
             if (!isFullscreen) await scrollToBottom();
           }
+        }
+      }
+      if (request.fromVoice) {
+        if (request.answered && sessionId === sendingSessionId) {
+          await tick();
+          voice.answerReady(lastAnswerElement());
+        } else {
+          voice.answerFailed();
         }
       }
     }
@@ -2993,6 +3035,8 @@
         <div class="login-prompt" data-testid="la-login-prompt" use:hostSlot={'signup-options'}>
           <p class="login-prompt-text">{$_('assistant.anon.limit_reached')}</p>
         </div>
+      {:else if voice.active}
+        <VoiceBar {voice} />
       {:else}
         <footer class="lc-chatbot-input">
           <textarea
@@ -3015,6 +3059,21 @@
                 <img src={stopIcon} alt="" width="18" height="18" />
               </button>
             </Tooltip>
+          {:else if voiceSupported && isFullscreen && !inputText.trim() && !limitReached}
+          <button
+            type="button"
+            class="send-btn voice-btn"
+            onclick={() => voice.enter({ lang: interfaceLang === 'he' ? 'he' : 'en' })}
+            disabled={isCurrentSessionSending}
+            aria-label={$_('assistant.voice.start')}
+            data-feature-name="voice_mode"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+              <path d="M5 10a7 7 0 0 0 14 0"></path>
+              <line x1="12" y1="17" x2="12" y2="22"></line>
+            </svg>
+          </button>
           {:else}
           <button
             class="send-btn"
@@ -3388,6 +3447,13 @@
 
   .mode-fullscreen .message-content :global(:is(.response-title, .response-generic, .response-section, .response-list, .response-link)) {
     line-height: 1.4;
+  }
+
+  /* Voice mode: the block being read aloud */
+  .message-content :global(.lc-voice-reading) {
+    background: color-mix(in srgb, var(--action-primary, #18345D) 10%, transparent);
+    border-radius: 4px;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--action-primary, #18345D) 10%, transparent);
   }
 
   .mode-fullscreen .message.assistant .message-content :global(li) {
