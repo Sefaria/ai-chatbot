@@ -3,9 +3,7 @@
 <script>
   import { designSystemCss, fetchPreviewCss } from '../lib/designSystem.js';
   import { waitForTurn } from '../lib/turnOutcome.js';
-  import { hideProfileUsed, isProfileUsedLine, chatIsPersonalized as hasPersonalizedAnswer } from '../lib/profileUsed.js';
   import { settingsHref } from '../lib/settingsLink.js';
-  import { resyncPlayback } from '../lib/playbackSync.js';
   import { withStoppedTurns } from '../lib/stoppedTurns.js';
   import stopIcon from '../assets/stop-square.svg';
   import { getStorage, setStorage, removeStorage, STORAGE_KEYS } from '../lib/storage.js';
@@ -385,7 +383,7 @@
   // Manage closes it for good. Left alone, it stays up and comes back with the first personalized answer of the
   // next chat. Kept in this browser for now (an account setting later).
   let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
-  let chatIsPersonalized = $derived(hasPersonalizedAnswer(messages));
+  let chatIsPersonalized = $derived(messages.some((m) => m.role === 'assistant' && m.personalizationNotice === true));
   let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed && !loginRequired);
   // The toast floats over the list's bottom padding, which grows when it mounts. A reader at the
   // end of the answer stays there (measured before the DOM changes, scrolled after).
@@ -1334,7 +1332,6 @@
       appetizerData: item.appetizerData || null,
       // Shown with the answer when it was given; the server keeps both on the answer.
       personalizationNotice: item.personalizationNotice === true,
-      profileUsed: typeof item.profileUsed === 'string' ? item.profileUsed : null,
       locationRef: item.locationRef || (item.role === 'user' ? await pageUrlToLocationRef(item.pageUrl) : null),
       noEntryAnimation: true
     }))));
@@ -1624,9 +1621,7 @@
       streamingMarkdown: '', streamTextDone: false, pendingFeedback: null,
       playedStreamText: '', streamQueue: [], streamDelayMs: null, streamTimer: null,
       contentDoneReceived: false, wordRevealTimes: [], synthesizingShownAt: 0,
-      toolWaitActive: false,
-      // The raw streamed text and the part of it handed to playback (see hideProfileUsed).
-      rawStreamText: '', shownStreamText: ''
+      toolWaitActive: false
     };
     const request = activeRequests[sendingSessionId];
     request.compare = showPlainResponse && !!userId;
@@ -1837,23 +1832,7 @@
         },
         onPartial: (delta) => {
           if (request.stopping || !delta) return;
-          // Never let the `<profile_used>` tag (or a start of it) reach the screen. The visible text
-          // can shrink or change at its end, so playback follows it: text handed over before and no
-          // longer visible is taken back from the queue, or from what was already played.
-          request.rawStreamText += delta;
-          const visible = hideProfileUsed(request.rawStreamText);
-          const sync = resyncPlayback(request.shownStreamText, request.streamQueue, visible);
-          request.streamQueue = sync.queue;
-          request.shownStreamText = visible;
-          if (sync.played !== null) {
-            request.playedStreamText = sync.played.split(TOOL_WAIT_MARKER).join('');
-            if (request.streamingMarkdown.length > request.playedStreamText.length) {
-              request.streamingMarkdown = '';
-              showCompleteWords();
-              if (sessionId === sendingSessionId) streamingMarkdown = request.streamingMarkdown;
-            }
-          }
-          if (sync.fresh) queueStreamDelta(sync.fresh);
+          queueStreamDelta(delta);
         },
         onError: (error) => {
           console.error('[lc-chatbot] Stream error:', error);
@@ -1917,7 +1896,6 @@
         status: 'sent',
         compareKey: request.compare ? request.messageId : undefined,
         personalizationNotice: response.personalizationNotice === true,
-        profileUsed: typeof response.profileUsed === 'string' ? response.profileUsed : null,
         traceId: response.traceId || null,
         toolCalls: response.toolCalls,
         stats: response.stats,
@@ -3036,10 +3014,6 @@
             <div class="message-content">
               {@html renderMarkdown(content)}
             </div>
-            {#if isProfileUsedLine(feedbackProps?.profileUsed)}
-              <p class="profile-used" data-testid="profile-used">{feedbackProps.profileUsed}</p>
-            <a class="profile-used-edit" href={settingsHref('profile')}>{$_('assistant.personalization.edit')}</a>
-            {/if}
             {#if feedbackProps?.status === STATUS_FAILED || (showFeedback && feedbackProps)}
               <div class="message-meta">
                 {#if feedbackProps?.status === STATUS_FAILED}
@@ -5272,19 +5246,6 @@
   .settings-reset:disabled {
     opacity: 0.6;
     cursor: not-allowed;
-  }
-
-  /* Personalization: the notice under an answer and the two-column answer */
-  .profile-used {
-    margin: 8px 0 0;
-    font-size: var(--lc-font-size-sm);
-    color: #1a7f37;
-  }
-
-  .profile-used-edit {
-    display: inline-block;
-    margin-top: 2px;
-    font-size: var(--lc-font-size-sm);
   }
 
   /* Personalization toast: a white card resting on the text box. Tokens from @sefaria/design-system;
