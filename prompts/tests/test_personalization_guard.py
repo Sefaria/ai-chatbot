@@ -283,3 +283,30 @@ def test_run_guard_refuses_without_pushing(tmp_path, monkeypatch, two_prompts):
         personalization.run_guard()
     assert exc.value.code == 1
     assert created(bt) == 0
+
+
+def test_history_follows_a_renamed_chapter(tmp_path, monkeypatch, two_prompts):
+    """A live text that the repo had under the file's old name is known, not a Braintrust edit."""
+    body = "".join(f"line {i}\n" for i in range(20))
+    chapters = make_repo(tmp_path, [{"old_name": body}])
+    git(chapters, "mv", "old_name.md", "alpha.md")
+    git(chapters, "commit", "-q", "-m", "rename")
+    write_working(chapters, {"alpha": body + "new last line\n", "beta": "b"})
+    git(chapters, "commit", "-aqm", "edit")
+    bt = bt_with({SLUG_A: live(body)})
+    use(monkeypatch, chapters, bt)
+    assert personalization.committed_versions("alpha") == [
+        body + "new last line\n",
+        body,
+        body,
+    ]
+    assert personalization.guard_problems(bt) == []
+
+
+def test_history_reads_hebrew_text_whatever_the_locale(
+    tmp_path, monkeypatch, two_prompts
+):
+    monkeypatch.setenv("LC_ALL", "C")
+    chapters = make_repo(tmp_path, [{"alpha": "שלום"}])
+    use(monkeypatch, chapters, bt_with({}))
+    assert personalization.committed_versions("alpha") == ["שלום"]

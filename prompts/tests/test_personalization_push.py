@@ -1,9 +1,7 @@
-import sys
 from unittest.mock import MagicMock
 
-import pytest
-
 import personalization
+import pytest
 
 EXPECTED = {
     "personalization_answer": "la-p13n-personalization-answer",
@@ -24,7 +22,9 @@ def test_prod_env_uses_live_slugs_and_file_text():
     assert [b[0] for b in built] == list(EXPECTED.values())
     for (stem, _, _, _), (_, name, _, text) in zip(personalization.PROMPTS, built):
         assert not name.startswith("[test] ")
-        assert text == (personalization.CHAPTERS_DIR / f"{stem}.md").read_text(encoding="utf-8")
+        assert text == (personalization.CHAPTERS_DIR / f"{stem}.md").read_text(
+            encoding="utf-8"
+        )
 
 
 def test_suffix_rule():
@@ -56,7 +56,9 @@ def test_push_replaces_and_publishes_once(monkeypatch):
     calls = project.prompts.create.call_args_list
     assert len(calls) == len(EXPECTED)
     assert all(c.kwargs["if_exists"] == "replace" for c in calls)
-    assert [c.kwargs["slug"] for c in calls] == [f"{s}-me-test" for s in EXPECTED.values()]
+    assert [c.kwargs["slug"] for c in calls] == [
+        f"{s}-me-test" for s in EXPECTED.values()
+    ]
     assert project.add_prompt.call_count == len(EXPECTED)
     project.publish.assert_called_once()
 
@@ -64,7 +66,10 @@ def test_push_replaces_and_publishes_once(monkeypatch):
 def test_only_filters_to_named_slugs():
     only = personalization.parse_only("la-p13n-profile-update, la-p13n-profile-alter")
     built = personalization.build_prompts({"PROMPT_SLUG_OVERRIDE": "me-test"}, only)
-    assert [b[0] for b in built] == ["la-p13n-profile-update-me-test", "la-p13n-profile-alter-me-test"]
+    assert [b[0] for b in built] == [
+        "la-p13n-profile-update-me-test",
+        "la-p13n-profile-alter-me-test",
+    ]
 
 
 def test_only_push_creates_just_those_prompts(monkeypatch):

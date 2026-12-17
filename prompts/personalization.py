@@ -161,7 +161,11 @@ def load_live(bt, slug):
 
 def git(*args):
     return subprocess.run(
-        ["git", *args], cwd=CHAPTERS_DIR, capture_output=True, text=True, check=True
+        ["git", "-c", "core.quotePath=false", *args],
+        cwd=CHAPTERS_DIR,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
 
 
@@ -177,14 +181,25 @@ def require_full_history():
 
 
 def committed_versions(stem):
-    """Every committed text of the chapter file, from git history."""
+    """Every committed text of the chapter file, from git history, under each name it had."""
     try:
-        shas = git("log", "--follow", "--format=%H", "--", f"{stem}.md").split()
-        return [git("show", f"{sha}:./{stem}.md") for sha in shas]
-    except subprocess.CalledProcessError as err:
-        raise GuardError(
-            f"git failed reading history of {stem}.md: {err.stderr.strip()}"
+        log = git(
+            "log",
+            "--follow",
+            "--diff-filter=d",
+            "--name-only",
+            "--format=%x00%H",
+            "--",
+            f"{stem}.md",
         )
+        versions = []
+        for entry in log.split("\0")[1:]:
+            sha, path = [line for line in entry.splitlines() if line]
+            versions.append(git("show", f"{sha}:{path}"))
+        return versions
+    except (subprocess.CalledProcessError, ValueError) as err:
+        detail = getattr(err, "stderr", None) or str(err)
+        raise GuardError(f"git failed reading history of {stem}.md: {detail.strip()}")
 
 
 def guard_problems(bt, only=None):
