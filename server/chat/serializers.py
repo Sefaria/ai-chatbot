@@ -3,7 +3,6 @@ Serializers for chat API.
 """
 
 import json
-import re
 
 from rest_framework import serializers
 
@@ -195,14 +194,6 @@ class ChatResponseSerializer(serializers.Serializer):
     markdown = serializers.CharField()
 
 
-# A `<profile_used>` pair that ends an older answer's text (the line went to its own field then).
-# Only a whole pair at the very end goes, as the old splitter took it; text in the middle stays.
-STORED_PROFILE_USED = re.compile(
-    r"<\s*profile_used\s*>((?:(?!<\s*/?\s*profile_used\s*>).)*)<\s*/\s*profile_used\s*>\s*\Z",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
 class HistoryMessageSerializer(serializers.ModelSerializer):
     """Message format for history endpoint."""
 
@@ -243,10 +234,6 @@ class HistoryMessageSerializer(serializers.ModelSerializer):
         # The personalization notice an answer was shown with, under the same key as the live
         # answer's payload, only when the answer had it; lab only.
         data = super().to_representation(instance)
-        if instance.role == "assistant":
-            data["content"] = (
-                STORED_PROFILE_USED.sub("", data["content"]).rstrip() or data["content"]
-            )
         if personalization_gate.lab_enabled() and instance.personalization_shown():
             data["personalizationNotice"] = True
         return data

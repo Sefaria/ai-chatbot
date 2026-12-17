@@ -1330,7 +1330,7 @@
       traceId: null,
       toolCalls: item.toolCalls || null,
       appetizerData: item.appetizerData || null,
-      // Shown with the answer when it was given; the server keeps both on the answer.
+      // Shown with the answer when it was given; history keeps the notice flag on the answer.
       personalizationNotice: item.personalizationNotice === true,
       locationRef: item.locationRef || (item.role === 'user' ? await pageUrlToLocationRef(item.pageUrl) : null),
       noEntryAnimation: true
