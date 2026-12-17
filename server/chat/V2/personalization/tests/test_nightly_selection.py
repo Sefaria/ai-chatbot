@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.utils import timezone
 
 from chat.models import ProfileWriterRun
@@ -107,9 +108,101 @@ def test_disabled_users_are_not_due(llm, settings):
     assert not due()
 
 
-def test_old_prompts_still_make_a_never_run_user_due(llm):
+def test_old_prompts_do_not_make_a_never_run_user_due(llm):
     add_prompt(USER, "an old question", at=ago(days=90))
+    assert not due()
+
+
+def test_recent_prompts_make_a_never_run_user_due(llm):
+    add_prompt(USER, "a question", at=ago(days=3))
     assert due()
+
+
+def test_the_active_window_is_configurable(llm, monkeypatch):
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ACTIVE_DAYS", "2")
+    add_prompt(USER, "a question", at=ago(days=3))
+    assert not due()
+
+
+def mark(user, at):
+    store.set_enabled(user, "profile", True)
+    store.mark_run(user, at)
+
+
+def test_profile_runs_come_first_then_new_users_most_recent_first(llm):
+    mark("run-new", ago(days=1))
+    mark("run-old", ago(days=3))
+    add_prompt("run-new", "later", at=ago(hours=1))
+    add_prompt("run-old", "later", at=ago(hours=1))
+    add_prompt("new-a", "a question", at=ago(days=5))
+    same_time = ago(hours=2)  # equal activity: user id order decides
+    add_prompt("new-b", "a question", at=same_time)
+    add_prompt("new-c", "a question", at=same_time)
+    add_prompt("anon:someone", "a question", at=ago(hours=1))
+    order = store.nightly_candidates(timezone.now(), 30)
+    # oldest run first; new users by activity, equal activity by user id; anon left out
+    assert order == ["run-old", "run-new", "new-b", "new-c", "new-a"]
+
+
+def test_dry_run_reports_the_order_and_runs_nothing(llm):
+    add_prompt(USER, "a question", at=ago(hours=5))
+    assert "dream dry run: 1 user(s) due of 1 candidate(s)" in command(
+        "personalization_dream", "--dry-run"
+    )
+    assert llm.calls == []
+
+
+def test_a_full_nightly_pool_stops_before_any_model_call(llm, monkeypatch):
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_PER_DAY", "0")
+    add_prompt(USER, "a question", at=ago(hours=5))
+    out = command("personalization_dream")
+    assert "dream: 0 user(s) run (none)" in out and "stopped=pool" in out
+    assert "due=0 unserved=1 not_screened=1" in out  # unserved counts candidates not reached
+    assert llm.calls == []
+
+
+def test_the_pool_running_out_mid_night_reports_the_rest_unserved(llm, monkeypatch):
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_PER_DAY", "1")
+    add_prompt("first-user", "a question", at=ago(hours=5))
+    add_prompt("second-user", "a question", at=ago(hours=5))
+    out = command("personalization_dream")
+    assert "dream: 1 user(s) run" in out and "stopped=pool" in out
+    assert "due=1 unserved=1 not_screened=1" in out
+    assert len(llm.calls) == 1
+
+
+def test_the_time_budget_stops_the_night_before_any_user(llm, monkeypatch):
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_MAX_MINUTES", "0")
+    add_prompt(USER, "a question", at=ago(hours=5))
+    out = command("personalization_dream")
+    assert "stopped=time" in out and "not_screened=1" in out
+    assert llm.calls == []
+
+
+def test_one_users_unexpected_error_does_not_end_the_night(llm, monkeypatch):
+    real = profile_job.run_profile_job
+
+    def boom_for_one(user_id, trigger, **kw):
+        if user_id == "boom":
+            raise RuntimeError("store down")
+        return real(user_id, trigger, **kw)
+
+    monkeypatch.setattr(profile_job, "run_profile_job", boom_for_one)
+    add_prompt("boom", "a question", at=ago(hours=5))
+    add_prompt(USER, "a question", at=ago(hours=5))
+    out = command("personalization_dream")
+    assert "exception=1" in out
+    assert len(llm.calls) == 1
+
+
+def test_the_command_fails_when_every_attempted_user_failed(llm, monkeypatch):
+    def always_boom(user_id, trigger, **kw):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(profile_job, "run_profile_job", always_boom)
+    add_prompt(USER, "a question", at=ago(hours=5))
+    with pytest.raises(CommandError):
+        call_command("personalization_dream", stdout=io.StringIO(), stderr=io.StringIO())
 
 
 def test_run_now_runs_the_job_whether_or_not_the_user_is_due(llm):
