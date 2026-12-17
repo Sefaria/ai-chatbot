@@ -39,6 +39,17 @@ def take_quota(scope: str, key: str, window_start, limit_: int) -> bool:
     return True
 
 
+def nightly_pool_left(now) -> int:
+    """Runs left in today's nightly pool, read without counting anything. The nightly loop checks
+    it before each user, so a run is never started on a full pool (no model or Jev call)."""
+    from chat.models import LabQuota
+
+    day = now.replace(minute=0, second=0, microsecond=0, hour=0)
+    row = LabQuota.objects.filter(scope="job", key=NIGHTLY_KEY, window_start=day).first()
+    used = row.count if row else 0
+    return limit("PERSONALIZATION_NIGHTLY_PER_DAY", JOB_PER_DAY_DEFAULT) - used
+
+
 def take_quotas(scope: str, checks) -> bool:
     """All (key, window_start, limit) checks pass or none counts. One short transaction."""
     with transaction.atomic():

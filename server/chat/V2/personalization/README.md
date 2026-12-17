@@ -16,3 +16,17 @@ are used in answers and managed from Sefaria's Settings. Everything sits behind 
 
 Prompt chapters live in `chat/V2/prompts/chapters/` and load through `load_chapter(name)`.
 The anonymized real-data loader (for writer evidence) is under `tests/support/`.
+
+## Nightly update (`manage.py personalization_dream`)
+
+Runs the Profile job once per due user, in this order: users with a Profile run before (oldest run
+first), then never-run users active in the last `PERSONALIZATION_NIGHTLY_ACTIVE_DAYS` days (default
+30; so the first night is not the whole history), most recently active first, ties by user id.
+Logged-out (`anon:`) ids are never served. Each user is screened just before their run.
+
+It draws on the nightly pool (`PERSONALIZATION_NIGHTLY_PER_DAY`, default 300), checked before each
+user so a full pool costs no model call. It stops when the pool is empty or after
+`PERSONALIZATION_NIGHTLY_MAX_MINUTES` (default 240). A user's unexpected error is counted as
+`exception` and the night goes on. The last line gives `due`, `unserved` (due users not run, plus
+candidates not reached, which may not be due) and `not_screened`. The command exits non-zero only
+when every attempted user failed. `--dry-run` prints the same counts and runs no model.
