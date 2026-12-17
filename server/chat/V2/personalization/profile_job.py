@@ -4,8 +4,9 @@ One function, `run_profile_job`, serves every trigger. Rules kept in code:
 
 - one job at a time per user (the lock); a busy lock skips the run, the next trigger picks it up
 - the rule-based sensitive screen and the Jev sensitive gate run before anything reaches the model
-- the model's JSON is validated (`update_io`); an invalid reply is retried once, then the current
-  Profile is kept unchanged
+- the model's JSON is validated (`update_io`); an invalid reply is retried once with a correction,
+  then the current Profile is kept unchanged. A Profile still over the word limit after that is
+  trimmed in code (whole inferred sections only); one that still does not fit keeps the current one
 - core headings, support dates and origins are set from code: `user` beats `stated` beats
   `inferred`, and a stored `user` section survives without prompt support
 - the never-store check runs per section and drops only the offending sections
@@ -30,7 +31,7 @@ from chat.V2.prompts.chapters import chapter_source, load_chapter
 
 from . import jev_questions as q
 from . import quota
-from .checks import check_profile, normalize_heading
+from .checks import MAX_WORDS, check_profile, normalize_heading, word_count
 from .core_slots import CORE_KEYS
 from .jev import JevClient
 from .jev_gate import ask_gate
@@ -50,6 +51,7 @@ from .update_io import (
     ORIGINS,
     UpdateOutputError,
     build_update_input,
+    correction_block,
     support_dates,
     validate_update_output,
 )
@@ -57,13 +59,14 @@ from .update_io import (
 logger = logging.getLogger(__name__)
 
 UPDATE_CHAPTER = "profile_update"
-UPDATE_MAX_TOKENS = 1500
+UPDATE_MAX_TOKENS = 3000  # 12 sections under 150 words fit well under this; a cut reply is not JSON
 STALE_DAYS = 60  # the window of the retiring dream command
 REVISION_MOVED = "revision_moved"
 PROFILE_OFF = "profile_off"
 # Run reasons of the single update path (fixed codes).
 VALID_EMPTY = "valid_empty"
 RETRY_SUCCEEDED = "retry_succeeded"
+TRIMMED_TO_FIT = "trimmed_to_fit"
 VALIDATION_FAILED_KEPT_CURRENT = "validation_failed_kept_current"
 NEVER_STORE_REJECTED = "never_store_rejected"
 NO_PROMPTS = "no_prompts"
@@ -156,6 +159,7 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
 
     _take_quota(ctx.user_id, now)
     returned, retried = _ask_model(ctx, llm, text, len(prompts))
+    returned, trimmed = _fit(existing, returned, prompts)
     ctx.sections = [_section_summary(s["key"], s["origin"], len(s["support"])) for s in returned]
     final = _assemble(existing, returned, prompts)
     final, failed = _screen_sections(final, existing, llm)  # model calls: outside a transaction
@@ -165,6 +169,8 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
         if not returned
         else NEVER_STORE_REJECTED
         if failed
+        else TRIMMED_TO_FIT
+        if trimmed
         else RETRY_SUCCEEDED
         if retried
         else None
@@ -239,16 +245,50 @@ def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) ->
 
 
 def _ask_model(ctx: _Ctx, llm: LLMClient, user: str, n_prompts: int) -> tuple[list[dict], bool]:
-    """The validated sections and whether the retry was needed. A second invalid reply fails the
-    run, which keeps the current Profile."""
+    """The validated sections and whether a retry was needed. The retry adds a correction block to
+    the same input. A reply still too long comes back with its sections, for `_fit` to trim. A
+    second invalid reply fails the run, which keeps the current Profile."""
     system = load_chapter(UPDATE_CHAPTER)
-    for attempt in range(2):
-        raw = _call(ctx, llm, system, user, UPDATE_MAX_TOKENS)
-        try:
-            return validate_update_output(raw, n_prompts), attempt == 1
-        except UpdateOutputError as exc:
-            error = exc
-    raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, error.reason)
+    first = _call(ctx, llm, system, user, UPDATE_MAX_TOKENS)
+    try:
+        return validate_update_output(first, n_prompts), False
+    except UpdateOutputError as exc:
+        error = exc
+    retry = _call(
+        ctx, llm, system, f"{user}\n\n{correction_block(error, first)}", UPDATE_MAX_TOKENS
+    )
+    try:
+        return validate_update_output(retry, n_prompts), True
+    except UpdateOutputError as exc:
+        if exc.reason == "too_long":
+            return exc.sections, True
+        raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, exc.reason) from None
+
+
+def _fit(
+    existing: list[SectionData], returned: list[dict], prompts: list[PromptRow]
+) -> tuple[list[dict], bool]:
+    """Drop whole inferred sections from the model's output until the Profile that would be saved
+    (stored `user` sections included) is under the word limit. Inferred dynamic sections go first,
+    then inferred core ones, least supported first. `stated` and `user` sections are never
+    dropped; a Profile that still does not fit fails the run, as a rejected reply does."""
+    kept = list(returned)
+    trimmed = False
+    while word_count(_assemble(existing, kept, prompts)) >= MAX_WORDS:
+        droppable = [r for r in kept if r["origin"] == "inferred" and not _held(existing, r)]
+        # never trim to an empty reply: that would read as "remove every non-user section"
+        if not droppable or len(kept) == 1:
+            raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, "too_long")
+        kept.remove(min(droppable, key=lambda r: (r["key"] is not None, len(r["support"]))))
+        trimmed = True
+    return kept, trimmed
+
+
+def _held(existing: list[SectionData], r: dict) -> bool:
+    """True when a stored `stated` or `user` section fills r's slot: `_assemble` keeps that stored
+    body, so dropping the model's inferred echo of it would delete the stored section."""
+    slot = _slot(r["key"], r["heading"])
+    return any(_slot(s.key, s.heading) == slot and s.origin != "inferred" for s in existing)
 
 
 def _slot(key: str | None, heading: str) -> tuple:

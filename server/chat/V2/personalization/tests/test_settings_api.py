@@ -676,6 +676,7 @@ def test_every_reason_code_the_job_and_the_edit_write_is_allowed():
     written |= {
         profile_job.VALID_EMPTY,
         profile_job.RETRY_SUCCEEDED,
+        profile_job.TRIMMED_TO_FIT,
         profile_job.VALIDATION_FAILED_KEPT_CURRENT,
         profile_job.NEVER_STORE_REJECTED,
         profile_job.NO_PROMPTS,
