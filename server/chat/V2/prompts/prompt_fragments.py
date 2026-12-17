@@ -61,13 +61,13 @@ PAGE_CONTEXT_SECTION = (
 
 _REPLY_LANGUAGE_EXCEPTION = (
     " The PROFILE never changes this. Only the INSTRUCTIONS or an outright request in the "
-    "conversation for another language does."
+    "conversation does, such as asking for a translation or an answer in another language."
 )
 # message script (personalization.signals.message_script) -> the note
 REPLY_LANGUAGE_NOTES = {
     "he": "REPLY LANGUAGE: the user's latest message is in Hebrew. Reply in Hebrew."
     + _REPLY_LANGUAGE_EXCEPTION,
-    "latin": "REPLY LANGUAGE: the user's latest message is not in Hebrew. Reply in the language that "
+    "other": "REPLY LANGUAGE: the user's latest message is not in Hebrew. Reply in the language that "
     "message is written in, not in Hebrew; quoted sources may stay in Hebrew."
     + _REPLY_LANGUAGE_EXCEPTION,
 }

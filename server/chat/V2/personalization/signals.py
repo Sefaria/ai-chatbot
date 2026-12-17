@@ -33,17 +33,21 @@ def detect_language(text: str) -> str | None:
     return "mixed"
 
 
-_QUOTED = re.compile(r"\"[^\"\n]{3,}\"|“[^”\n]{3,}”|«[^»\n]{3,}»")
+_QUOTED = re.compile(r"\"[^\"\n]{3,}\"|“[^”\n]{3,}”|«[^»\n]{3,}»|(?<!\w)'[^'\n]{3,}'(?!\w)")
 
 
 def message_script(text: str) -> str | None:
-    """'he' or 'latin': the script one message is written in, leaving out quoted passages (a Hebrew
-    verse quoted in an English question). None when it stays unclear. Latin covers every language in
-    Latin letters, so it never means "English"."""
-    # A quote mark inside a Hebrew abbreviation (רש"י) is not a quotation: it has no space before it.
+    """'he' or 'other': whether one message is written in Hebrew, by the majority of its letters
+    outside quoted passages (a Hebrew verse quoted in an English question). 'other' is every other
+    language, so it never means "English". None when the message has no letters."""
+    # A quote mark inside a Hebrew abbreviation (רש"י) is not a quotation.
     unquoted = re.sub(r'(?<=[֐-׿])"(?=[֐-׿])', "", text)
-    language = detect_language(_QUOTED.sub(" ", unquoted)) or detect_language(unquoted)
-    return {"he": "he", "en": "latin"}.get(language or "")
+    for part in (_QUOTED.sub(" ", unquoted), unquoted):
+        letters = sum(c.isalpha() for c in part)
+        if letters:
+            hebrew = len(re.findall(r"[א-ת]", part))
+            return "he" if hebrew * 2 > letters else "other"
+    return None
 
 
 def session_language(texts: list[str]) -> str | None:
