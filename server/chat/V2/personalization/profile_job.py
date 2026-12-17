@@ -154,7 +154,7 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
     if not prompts:
         return _finish(ctx, "no_change", NO_PROMPTS)
 
-    _take_quota(ctx.user_id, now)
+    _take_quota(ctx.user_id, ctx.trigger, now)
     returned, retried = _ask_model(ctx, llm, text, len(prompts))
     ctx.sections = [_section_summary(s["key"], s["origin"], len(s["support"])) for s in returned]
     final = _assemble(existing, returned, prompts)
@@ -203,12 +203,20 @@ def _jev_screen(ctx: _Ctx, rows: list[PromptRow], jev: JevClient | None) -> list
     return [p for i, p in enumerate(rows) if i not in dropped]
 
 
-def _take_quota(user_id: str, now: datetime) -> None:
+def _take_quota(user_id: str, trigger: str, now: datetime) -> None:
     hour = now.replace(minute=0, second=0, microsecond=0)
     day = hour.replace(hour=0)
-    allowed = quota.take_quotas(
-        "job",
-        [
+    if trigger == "nightly":
+        # One run per user per night: only the nightly pool applies (see `quota.NIGHTLY_KEY`).
+        checks = [
+            (
+                quota.NIGHTLY_KEY,
+                day,
+                quota.limit("PERSONALIZATION_NIGHTLY_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
+            )
+        ]
+    else:
+        checks = [
             (
                 user_id,
                 hour,
@@ -219,9 +227,8 @@ def _take_quota(user_id: str, now: datetime) -> None:
                 day,
                 quota.limit("PERSONALIZATION_JOB_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
             ),
-        ],
-    )
-    if not allowed:
+        ]
+    if not quota.take_quotas("job", checks):
         raise _Fail("quota", "over_limit")
 
 
