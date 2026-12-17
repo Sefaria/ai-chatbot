@@ -33,6 +33,19 @@ def detect_language(text: str) -> str | None:
     return "mixed"
 
 
+_QUOTED = re.compile(r"\"[^\"\n]{3,}\"|“[^”\n]{3,}”|«[^»\n]{3,}»")
+
+
+def message_script(text: str) -> str | None:
+    """'he' or 'latin': the script one message is written in, leaving out quoted passages (a Hebrew
+    verse quoted in an English question). None when it stays unclear. Latin covers every language in
+    Latin letters, so it never means "English"."""
+    # A quote mark inside a Hebrew abbreviation (רש"י) is not a quotation: it has no space before it.
+    unquoted = re.sub(r'(?<=[֐-׿])"(?=[֐-׿])', "", text)
+    language = detect_language(_QUOTED.sub(" ", unquoted)) or detect_language(unquoted)
+    return {"he": "he", "en": "latin"}.get(language or "")
+
+
 def session_language(texts: list[str]) -> str | None:
     """Majority language over a session's prompts; a tie is 'mixed'."""
     counts = Counter(lang for lang in map(detect_language, texts) if lang)
