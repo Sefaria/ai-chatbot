@@ -5,8 +5,8 @@ are used in answers and managed from Sefaria's Settings. Everything sits behind 
 admits a signed-in (non-`anon:`) user id on one of two paths:
 
 - **Production switch** `PERSONALIZATION_ENABLED=true`: every signed-in user, in any environment,
-  production included. Turned off, it is the kill switch: the settings endpoint is 404 and answers
-  are unpersonalized.
+  production included. Turned off in production, it is the kill switch: the settings endpoint is 404
+  and answers are unpersonalized (on a lab host with the override flags set, the lab path stays up).
 - **Lab path** `PERSONALIZATION_OVERRIDE_ENABLED=true` with `PERSONALIZATION_OVERRIDE_ALLOW_ALL=true`
   and a non-production `ENVIRONMENT`. This is the only path that shows the lab controls.
 
@@ -26,6 +26,10 @@ beta, and when `ENVIRONMENT` is unset, whatever the other flags say.
 | `PERSONALIZATION_EVERY_MESSAGE` | off | not set until the release decision | Queues the Profile job after every successful reply, for every signed-in user, in any environment. |
 | `PERSONALIZATION_LIVE_TRIGGERS` | off | off | The live triggers (first message of a new chat, idle sweep). Off: the nightly run and Run Now build the Profile. |
 | `ENVIRONMENT` | unset | `prod` | Deployment name. Unset or a production value refuses the lab controls. |
+
+Profile jobs are capped by `PERSONALIZATION_JOB_PER_HOUR` (10 per user, `quota.py`) and
+`PERSONALIZATION_JOB_PER_DAY` (300 for the whole site; a run over the cap ends `over_limit`). With
+`PERSONALIZATION_EVERY_MESSAGE` on for all users, raise the daily cap first.
 
 Both switches are read at call time. A chat turn never fails or waits for any of this: queueing is
 asynchronous and a failure gives an unpersonalized answer.

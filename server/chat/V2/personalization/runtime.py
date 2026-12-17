@@ -193,7 +193,7 @@ def _drain(user_id: str) -> None:
 def queue_job(user_id: str, trigger: str) -> None:
     """Queue a Profile job on a small background pool (2 workers). One user's jobs run one at a
     time, in the order queued. Never blocks the reply and never raises. While
-    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch) is queued.
+    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch, or `PERSONALIZATION_EVERY_MESSAGE`) is queued.
     A job reads all of the user's prompts, so a trigger already waiting for this user (not the one
     running) absorbs the new one: one more run still follows the running one."""
     global _pending
