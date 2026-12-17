@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import Exists, F, Max, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from chat.models import (
@@ -445,6 +445,7 @@ def users_to_screen() -> list[str]:
     prompted = (
         ChatMessage.objects.filter(role=ChatMessage.Role.USER)
         .exclude(user_id="")
+        .exclude(user_id__startswith="anon:")
         .annotate(mark=Subquery(last_run))
         .filter(Q(mark__isnull=True) | Q(server_timestamp__gt=F("mark")))
         .order_by()
@@ -460,3 +461,43 @@ def users_to_screen() -> list[str]:
         user_id__in=candidates, profile_enabled=False
     ).values_list("user_id", flat=True)
     return sorted(candidates - set(off))
+
+
+def nightly_candidates(now: datetime, active_days: int) -> list[str]:
+    """Users the nightly update may serve, in the order it serves them. Cheap: no prompt screening.
+
+    First the users who already have a Profile run, oldest `last_run_at` first. Then never-run
+    users whose last prompt or Instructions change is within `active_days`, most recently active
+    first. Ties break on user id. Logged-out ids are left out (see `users_to_screen`).
+    """
+    candidates = set(users_to_screen())
+    if not candidates:
+        return []
+    rows = {
+        user_id: (last_run, edited)
+        for user_id, last_run, edited in PersonalizationSettings.objects.filter(
+            user_id__in=candidates
+        ).values_list("user_id", "last_run_at", "instructions_updated_at")
+    }
+    ran = sorted(
+        (u for u in candidates if rows.get(u, (None, None))[0] is not None),
+        key=lambda u: (rows[u][0], u),
+    )
+    never = candidates - set(ran)
+    last_prompt = dict(
+        ChatMessage.objects.filter(role=ChatMessage.Role.USER, user_id__in=never)
+        .values("user_id")
+        .annotate(last=Max("server_timestamp"))
+        .values_list("user_id", "last")
+    )
+
+    def activity(user_id):
+        times = [t for t in (last_prompt.get(user_id), rows.get(user_id, (None, None))[1]) if t]
+        return max(times) if times else None
+
+    cutoff = now - timedelta(days=active_days)
+    active = {u: activity(u) for u in never}
+    fresh = [u for u in sorted(never) if active[u] is not None and active[u] >= cutoff]
+    # sorted() is stable, so equal activity keeps the user id order from the first sort.
+    fresh = sorted(fresh, key=lambda u: active[u], reverse=True)
+    return ran + fresh
