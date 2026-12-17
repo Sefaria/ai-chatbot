@@ -256,6 +256,23 @@ def test_a_held_lock_is_busy_and_over_quota_makes_no_call(monkeypatch):
     assert run(llm).status == "quota" and llm.calls == []
 
 
+def test_a_used_up_day_still_lets_the_nightly_run(monkeypatch):
+    seed()
+    monkeypatch.setenv("PERSONALIZATION_JOB_PER_DAY", "0")
+    llm = model(reply())
+    assert run(llm).status == "quota" and llm.calls == []
+    result = run_profile_job(USER, "nightly", now=NOW, llm=model(reply()))
+    assert result.status != "quota"
+
+
+def test_the_nightly_pool_has_its_own_limit(monkeypatch):
+    seed()
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_PER_DAY", "0")
+    llm = model(reply())
+    assert run_profile_job(USER, "nightly", now=NOW, llm=llm).status == "quota"
+    assert llm.calls == []
+
+
 def test_jev_sensitive_prompts_are_dropped_before_numbering(settings, monkeypatch):
     settings.PERSONALIZATION_JEV_GATE = "on"
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")

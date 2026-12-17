@@ -12,6 +12,9 @@ from django.db import transaction
 JOB_PER_HOUR_DEFAULT = 10
 JOB_PER_DAY_DEFAULT = 300
 ALL_KEY = "__all__"
+# The nightly update counts against its own daily pool, so daytime runs (Run now, live triggers,
+# after-every-message) can't use up the day and leave the night's users with no update.
+NIGHTLY_KEY = "__nightly__"
 LOCK_STALE_SECONDS = 300
 
 
