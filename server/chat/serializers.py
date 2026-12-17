@@ -195,10 +195,11 @@ class ChatResponseSerializer(serializers.Serializer):
     markdown = serializers.CharField()
 
 
-# A `<profile_used>` pair an older answer kept in its text (the line went to its own field then).
-# Only whole pairs go; the history shows the rest as written.
+# A `<profile_used>` pair that ends an older answer's text (the line went to its own field then).
+# Only a whole pair at the very end goes, as the old splitter took it; text in the middle stays.
 STORED_PROFILE_USED = re.compile(
-    r"<\s*profile_used\s*>.*?<\s*/\s*profile_used\s*>", re.IGNORECASE | re.DOTALL
+    r"<\s*profile_used\s*>((?:(?!<\s*/?\s*profile_used\s*>).)*)<\s*/\s*profile_used\s*>\s*\Z",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -243,7 +244,9 @@ class HistoryMessageSerializer(serializers.ModelSerializer):
         # answer's payload, only when the answer had it; lab only.
         data = super().to_representation(instance)
         if instance.role == "assistant":
-            data["content"] = STORED_PROFILE_USED.sub("", data["content"])
+            data["content"] = (
+                STORED_PROFILE_USED.sub("", data["content"]).rstrip() or data["content"]
+            )
         if personalization_gate.lab_enabled() and instance.personalization_shown():
             data["personalizationNotice"] = True
         return data

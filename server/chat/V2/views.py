@@ -1154,7 +1154,7 @@ def chat_recover_v2(request):
         if user_message.turn_id
         else []
     )
-    # The notice and the line the answer was shown with come back on the lab only, like history.
+    # The notice the answer was shown with comes back on the lab only, like history.
     stored_notice = False
     if personalization_gate.lab_enabled():
         stored_notice = response_message.personalization_shown()

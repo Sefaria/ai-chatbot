@@ -196,6 +196,13 @@ class TestHistoryMessageSerializer:
             role="user",
             content="Keep <profile_used>this</profile_used> as I typed it",
         )
+        middle = ChatMessage.objects.create(
+            message_id="msg_stored_tag_middle",
+            session_id="sess_stored_tag",
+            user_id="user_stored_tag",
+            role="assistant",
+            content="A <profile_used>x</profile_used> B",
+        )
         unclosed = ChatMessage.objects.create(
             message_id="msg_stored_tag_open",
             session_id="sess_stored_tag",
@@ -203,9 +210,10 @@ class TestHistoryMessageSerializer:
             role="assistant",
             content="Half <profile_used>left open",
         )
-        assert HistoryMessageSerializer(answer).data["content"] == "Answer.\n"
+        assert HistoryMessageSerializer(answer).data["content"] == "Answer."
         assert HistoryMessageSerializer(user).data["content"] == user.content
         assert HistoryMessageSerializer(unclosed).data["content"] == unclosed.content
+        assert HistoryMessageSerializer(middle).data["content"] == middle.content
 
     def test_serialize_multiple_messages(self):
         for i in range(3):
