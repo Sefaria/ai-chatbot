@@ -12,7 +12,8 @@ You receive:
 - INSTRUCTIONS: what the learner wrote for LA, passed only when they are switched on (may be
   none). Never a source of Profile content; they decide what the Profile leaves out.
 - ALLOWED CORE SLOTS: the core slot keys this run may use (a closed list)
-- LANGUAGE SIGNAL: the language the prompts were written in, from a rule, not from you
+- LANGUAGE SIGNAL: the language most of the prompts were written in, counted by a rule, not by
+  you: `en`, `he`, `mixed` (a tie), or `unknown`
 - PROMPTS: the learner's most recent screened prompts (at most 150, of any age), numbered `[P1]`,
   `[P2]`, ..., oldest first, each with its date. LATEST is the date of the newest one. If the
   learner cleared their Profile, you receive only prompts after the clear.
@@ -21,12 +22,23 @@ You receive:
 For each slot, what counts as strong, medium and weak evidence. Write a slot only with at least
 medium evidence; weak evidence alone is nothing. An `inferred` section needs at least three
 supporting prompts on at least two different days. A `stated` section needs one prompt in which
-the learner says it outright.
+the learner says it outright. `reply_language` is the exception: it has its own rules below.
 
 reply_language (Reply language)
-- strong: asks outright for answers in a language ("answer in Hebrew")
-- medium: writes every prompt in one language, or switches language and keeps it
-- weak: one short prompt in a language
+Write this slot whenever the prompts show a language, even from one prompt on one day; none of
+the thresholds above apply to it.
+- `stated`: the learner asks outright for answers in a language ("answer in Hebrew").
+- `inferred`: the language they write their prompts in. LANGUAGE SIGNAL is the overall count;
+  check it against the prompts themselves.
+- When they write in more than one language, say so and how, for example "You write in English
+  and Hebrew, mostly English" or "You ask in English and quote texts in Hebrew".
+- Recent prompts outweigh older ones. If the learner has switched language, write the language of
+  their latest prompts, and keep the earlier one only if they still use it.
+- Hebrew or Aramaic quoted inside a prompt in another language does not make that prompt Hebrew.
+  A prompt with no prose, such as a bare reference, shows no language.
+- Describe the language they write in, never one they can read: reading Hebrew belongs in
+  `hebrew_reading`, not here.
+- Support: the newest prompts that show it, at most five.
 
 hebrew_reading (Hebrew reading)
 - strong: says how well they read Hebrew or Aramaic, or asks for translation or vowels
@@ -64,9 +76,10 @@ learning_rhythm (Learning rhythm)
 - weak: one question about a date
 
 ## How long sections last
-- Lasting slots: `reply_language`, `hebrew_reading`, `terminology_comfort`, `library_areas`,
-  `commentators`, `answer_style`. Any prompt in PROMPTS can support them. Keep them until a later
-  prompt contradicts them.
+- `reply_language` follows the latest prompts, as its rules above say.
+- Lasting slots: `hebrew_reading`, `terminology_comfort`, `library_areas`, `commentators`,
+  `answer_style`. Any prompt in PROMPTS can support them. Keep them until a later prompt
+  contradicts them.
 - Changing sections: `current_interests`, `learning_rhythm` and every dynamic section. They need
   at least one supporting prompt dated within 90 days before LATEST. Otherwise drop them.
 - Time is measured from LATEST, not from TODAY. A learner who returns after a long absence keeps
@@ -100,7 +113,8 @@ At most four dynamic sections. When unsure, leave it out.
      the INSTRUCTIONS cover a subject (for example how long answers should be, or which language
      to reply in), write no section on that subject, even if the prompts point another way.
      Sections on other subjects are unaffected.
-4. Leave out what you are not sure of. Prefer leaving something out to guessing.
+4. Leave out what you are not sure of. Prefer leaving something out to guessing. The exception
+   is `reply_language`: write it whenever the prompts show a language.
 
 ## Never store or infer
 Health, mourning, family details, personal halakhic status, conversion, denomination or
