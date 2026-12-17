@@ -23,12 +23,17 @@ import braintrust
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "server"))
 from chatbot_server.model_defaults import (
     AGENT_MAX_TOKENS,
-    AGENT_MODEL as AGENT_MODEL_DEFAULT,
     AGENT_TEMPERATURE,
 )
+from chatbot_server.model_defaults import AGENT_MODEL as AGENT_MODEL_DEFAULT
 
 CHAPTERS_DIR = (
-    pathlib.Path(__file__).resolve().parent.parent / "server" / "chat" / "V2" / "prompts" / "chapters"
+    pathlib.Path(__file__).resolve().parent.parent
+    / "server"
+    / "chat"
+    / "V2"
+    / "prompts"
+    / "chapters"
 )
 
 # (chapter file stem, live slug, display name, description)
@@ -38,12 +43,6 @@ PROMPTS = [
         "la-p13n-personalization-answer",
         "LA Personalization Answer",
         "Answering-time personalization guidance",
-    ),
-    (
-        "personalization_profile_used",
-        "la-p13n-personalization-profile-used",
-        "LA Personalization Profile Used",
-        "Profile-used notice guidance for personalized answers",
     ),
     (
         "profile_update",
@@ -92,7 +91,10 @@ def check_gate(env=None):
     Same gate as prompts/core.py: keeps routine prod pushes restricted to the CI workflow.
     """
     env = os.environ if env is None else env
-    if not env.get("PROMPT_SLUG_OVERRIDE") and env.get("BRAINTRUST_PUSH_TARGET") != "prod":
+    if (
+        not env.get("PROMPT_SLUG_OVERRIDE")
+        and env.get("BRAINTRUST_PUSH_TARGET") != "prod"
+    ):
         print(
             "ERROR: local pushes must target a sandbox slug.\n"
             "\n"
@@ -133,7 +135,9 @@ def push(env=None, only=None):
             description=description,
             model=MODEL,
             prompt=text,
-            params=PROFILE_PARAMS if any(slug.startswith(s) for s in PROFILE_SLUGS) else PARAMS,
+            params=PROFILE_PARAMS
+            if any(slug.startswith(s) for s in PROFILE_SLUGS)
+            else PARAMS,
             if_exists="replace",
         )
         project.add_prompt(prompt)
@@ -146,6 +150,8 @@ def push(env=None, only=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", help="comma-separated live slugs to push; default is all")
+    parser.add_argument(
+        "--only", help="comma-separated live slugs to push; default is all"
+    )
     args = parser.parse_args()
     push(only=parse_only(args.only) if args.only else None)

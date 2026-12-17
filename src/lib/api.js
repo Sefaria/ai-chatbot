@@ -135,7 +135,7 @@ async function reportClientStreamEvent(
 /**
  * The final answer as the widget uses it, from the stream's final `message` event or a recovered
  * message (/v2/chat/recover): both carry the same payload, so both map the same way, the
- * personalization notice and the profile-used line included.
+ * personalization notice included.
  * @param {Object} data - The server's final message payload
  */
 function toFinalMessage(data) {
@@ -152,8 +152,7 @@ function toFinalMessage(data) {
     narrationMessages: data.narrationMessages || [],
     anonResponsesRemaining: data.anonResponsesRemaining,
     anonMessagesSent: data.anonMessagesSent,
-    personalizationNotice: data.personalizationNotice === true,
-    profileUsed: typeof data.profileUsed === 'string' ? data.profileUsed : undefined
+    personalizationNotice: data.personalizationNotice === true
   };
 }
 
