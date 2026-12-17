@@ -2,6 +2,7 @@
 
 import io
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
@@ -174,8 +175,8 @@ SECRET = "test-secret-key-for-tokens"
 USER = "user_123"
 
 
-@pytest.fixture
-def queued(monkeypatch):
+@pytest.fixture(name="queued")
+def queued_calls(monkeypatch):
     """Replace the pool with a recorder, and stub the model and the services around the stream."""
     calls = []
     monkeypatch.setattr(
@@ -325,3 +326,80 @@ def test_queue_job_closes_database_connections_after_each_job(monkeypatch):
     monkeypatch.setattr("django.db.connections.close_all", lambda: closed.append(1))
     runtime.queue_job("u", "t")
     assert runtime.wait_for_idle() and closed == [1]
+
+
+# ---- coalescing: one waiting job per trigger per user ------------------------------------------
+
+
+@pytest.fixture
+def blocked_job(monkeypatch):
+    """A first job that holds the user's worker until the test lets it finish. Later runs record."""
+    seen, started, release = [], threading.Event(), threading.Event()
+
+    def run(user_id, trigger):
+        seen.append(trigger)
+        if trigger == "running":
+            started.set()
+            release.wait(5)
+
+    monkeypatch.setattr(profile_job, "run_profile_job", run)
+    yield seen, started, release
+    release.set()
+
+
+def test_a_second_every_message_while_one_waits_adds_no_job(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-coalesce", "running")
+    assert started.wait(5)
+    for _ in range(3):
+        runtime.queue_job("u-coalesce", "every_message")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message"]
+
+
+def test_the_running_job_does_not_absorb_the_next_trigger(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-running", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-running", "every_message")  # the running one is not in the queue
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message"]
+
+
+def test_different_triggers_are_not_coalesced(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-kinds", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-kinds", "every_message")
+    runtime.queue_job("u-kinds", "new_chat")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message", "new_chat"]
+
+
+def test_coalescing_keeps_the_pending_count_right(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-count", "running")
+    assert started.wait(5)
+    for _ in range(4):
+        runtime.queue_job("u-count", "every_message")
+    with runtime._idle:
+        assert runtime._pending == 2  # the running job and the one waiting
+    release.set()
+    assert runtime.wait_for_idle()
+    with runtime._idle:
+        assert runtime._pending == 0
+    assert seen == ["running", "every_message"]
+
+
+def test_another_user_is_not_coalesced_with(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-first", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-first", "every_message")
+    runtime.queue_job("u-second", "every_message")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert sorted(seen) == ["every_message", "every_message", "running"]
