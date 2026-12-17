@@ -16,7 +16,6 @@ on:
       - "prompts/prompt_text/router.md"
       - "prompts/personalization.py"
       - "server/chat/V2/prompts/chapters/personalization_answer.md"
-      - "server/chat/V2/prompts/chapters/personalization_profile_used.md"
       - "server/chat/V2/prompts/chapters/profile_update.md"
       - "server/chat/V2/prompts/chapters/profile_alter.md"
 

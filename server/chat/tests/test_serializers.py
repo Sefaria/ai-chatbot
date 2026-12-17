@@ -180,6 +180,33 @@ class TestHistoryMessageSerializer:
         assert data["role"] == "assistant"
         assert "Shabbat" in data["content"]
 
+    def test_history_drops_stored_profile_used_pairs_from_answers_only(self):
+        # Older answers kept the line in their text; only whole pairs in an answer are dropped.
+        answer = ChatMessage.objects.create(
+            message_id="msg_stored_tag",
+            session_id="sess_stored_tag",
+            user_id="user_stored_tag",
+            role="assistant",
+            content="Answer.\n<PROFILE_USED>From your profile, I took X into account.</ profile_used >",
+        )
+        user = ChatMessage.objects.create(
+            message_id="msg_stored_tag_user",
+            session_id="sess_stored_tag",
+            user_id="user_stored_tag",
+            role="user",
+            content="Keep <profile_used>this</profile_used> as I typed it",
+        )
+        unclosed = ChatMessage.objects.create(
+            message_id="msg_stored_tag_open",
+            session_id="sess_stored_tag",
+            user_id="user_stored_tag",
+            role="assistant",
+            content="Half <profile_used>left open",
+        )
+        assert HistoryMessageSerializer(answer).data["content"] == "Answer.\n"
+        assert HistoryMessageSerializer(user).data["content"] == user.content
+        assert HistoryMessageSerializer(unclosed).data["content"] == unclosed.content
+
     def test_serialize_multiple_messages(self):
         for i in range(3):
             ChatMessage.objects.create(
