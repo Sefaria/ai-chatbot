@@ -1,8 +1,13 @@
 """The one server-side gate for personalization: who may use it, and where.
 
-Everything stays behind the lab-deployment flags. It is on only when `PERSONALIZATION_OVERRIDE_ENABLED`
-and `PERSONALIZATION_OVERRIDE_ALLOW_ALL` are set, `ENVIRONMENT` names a non-production deployment
-and the user is signed in. Production and beta are refused whatever the flags say.
+Two paths admit a signed-in user. The production switch, `PERSONALIZATION_ENABLED`, admits every
+signed-in user in any environment, production included; turned off, it is the kill switch (the
+settings endpoint is 404 and answers are unpersonalized). Without it, the lab path admits a user only
+when `PERSONALIZATION_OVERRIDE_ENABLED` and `PERSONALIZATION_OVERRIDE_ALLOW_ALL` are set and
+`ENVIRONMENT` names a non-production deployment. Anonymous and empty ids are refused on every path.
+
+The lab-only controls (`lab_enabled()`: testing switches, Run Now, health) never follow the production
+switch. They stay refused in production and beta, and when `ENVIRONMENT` is unset, whatever is set.
 """
 
 from __future__ import annotations
@@ -29,6 +34,8 @@ def enabled_for(user_id: str) -> bool:
     """Whether personalization (settings, Profile, Instructions) is on for this user id."""
     if not user_id or user_id.startswith(ANON_PREFIX):
         return False
+    if getattr(settings, "PERSONALIZATION_ENABLED", False) is True:
+        return True
     if getattr(settings, "PERSONALIZATION_OVERRIDE_ENABLED", False) is not True:
         return False
     if not _non_production_environment():

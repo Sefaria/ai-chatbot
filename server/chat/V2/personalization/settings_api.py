@@ -5,8 +5,9 @@ This is the access-control surface of personalization, so the rules are few and 
 - The user id comes only from the signed token in the JSON body field `userId` (through
   `IdentitySerializerMixin` and `authenticate_request`). No header, path or other body field names a
   user; `personalizationSubject`, `user_id`, `revision` and every other unknown field are ignored.
-- A logged-out visitor (`anonId`), a gate that is off and a production or beta deployment all get 404,
-  as do the lab-only actions anywhere else than on a lab deployment.
+- A logged-out visitor (`anonId`) and a gate that is off (`PERSONALIZATION_ENABLED` off and no lab
+  override) get 404. The lab-only actions (Run Now, testing switches, health) get 404 anywhere but on a
+  lab deployment, so production never shows them, whatever the production switch says.
 - Writes go through a fixed list of fields per action, validated here, never by echoing the body.
 - Responses are never cached. The token is never logged; the three write actions that change what
   the assistant knows each log one audit line with a hash of the user id and no text.
@@ -287,7 +288,7 @@ def _handle(action: str, user_id: str, data: dict):
 
 @api_view(["POST"])
 def personalization_settings(request):
-    # Gate first, before reading the body: a deployment that is not a lab one looks like it has no
+    # Gate first, before reading the body: with the gate off, the endpoint looks like it has no
     # such endpoint. A placeholder id is enough here; the real id is checked again below.
     if not gate.enabled_for("gate-probe"):
         return _not_found()
