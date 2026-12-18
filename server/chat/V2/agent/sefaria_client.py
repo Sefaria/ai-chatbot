@@ -244,6 +244,10 @@ def _fallback_ref(tref: str) -> dict | None:
     }
 
 
+class SheetNotFound(ValueError):
+    """Sefaria reports that a sheet does not exist."""
+
+
 class SefariaClient:
     """Async HTTP client for the Sefaria REST API.
 
@@ -267,6 +271,11 @@ class SefariaClient:
         self._user_id: str | None = None
         self._session_token: str | None = None
         self._ref_cache: dict[str, dict | None] = {}
+
+    @property
+    def user_id(self) -> str | None:
+        """The signed-in Sefaria user this client acts for, if any."""
+        return self._user_id
 
     def set_user_session(self, user_id: str | None, session_token: str | None) -> None:
         """Store per-request auth context for endpoints that require user session access."""
@@ -730,6 +739,67 @@ class SefariaClient:
 
         data = await self._get_json(f"api/sheets/{encoded_sheet_id}", headers=headers)
         return self._optimize_source_sheet_response(data)
+
+    async def get_source_sheet_refs(self, sheet_id: int | str) -> dict[str, Any]:
+        """A sheet's owner, status and the refs Sefaria computed on its last save.
+
+        ``includedRefs`` are its sources' refs; ``expandedRefs`` are the segments they cover,
+        in normal form. Raises SheetNotFound when Sefaria says the sheet does not exist, and
+        ValueError for any other error it reports.
+        """
+        headers = {"Accept": "application/json"}
+        if self._session_token:
+            headers["X-Session-ID"] = self._session_token
+        data = await self._get_json(f"api/sheets/{quote(str(sheet_id), safe='')}", headers=headers)
+        if not isinstance(data, dict) or "error" in data or "id" not in data:
+            message = str(data.get("error") or "") if isinstance(data, dict) else ""
+            # Sefaria's get_sheet: {"error": "Couldn't find sheet with id: <id>"}, with HTTP 200.
+            if message.startswith("Couldn't find sheet"):
+                raise SheetNotFound(message)
+            raise ValueError(message or f"Unexpected response for source sheet {sheet_id}")
+        return {
+            "id": data.get("id"),
+            "owner": data.get("owner"),
+            "title": data.get("title") or "",
+            "status": data.get("status"),
+            "dateModified": data.get("dateModified") or "",
+            "includedRefs": list(data.get("includedRefs") or []),
+            "expandedRefs": list(data.get("expandedRefs") or []),
+        }
+
+    async def mint_social_token(self) -> str:
+        """A Sefaria Social identity token for the signed-in user (Sefaria marks it via="mcp").
+
+        Trades the 5-minute ``mcp`` token at ``POST /api/social/token``, which Sefaria accepts
+        from the MCP on that one route. The token is returned, never logged.
+        """
+        _, session_token = self._require_user_session("Saving to Sefaria Social")
+        client = await self._get_client()
+        try:
+            response = await client.post(
+                f"{self.base_url}/api/social/token",
+                headers={"Accept": "application/json", "X-Session-ID": session_token},
+            )
+        except httpx.HTTPError as exc:
+            raise ValueError(
+                f"Sefaria could not be reached to sign you in to Sefaria Social ({type(exc).__name__}). "
+                "Try again in a minute."
+            ) from exc
+        if response.status_code == 200:
+            token = (response.json() or {}).get("token")
+            if isinstance(token, str) and token:
+                return token
+        if response.status_code == 429:
+            raise ValueError(
+                "Sefaria is limiting sign-ins to Sefaria Social for this account. Try again in a minute."
+            )
+        if response.status_code == 503:
+            raise ValueError("Saving to Sefaria Social is not set up on this Sefaria site yet.")
+        raise ValueError(
+            f"Sefaria did not sign you in to Sefaria Social (HTTP {response.status_code}). Reconnect "
+            "the Sefaria connector and try again; if it keeps failing, download the file and upload "
+            "it on your Sefaria Social profile instead."
+        )
 
     async def create_source_sheet(
         self, title: str, summary: str, sources: list[dict[str, Any]]
