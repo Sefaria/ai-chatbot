@@ -58,6 +58,8 @@ the reader answers the first and ignores the rest.
 | Reader to page | `{type: "place", ref, segments, cause}` | The linked text panel settled here. `cause` is `user`, `link` or `replay`. |
 | Page to reader | `{type: "place", ref}` | The page is now showing this; move the linked text panel there. |
 | Page to reader | `{type: "open", ref}` | Take the linked text panel to a different text. |
+| Page to reader | `{type: "highlight", ref, quote, word, occurrence}` | Mark these words of one segment in the linked text panel. `word` and `occurrence` are optional. |
+| Page to reader | `{type: "clear-highlight"}` | Remove this page's marks. |
 
 What the reader does with them:
 
@@ -65,15 +67,18 @@ What the reader does with them:
 - Messages are rate limited (about 10 a second) and unknown types are dropped.
 - The page's `place` is ignored while a recorded shiur is replaying, and for a short time after
   the reader sent the page a `place`.
-- The page can only move its linked panel. It gets no reader state, no URL and no data about
-  the viewer.
+- A `highlight` is honoured only when its `ref` is written in the manifest exactly as sent, and
+  is ignored while a recorded shiur is replaying. Highlights have their own limit (about 12 a
+  second). A `clear-highlight` is always honoured.
+- The page can only move and mark its linked panel. It gets no reader state, no URL and no data
+  about the viewer.
 
 So the page must send `place` only for the viewer's own movement, and a page that floods the
 channel is cut off.
 
 ## 4. The shim
 
-`references/shim.js`, about 1 kB, does all of the above. Paste it unchanged in a `<script>`
+`references/shim.js`, about 2 kB, does all of the above. Paste it unchanged in a `<script>`
 before your own code. It exposes `window.SefariaLink`:
 
 ```js
@@ -82,6 +87,8 @@ SefariaLink.onPlace(function (place) {   // place: {ref, segments, cause}
 });
 SefariaLink.setPlace("Genesis 1:6");     // only on the viewer's own scroll or click
 SefariaLink.open("Rashi on Genesis 1:6:1");
+SefariaLink.highlight("Genesis 1:3", "יהי אור", 1);  // segment ref, phrase, optional word, optional occurrence
+SefariaLink.clearHighlight();            // remove this page's marks
 SefariaLink.connected();                 // true once the reader answered
 SefariaLink.info;                        // the init message (theme, dir, context...), or null
 ```
@@ -92,7 +99,35 @@ SefariaLink.info;                        // the init message (theme, dir, contex
   viewer's scrolling.
 - Outside the reader every call does nothing.
 
-## 5. Where it runs
+## 5. Highlighting words in the text
+
+`SefariaLink.highlight(ref, quote, word, occurrence)` marks a phrase in the linked text panel,
+and optionally one word inside it more strongly. Use it to follow a sung or read text word by
+word, or to point at the words a scene is about. The page sends words, never HTML or selectors.
+
+- `ref` is **one segment** (one verse, one mishnah, one line), and it must appear in the
+  manifest's `refs` written exactly the same way. A range in the manifest does not cover the
+  segments inside it: with only `Genesis 1:1-5` declared, a highlight on `Genesis 1:3` is
+  dropped. List every segment you highlight as its own ref, in the `normalized` form
+  `validate_refs` returns. A page may declare both the range (for its scene) and the segments.
+- `quote` is one or more whole words copied from that segment's **source text**, the text the
+  reader shows as primary (the Hebrew or Aramaic for most of the library), in order, up to 700
+  characters. Copy it from what `get_text` returned. Vowel points, cantillation marks, letter
+  case and punctuation are ignored, so `יהי אור` matches `יְהִ֣י א֑וֹר`; part of a word does
+  not match, and neither do words from a translation or a footnote.
+- `word` (optional, from 0) is the word inside `quote` to mark more strongly. Leave it out to
+  mark the phrase alone.
+- `occurrence` (optional, from 0) picks which match to use when `quote` appears in the segment
+  more than once. The default is the first.
+- A new highlight replaces the page's last one, and the reader scrolls the linked panel to it
+  if it is out of view. `highlight` does not change the page's place: call `setPlace(ref)` too
+  when the text panel may be somewhere else, since a segment that is not loaded cannot be marked.
+- Call `SefariaLink.clearHighlight()` when the scene ends, playback stops, or the viewer moves
+  on. The reader also clears the marks when the page reloads or its text panel changes.
+- A highlight that does not match (wrong segment, undeclared ref, words not found) is dropped
+  silently, and clears the earlier mark when its ref is undeclared. There is no reply to check.
+
+## 6. Where it runs
 
 | Context | Network | Notes |
 |---|---|---|

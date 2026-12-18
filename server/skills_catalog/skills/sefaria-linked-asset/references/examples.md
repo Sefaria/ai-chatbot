@@ -3,7 +3,7 @@
 Each example is a whole file except the line `/* SHIM */`: put the contents of
 `references/shim.js` there, unchanged. Every ref in them was checked with `validate_refs`.
 
-All three use the same small helper to compare refs within one book, so a place the reader sends
+The first three use the same small helper to compare refs within one book, so a place the reader sends
 (`Genesis 1:7`) can be matched to the scene that covers it (`Genesis 1:6-8`):
 
 ```js
@@ -266,6 +266,106 @@ uses `open` to take the linked text panel to that verse, or to Rashi's first com
 </html>
 ```
 
+## 4. Highlighting words: "Let there be light" (Genesis 1:1 and 1:3)
+
+Tap a word and the reader marks its verse's phrase and that word. Each verse is declared in the
+manifest as its own segment, because the reader only highlights a ref the manifest lists. The
+quotes are the Hebrew source words, without vowel points (the reader ignores them).
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Let There Be Light</title>
+<script type="application/json" id="sefaria-asset">
+{
+  "v": 1,
+  "title": "Let There Be Light",
+  "description": "Genesis 1:1 and 1:3 word by word: tap a word to mark it in the text.",
+  "lang": "en",
+  "refs": [
+    { "ref": "Genesis 1:1", "label": "In the beginning" },
+    { "ref": "Genesis 1:3", "label": "Let there be light" }
+  ]
+}
+</script>
+<style>
+  body { margin: 0; padding: 1.5rem; font: 16px/1.5 system-ui, sans-serif; background: #fbf7ee; }
+  .verse { margin: 0 0 1.5rem; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
+  .verse.here { border-color: #18345d; }
+  .words { direction: rtl; font-size: 1.6rem; }
+  .words button { all: unset; cursor: pointer; padding: 0.1rem 0.35rem; border-radius: 4px; }
+  .words button:focus-visible { outline: 2px solid #18345d; }
+  .words button.on { background: #f2c14e; }
+  #clear { font: inherit; }
+</style>
+</head>
+<body>
+<h1>Let There Be Light</h1>
+<div id="verses"></div>
+<button id="clear">Clear the highlight</button>
+<script>/* SHIM */</script>
+<script>
+  var manifest = JSON.parse(document.getElementById("sefaria-asset").textContent);
+  // The source words of each segment, as get_text returned them, vowel points removed.
+  var source = {
+    "Genesis 1:1": "בראשית ברא אלהים את השמים ואת הארץ",
+    "Genesis 1:3": "ויאמר אלהים יהי אור ויהי אור"
+  };
+  var verses = document.getElementById("verses");
+
+  function unmark() {
+    Array.prototype.forEach.call(document.querySelectorAll(".words button.on"), function (b) {
+      b.classList.remove("on");
+    });
+  }
+
+  manifest.refs.forEach(function (entry) {
+    var box = document.createElement("div");
+    box.className = "verse";
+    box.dataset.ref = entry.ref;
+    box.innerHTML = "<strong></strong><div class=\"words\" lang=\"he\"></div>";
+    box.querySelector("strong").textContent = entry.label + " (" + entry.ref + ")";
+    source[entry.ref].split(" ").forEach(function (text, i) {
+      var b = document.createElement("button");
+      b.textContent = text;
+      b.addEventListener("click", function () {
+        unmark();
+        b.classList.add("on");
+        SefariaLink.setPlace(entry.ref);                          // bring the verse into the text panel
+        SefariaLink.highlight(entry.ref, source[entry.ref], i);   // the whole verse, word i stronger
+      });
+      box.querySelector(".words").appendChild(b);
+      box.querySelector(".words").appendChild(document.createTextNode(" "));
+    });
+    verses.appendChild(box);
+  });
+
+  document.getElementById("clear").addEventListener("click", function () {
+    unmark();
+    SefariaLink.clearHighlight();
+  });
+
+  // The reader moved: show which verse it is on, and drop a mark left on another verse.
+  SefariaLink.onPlace(function (place) {
+    Array.prototype.forEach.call(verses.children, function (box) {
+      var here = box.dataset.ref === place.ref;
+      box.classList.toggle("here", here);
+      if (!here && box.querySelector("button.on")) { unmark(); SefariaLink.clearHighlight(); }
+    });
+  });
+</script>
+</body>
+</html>
+```
+
+To mark a phrase with no single word stressed, leave the word out:
+`SefariaLink.highlight("Genesis 1:3", "יהי אור")`. Where the same words come twice in a segment,
+the fourth argument picks one: `SefariaLink.highlight("Genesis 1:3", "אור", 0, 1)` marks the
+second אור.
+
 Notes:
 
 - `open` changes which text the panel shows; `setPlace` only moves within the linked text. Use
@@ -273,3 +373,5 @@ Notes:
 - Rashi on Genesis 1:1:1 is not in the manifest: it is somewhere the page sends the reader, not
   a passage the page covers.
 - `place.segments` lists the segment refs of the place, for pages that key scenes by verse.
+- `highlight` needs its ref in the manifest as a single segment. A page with range scenes that
+  also highlights declares the segments it marks as well as (or instead of) the ranges.

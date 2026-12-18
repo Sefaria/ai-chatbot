@@ -34,12 +34,15 @@ function makeWindow(framed) {
   const solo = makeWindow(false);
   solo.w.SefariaLink.setPlace("Genesis 1:1");
   solo.w.SefariaLink.open("Genesis 2");
+  solo.w.SefariaLink.highlight("Genesis 1:1", "בראשית ברא", 0);
+  solo.w.SefariaLink.clearHighlight();
   out.standalone = { connected: solo.w.SefariaLink.connected(), listeners: solo.w.listeners.length };
 
   // Framed but the reader never answers: ready is posted, calls do nothing.
   const { w, parent, fire } = makeWindow(true);
   out.ready = parent.posted[0];
   w.SefariaLink.setPlace("Genesis 1:1");
+  w.SefariaLink.highlight("Genesis 1:1", "בראשית ברא", 0);  // not connected: not sent
 
   const places = [];
   w.SefariaLink.onPlace((p) => {
@@ -73,7 +76,16 @@ function makeWindow(framed) {
   w.SefariaLink.open("Rashi on Genesis 1:14:1");
   w.SefariaLink.setPlace(42);  // not a ref
   await sleep(20);
-  out.sent = fromAsset;
+  out.sent = fromAsset.slice();
+
+  // Highlights are not places: they are sent as given, repeats included.
+  fromAsset.length = 0;
+  w.SefariaLink.highlight("Genesis 1:3", "יהי אור", 1);
+  w.SefariaLink.highlight("Genesis 1:3", "אור", 0, 1);
+  w.SefariaLink.highlight("Genesis 1:3", "יהי אור");
+  w.SefariaLink.clearHighlight();
+  await sleep(20);
+  out.highlights = fromAsset.slice();
   out.readyCount = parent.posted.length;
   console.log(JSON.stringify(out));
   channel.port1.close();
@@ -120,6 +132,15 @@ def test_set_place_and_open(run):
     ]
 
 
+def test_highlight_and_clear(run):
+    assert run["highlights"] == [
+        {"type": "highlight", "ref": "Genesis 1:3", "quote": "יהי אור", "word": 1},
+        {"type": "highlight", "ref": "Genesis 1:3", "quote": "אור", "word": 0, "occurrence": 1},
+        {"type": "highlight", "ref": "Genesis 1:3", "quote": "יהי אור"},
+        {"type": "clear-highlight"},
+    ]
+
+
 def test_shim_stays_small():
     assert SHIM.stat().st_size < 2500
 
@@ -131,7 +152,7 @@ def _examples() -> list[str]:
 
 def test_examples_have_valid_manifests_and_scripts(tmp_path):
     examples = _examples()
-    assert len(examples) == 3
+    assert len(examples) == 4
     node = shutil.which("node")
     for i, page in enumerate(examples):
         manifest = re.search(
@@ -141,6 +162,10 @@ def test_examples_have_valid_manifests_and_scripts(tmp_path):
         assert data["v"] == 1 and data["title"] and data["refs"]
         assert "/* SHIM */" in page
         assert "http://" not in page and "https://" not in page
+        refs = {r["ref"] for r in data["refs"]}
+        # the reader drops a highlight whose ref the manifest does not list, as written
+        for ref in re.findall(r'SefariaLink\.highlight\("([^"]+)"', page):
+            assert ref in refs
         if node:
             script = re.findall(r"<script>(.*?)</script>", page, re.S)[-1]
             path = tmp_path / f"example{i}.js"

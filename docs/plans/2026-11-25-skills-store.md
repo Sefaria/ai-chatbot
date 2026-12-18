@@ -416,6 +416,10 @@ instead of through the public host; a CODEOWNERS rule so only staff change
    every check. [x] `sefaria-linked-asset` with the shim. [x] OAuth scope `assets` (optional on
    `/mcp/user`) and `save_asset`. [ ] Live check: needs Sefaria's MCP route to
    `/api/social/token` deployed and Social's save route (spec 060) built.
+   [x] Word highlights (2026-12-18): the shim is synced with the reader's
+   (Sefaria-Project `reader-next/src/lib/assets/shim.ts`, PR #4264) and the skill documents
+   `SefariaLink.highlight` / `clearHighlight`, with the rule that a highlighted ref must be a
+   single segment listed in the manifest. The two shim copies are kept equal by hand.
 
 6. **Users' own skills, unpublished** (branch `feat/user-skills-unpublished`, off
    `feat/mcp-linked-assets`). [x] `save_skill` on `/mcp/user` stores a SKILL.md the user wrote
