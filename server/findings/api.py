@@ -5,6 +5,7 @@
 - ``GET  /api/findings/<id>``       one finding
 - ``GET  /api/methods``             the methods, their skills and how many findings each has
 - ``POST /api/findings``            record a finding (MCP process only, with a write token)
+- ``POST /api/skills``              save a user's own skill, unpublished (same write token)
 
 Public reads are cacheable for a minute and open to any origin, so the reader on sefaria.org
 can call them directly.
@@ -71,18 +72,44 @@ def findings_collection(request: HttpRequest) -> JsonResponse:
     return _public({"count": total, "findings": [service.to_json(f, ref) for f in page]})
 
 
-def _create(request: HttpRequest) -> JsonResponse:
+def _writer(request: HttpRequest) -> tuple[int | None, object, JsonResponse | None]:
+    """The user a write token names and the JSON body, or an error response."""
     header = request.headers.get("Authorization", "")
     token = header[7:] if header.lower().startswith("bearer ") else ""
     user_id = write_tokens.user_id_from(
         token, settings.MCP_OAUTH_SIGNING_KEY or "", settings.MCP_OAUTH_ISSUER
     )
     if not user_id:
-        return JsonResponse({"error": "A valid findings write token is required"}, status=401)
+        error = JsonResponse({"error": "A valid findings write token is required"}, status=401)
+        return None, None, error
     try:
-        payload = json.loads(request.body or b"null")
+        return user_id, json.loads(request.body or b"null"), None
     except ValueError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
+        return None, None, JsonResponse({"error": "Invalid JSON"}, status=400)
+
+
+@csrf_exempt
+def skills_collection(request: HttpRequest) -> JsonResponse:
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    user_id, payload, error = _writer(request)
+    if error:
+        return error
+    try:
+        skill, created = service.save_skill(user_id, payload)
+    except service.FindingError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    return JsonResponse(
+        {"created": created, "skill": service.user_skill_json(skill)},
+        status=201 if created else 200,
+        json_dumps_params={"ensure_ascii": False},
+    )
+
+
+def _create(request: HttpRequest) -> JsonResponse:
+    user_id, payload, error = _writer(request)
+    if error:
+        return error
     try:
         if isinstance(payload, dict) and payload.get("dry_run"):
             # Checks a save without reading or touching the sheet, before the tool creates one.
@@ -101,8 +128,9 @@ def _create(request: HttpRequest) -> JsonResponse:
 
 @require_GET
 def finding_detail(request: HttpRequest, finding_id: uuid.UUID) -> JsonResponse:
+    # By link, like an unlisted sheet: a finding of an unpublished skill opens here too.
     finding = (
-        service.visible().prefetch_related(service.sidebar_refs()).filter(pk=finding_id).first()
+        service.reachable().prefetch_related(service.sidebar_refs()).filter(pk=finding_id).first()
     )
     if finding is None:
         return JsonResponse({"error": "Not found"}, status=404)

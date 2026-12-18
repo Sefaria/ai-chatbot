@@ -5,6 +5,7 @@
 {% block content %}
 <nav class="crumbs" aria-label="Breadcrumb"><a href="{% url 'findings:home' %}">Findings</a> <span aria-hidden="true">›</span> {% if m %}<a href="{% url 'findings:method' m.slug %}">{{ m.title_en }}</a>{% else %}{{ f.method }}{% endif %}</nav>
 <article class="finding">
+  {% if not published %}<p class="unpublished-banner"><strong>Unpublished.</strong> Made with a skill Sefaria has not published yet, so it is not listed or shown beside the text. Anyone with this link can open it.</p>{% endif %}
   <p class="label-banner">{% if m %}{{ m.label }}{% else %}AI-assisted reading{% endif %}</p>
   <h1 dir="auto">{{ f.title }}</h1>
   <p class="muted">Saved {{ f.created|date:"j F Y" }} with <a href="{% url 'findings:skill' f.skill %}"><code>{{ f.skill }}</code></a>{% if f.skill_version %} v{{ f.skill_version }}{% endif %}</p>

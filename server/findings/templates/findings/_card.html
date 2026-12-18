@@ -1,7 +1,7 @@
 {% load findings_tags %}{% with m=catalog.methods|get_item:f.method %}
 <article class="card">
   <p class="card-meta">
-    <a class="method-tag" href="{% url 'findings:method' f.method %}">{% if m %}{{ m.title_en }}{% else %}{{ f.method }}{% endif %}</a>
+    {% if f.method %}<a class="method-tag" href="{% url 'findings:method' f.method %}">{% if m %}{{ m.title_en }}{% else %}{{ f.method }}{% endif %}</a>{% else %}<span class="method-tag">Unpublished skill</span>{% endif %}
     <time datetime="{{ f.created|date:'c' }}">{{ f.created|date:"j M Y" }}</time>
   </p>
   <h3 class="card-title" dir="auto"><a href="{% url 'findings:detail' f.pk %}">{{ f.title }}</a></h3>

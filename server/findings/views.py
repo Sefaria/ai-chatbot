@@ -14,7 +14,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 
 from . import refs, service
-from .models import FindingRef
+from .models import FindingRef, UserSkill
 
 PAGE_SIZE = 12
 
@@ -123,7 +123,7 @@ def skill(request: HttpRequest, name: str) -> HttpResponse:
     catalog = service.catalog()
     s = catalog.skill(name)
     if s is None:
-        raise Http404("No such skill")
+        return _user_skill(request, name)
     return render(
         request,
         "findings/skill.html",
@@ -135,6 +135,19 @@ def skill(request: HttpRequest, name: str) -> HttpResponse:
             page=_page(request, service.search(skill=name)),
         ),
     )
+
+
+def _user_skill(request: HttpRequest, name: str) -> HttpResponse:
+    """An unpublished skill a user saved: opens by link, its findings with it, listed nowhere."""
+    s = UserSkill.objects.filter(name=name).first()
+    if s is None:
+        raise Http404("No such skill")
+    findings = service.reachable().filter(skill=s.name)
+    response = render(
+        request, "findings/user_skill.html", _context(s=s, page=_page(request, findings))
+    )
+    response["X-Robots-Tag"] = "noindex"
+    return response
 
 
 def skill_file(request: HttpRequest, name: str, path: str) -> HttpResponse:
@@ -168,8 +181,9 @@ def passage(request: HttpRequest, ref: str) -> HttpResponse:
 
 
 def detail(request: HttpRequest, finding_id: uuid.UUID) -> HttpResponse:
+    # By link, like an unlisted sheet: a finding of an unpublished skill opens here too.
     finding = (
-        service.visible().prefetch_related(service.sidebar_refs()).filter(pk=finding_id).first()
+        service.reachable().prefetch_related(service.sidebar_refs()).filter(pk=finding_id).first()
     )
     if finding is None:
         raise Http404("No such finding")
@@ -186,7 +200,8 @@ def detail(request: HttpRequest, finding_id: uuid.UUID) -> HttpResponse:
         .prefetch_related(service.sidebar_refs())
         .order_by("-created")[:6]
     )
-    return render(
+    published = service.is_published(finding.skill)
+    response = render(
         request,
         "findings/detail.html",
         _context(
@@ -198,5 +213,9 @@ def detail(request: HttpRequest, finding_id: uuid.UUID) -> HttpResponse:
             sheet_url=f"{settings.SEFARIA_WEB_URL}/sheets/{finding.sheet_id}",
             related=related,
             role_order=list(refs.ROLE_RANK),
+            published=published,
         ),
     )
+    if not published:
+        response["X-Robots-Tag"] = "noindex"
+    return response

@@ -1,4 +1,6 @@
-"""The ``save_finding`` and ``search_findings`` tools, run by the MCP process. No Django imports.
+"""The ``save_skill``, ``save_finding`` and ``search_findings`` tools, run by the MCP process.
+
+No Django imports.
 
 The MCP process has no database, so both go through the findings API on the Django app:
 ``search_findings`` reads it anonymously, and ``save_finding`` first creates the learner's
@@ -46,6 +48,7 @@ def _compact(finding: dict) -> dict:
         "sources": [{"ref": r["ref"], "role": r["role"]} for r in finding["refs"]],
         "url": finding["url"],
         "sheetUrl": finding["sheetUrl"],
+        "published": finding.get("published", True),
     }
 
 
@@ -99,14 +102,66 @@ async def _post(http: httpx.AsyncClient, token: str, payload: dict) -> httpx.Res
         raise
 
 
-def _check(arguments: dict[str, Any]) -> tuple[skills_catalog.CatalogSkill, list[dict]]:
-    skill = skills_catalog.load().skill(str(arguments.get("skill") or ""))
-    if skill is None:
-        raise ValueError("`skill` must be the name of a published Sefaria skill")
+def _check(arguments: dict[str, Any]) -> tuple[str, list[dict]]:
+    """What can be refused here; whether the skill is the user's own, the API decides."""
+    name = str(arguments.get("skill") or "")
+    if not name:
+        raise ValueError("`skill` is required: a published Sefaria skill or one you saved")
+    known = skills_catalog.load().skills.get(name)
+    if known and known.system:
+        raise ValueError(f"{name} is a tool skill, not a method of study; it records no findings")
     sources = arguments.get("sources") or []
     if not any(s.get("role") == "anchor" for s in sources):
         raise ValueError("Mark at least one source as `anchor`: the passage the finding studies")
-    return skill, sources
+    return name, sources
+
+
+def _signed_in(user_id: int | str | None, what: str) -> tuple[str, str]:
+    if not user_id:
+        raise ValueError(f"Sign in with your Sefaria account to save {what}.")
+    signing_key = os.environ.get("MCP_OAUTH_SIGNING_KEY")
+    if not signing_key:
+        raise ValueError(f"Saving {what} is not configured on this server.")
+    issuer = os.environ.get("MCP_OAUTH_ISSUER", "https://chat.sefaria.org").rstrip("/")
+    return signing_key, issuer
+
+
+async def save_skill(
+    user_id: int | str | None,
+    arguments: dict[str, Any],
+    *,
+    http: httpx.AsyncClient | None = None,
+) -> dict:
+    """Save one of the user's own skills, unpublished, so findings can be saved with it."""
+    signing_key, issuer = _signed_in(user_id, "skills")
+    token = write_tokens.mint(int(user_id), signing_key, issuer)
+    payload = {k: arguments.get(k) for k in ("name", "description", "skill_md")}
+    own = http is None
+    http = http or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
+    try:
+        response = await http.post(
+            f"{api_base()}/skills", json=payload, headers={"Authorization": f"Bearer {token}"}
+        )
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            f"The skill was not saved: the findings service could not be reached "
+            f"({type(exc).__name__})"
+        ) from exc
+    finally:
+        if own:
+            await http.aclose()
+    if response.status_code not in (200, 201):
+        raise ValueError(f"The skill was not saved: {_error_of(response)}")
+    skill = response.json()["skill"]
+    return {
+        "saved": True,
+        "skill": skill,
+        "message": (
+            f"Saved as an unpublished skill (version {skill['version']}): {skill['url']}. "
+            f'Findings saved with skill "{skill["name"]}" are recorded and open by link, but '
+            "are not listed or shown beside the text until Sefaria publishes the skill."
+        ),
+    }
 
 
 async def save_finding(
@@ -117,12 +172,7 @@ async def save_finding(
     http: httpx.AsyncClient | None = None,
 ) -> dict:
     """Create the sheet (unless ``sheet_id`` is given) and record the finding."""
-    if not user_id:
-        raise ValueError("Sign in with your Sefaria account to save findings.")
-    signing_key = os.environ.get("MCP_OAUTH_SIGNING_KEY")
-    if not signing_key:
-        raise ValueError("Saving findings is not configured on this server.")
-    issuer = os.environ.get("MCP_OAUTH_ISSUER", "https://chat.sefaria.org").rstrip("/")
+    signing_key, issuer = _signed_in(user_id, "findings")
     skill, sources = _check(arguments)
 
     checked = await sefaria_client.validate_refs([s["ref"] for s in sources])
@@ -135,7 +185,7 @@ async def save_finding(
 
     token = write_tokens.mint(int(user_id), signing_key, issuer)
     payload = {
-        "skill": skill.name,
+        "skill": skill,
         "title": arguments["title"],
         "conclusion": arguments["conclusion"],
         "roles": roles,
@@ -183,11 +233,15 @@ async def save_finding(
             )
         raise ValueError(f"The finding was not saved: {error}")
     finding = response.json()["finding"]
-    return {
-        "saved": True,
-        "finding": _compact(finding),
-        "message": (
+    if finding.get("published", True):
+        message = (
             "Saved. The finding is public on Sefaria's findings pages and beside its passages in "
             f"the reader, and the source sheet is in the user's account: {finding['sheetUrl']}"
-        ),
-    }
+        )
+    else:
+        message = (
+            f"Saved, unpublished: {finding['url']} opens by link, and the source sheet is in the "
+            f"user's account: {finding['sheetUrl']}. It is not listed or shown beside the text "
+            "until Sefaria publishes its skill."
+        )
+    return {"saved": True, "finding": _compact(finding), "message": message}
