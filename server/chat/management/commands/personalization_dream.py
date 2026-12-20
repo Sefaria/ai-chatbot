@@ -9,12 +9,15 @@ time, just before their run. The loop stops when the nightly pool is empty or th
 
 from __future__ import annotations
 
+import logging
 import time
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from chat.V2.personalization import gate, profile_job, profile_store, quota
+from chat.V2.personalization import gate, profile_job, profile_store, quota, tracing
+
+logger = logging.getLogger(__name__)
 
 # unserved = due users not run, plus candidates not reached (they may not be due)
 RAN = ("applied", "no_change", "rejected", "failed")  # the job got as far as a run outcome
@@ -54,9 +57,21 @@ class Command(BaseCommand):
             )
             return
 
+        logger.info("personalization nightly start: candidates=%d", len(candidates))
+        # One Braintrust trace per night: a span per user run under a batch span.
+        batch = None
+        bt_logger = tracing.get_logger()
+        if bt_logger is not None:
+            try:
+                batch = bt_logger.start_span(
+                    name="personalization-nightly", metadata={"candidates": len(candidates)}
+                )
+            except Exception:
+                batch = None
         started = time.monotonic()
         counts: dict[str, int] = {}
         due = served = examined = 0
+        cost = 0.0
         stop = "none"
         for user_id in candidates:
             if time.monotonic() - started >= budget:
@@ -70,7 +85,14 @@ class Command(BaseCommand):
                 if not is_due(user_id):
                     continue
                 due += 1
-                status = profile_job.run_profile_job(user_id, "nightly", now=now).status
+                span = tracing.start_job_span(batch, user_id, "nightly")
+                result = None
+                try:
+                    result = profile_job.run_profile_job(user_id, "nightly", now=now)
+                finally:
+                    tracing.end_job_span(span, result)
+                status = result.status
+                cost += result.cost_usd or 0.0
             except Exception as exc:  # one user's error must not end the night
                 status = "exception"
                 self.stderr.write(f"dream: user failed: {type(exc).__name__}")
@@ -83,9 +105,35 @@ class Command(BaseCommand):
         attempted = sum(counts.values())
         not_screened = len(candidates) - examined
         summary = ", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "none"
+        unserved = due - served + not_screened
         self.stdout.write(
             f"dream: {attempted} user(s) run ({summary}); candidates={len(candidates)} "
-            f"due={due} unserved={due - served + not_screened} not_screened={not_screened} stopped={stop}"
+            f"due={due} unserved={unserved} not_screened={not_screened} stopped={stop}"
         )
+        totals = {
+            "served": served,
+            "applied": counts.get("applied", 0),
+            "no_change": counts.get("no_change", 0),
+            "rejected": counts.get("rejected", 0),
+            "failed": counts.get("failed", 0) + counts.get("exception", 0),
+            "over_limit": counts.get("quota", 0),
+            "busy": counts.get("busy", 0),
+            "candidates": len(candidates),
+            "due": due,
+            "unserved": unserved,
+            "cost_usd": round(cost, 6),
+        }
+        logger.info(
+            "personalization nightly end: stopped=%s %s",
+            stop,
+            " ".join(f"{k}={v}" for k, v in totals.items()),
+        )
+        if batch is not None:
+            try:
+                batch.log(metadata={"stopped": stop, "summary": totals}, metrics=totals)
+                batch.end()
+            except Exception:
+                logger.debug("Could not close the nightly span", exc_info=True)
+            tracing.flush()
         if attempted and all(status in FAILED for status in counts):
             raise CommandError("dream: every attempted user failed")
