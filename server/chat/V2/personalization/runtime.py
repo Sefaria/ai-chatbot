@@ -193,7 +193,9 @@ def _drain(user_id: str) -> None:
 def queue_job(user_id: str, trigger: str) -> None:
     """Queue a Profile job on a small background pool (2 workers). One user's jobs run one at a
     time, in the order queued. Never blocks the reply and never raises. While
-    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch) is queued."""
+    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch, or `PERSONALIZATION_EVERY_MESSAGE`) is queued.
+    A job reads all of the user's prompts, so a trigger already waiting for this user (not the one
+    running) absorbs the new one: one more run still follows the running one."""
     global _pending
     if not settings.PERSONALIZATION_LIVE_TRIGGERS and trigger != EVERY_MESSAGE:
         return
@@ -203,10 +205,12 @@ def queue_job(user_id: str, trigger: str) -> None:
     except Exception:
         logger.debug("Could not read the Profile switch; queueing anyway", exc_info=True)
     try:
-        with _idle:
-            _pending += 1
         with _pool_lock:
             queue = _user_queues.get(user_id)
+            if queue is not None and trigger in queue:
+                return  # the same job is already waiting: it will read these prompts too
+            with _idle:
+                _pending += 1
             if queue is not None:
                 queue.append(trigger)  # a worker is already draining this user
                 return

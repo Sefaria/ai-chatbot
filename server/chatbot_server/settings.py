@@ -264,10 +264,16 @@ from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
 
-# Profile and Instructions personalization (lab deployments only, see chat/V2/personalization/gate.py).
+# Profile and Instructions personalization (see chat/V2/personalization/README.md and gate.py).
 PERSONALIZATION_MODEL = os.environ.get("PERSONALIZATION_MODEL", _GUARDRAIL_MODEL_DEFAULT)
-# A request-level override works only on a non-production ENVIRONMENT.
+# The production switch: on, every signed-in user gets Profile and Instructions in any environment,
+# production included. Off (default), the lab path below is the only way in. Also the kill switch.
+PERSONALIZATION_ENABLED = os.environ.get("PERSONALIZATION_ENABLED") == "true"
+# A request-level override works only on a non-production ENVIRONMENT (the lab path).
 PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENABLED") == "true"
+# Queue the Profile job after every successful personalized-eligible reply, for every signed-in
+# user, in any environment. Independent of PERSONALIZATION_LIVE_TRIGGERS and of the lab switch.
+PERSONALIZATION_EVERY_MESSAGE = os.environ.get("PERSONALIZATION_EVERY_MESSAGE") == "true"
 # The POC's live triggers (first message of a chat, every message, idle sweep). Off: the Profile is
 # built only by the nightly `personalization_dream` and Run Now.
 PERSONALIZATION_LIVE_TRIGGERS = os.environ.get("PERSONALIZATION_LIVE_TRIGGERS") == "true"
