@@ -4,7 +4,7 @@ import pytest
 
 from chat.V2.prompts.chapters import chapter_sha, load_chapter
 
-NAMES = ["personalization_answer", "profile_writer"]
+NAMES = ["personalization_answer", "profile_update"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -19,7 +19,7 @@ def test_chapter_loads_with_its_rules(name):
 
 def test_both_chapters_carry_the_core_rules():
     assert "Instructions override the Profile" in load_chapter("personalization_answer")
-    assert "under 150 words" in load_chapter("profile_writer")
+    assert "under 150 words" in load_chapter("profile_update")
 
 
 @pytest.mark.parametrize("name", NAMES)

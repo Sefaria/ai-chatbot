@@ -265,7 +265,6 @@ class TurnOrchestrator:
                 on_first_final_text_delta=emit_synthesis_status_once,
                 should_cancel=should_cancel,
             )
-            # The repaired text replaces the draft.
             output = repair_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
             validation_result = await validator.validate_response(output)
             sdk_result.llm_call_count += repair_result.llm_call_count
@@ -302,7 +301,7 @@ class TurnOrchestrator:
             metrics=metrics,
         )
 
-        response = build_agent_response(
+        return build_agent_response(
             content=output,
             tool_calls=tool_calls_list,
             latency_ms=latency_ms,
@@ -313,8 +312,3 @@ class TurnOrchestrator:
             total_cost_usd=sdk_result.total_cost_usd,
             narration_segments=sdk_result.narration_segments,
         )
-        try:
-            response.span_export = bt_span.export()
-        except Exception:
-            response.span_export = None
-        return response
