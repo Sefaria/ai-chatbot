@@ -27,6 +27,7 @@ USER = "night-user"
 def env(monkeypatch, settings):
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("PERSONALIZATION_OVERRIDE_ALLOW_ALL", "true")
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", "true")
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
     settings.PERSONALIZATION_JEV_GATE = "off"
 
@@ -380,3 +381,19 @@ def test_the_nightly_summary_counts_over_limit_and_failed(llm, bt, monkeypatch):
     )
     assert statuses == ["error", "over_limit"]
     assert ProfileWriterRun.objects.filter(status="over_limit").count() == 1
+
+
+@pytest.mark.parametrize("value", ["", "false", "0", "yes"])
+def test_the_nightly_run_is_off_unless_switched_on(llm, monkeypatch, value):
+    add_prompt(USER, "What does Rashi say on Genesis 1:1?", at=ago(hours=5))
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", value)
+    assert "dream skipped: the nightly run is switched off" in command("personalization_dream")
+    assert llm.calls == []
+    assert not ProfileWriterRun.objects.exists()
+
+
+def test_the_nightly_run_works_when_switched_on(llm, monkeypatch):
+    add_prompt(USER, "What does Rashi say on Genesis 1:1?", at=ago(hours=5))
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", "TRUE")
+    command("personalization_dream")
+    assert len(llm.calls) == 1

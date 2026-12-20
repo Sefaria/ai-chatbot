@@ -46,6 +46,12 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="list the users, run nothing")
 
     def handle(self, *args, **options):
+        if not gate.nightly_enabled():
+            logger.info(
+                "personalization nightly skipped: PERSONALIZATION_NIGHTLY_ENABLED is not true"
+            )
+            self.stdout.write("dream skipped: the nightly run is switched off")
+            return
         now = timezone.now()
         active_days = quota.limit("PERSONALIZATION_NIGHTLY_ACTIVE_DAYS", 30)
         budget = quota.limit("PERSONALIZATION_NIGHTLY_MAX_MINUTES", 240) * 60
