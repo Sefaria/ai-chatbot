@@ -10,7 +10,6 @@ handler. Returns ("applied" | "refused", reason); on a refusal nothing changed.
 from __future__ import annotations
 
 import logging
-import time
 from datetime import datetime
 
 from django.conf import settings
@@ -21,7 +20,7 @@ from chat.V2.prompts.chapters import chapter_source, load_chapter
 
 from .checks import check_profile, never_store_text, normalize_heading
 from .core_slots import CORE_HEADINGS, CORE_KEYS
-from .llm import AnthropicLLMClient, LLMClient
+from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .parsing import clean_text, parse_json_object
 from .profile_store import (
     SectionData,
@@ -139,21 +138,6 @@ def _apply(sections: list[SectionData], entries: list[dict], now: datetime) -> l
     return ordered
 
 
-class _Deadline:
-    """Wraps the model client: every call gets the time left of one shared budget, and a call
-    after the budget is spent fails at once. One edit, with its retry, never waits longer."""
-
-    def __init__(self, llm: LLMClient, seconds: float):
-        self.llm, self.end = llm, time.monotonic() + seconds
-
-    def complete(self, **kwargs):
-        left = self.end - time.monotonic()
-        if left <= 0:
-            raise TimeoutError("profile edit budget spent")
-        kwargs["timeout"] = round(max(min(kwargs.get("timeout") or left, left), 0.05), 2)
-        return self.llm.complete(**kwargs)
-
-
 def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple[str, str]:
     if not get_settings(user_id).profile_enabled:
         return _refuse("profile_off")
@@ -167,7 +151,11 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
     base = llm or AnthropicLLMClient()
     if hasattr(base, "with_max_retries"):
         base = base.with_max_retries(0)
-    llm = _Deadline(base, float(settings.PERSONALIZATION_MODEL_TIMEOUT))
+    # The never-store check's calls count in the run's cost as well as the edit call.
+    usage = rec.setdefault("usage", Usage())
+    llm = MeteredLLMClient(
+        BoundedLLMClient(base, float(settings.PERSONALIZATION_MODEL_TIMEOUT)), usage
+    )
     for _ in range(2):
         current = get_settings(user_id)
         status, reason = _attempt(user_id, text, llm, rec, current)
@@ -195,12 +183,6 @@ def _attempt(user_id, text, llm, rec, current) -> tuple[str, str]:
             timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
         )
         raw = result.text
-        rec.update(
-            model=settings.PERSONALIZATION_MODEL,
-            input_tokens=result.input_tokens or None,
-            output_tokens=result.output_tokens or None,
-            cost_usd=round(result.cost_usd, 6) if result.input_tokens else None,
-        )
     except Exception as exc:  # a model error: nothing changes
         logger.warning("profile edit failed: %s", type(exc).__name__)
         return _refuse("bad_reply")
@@ -274,6 +256,7 @@ def _reason_code(status: str, reason: str, rec: dict) -> str:
 def _record(user_id: str, started: datetime, rec: dict, status: str, reason: str) -> None:
     """Store the run row: fixed codes, cost and the stored Profile only (`profile_after` just for an
     applied edit). A failure to store never changes the edit's result."""
+    usage = rec.get("usage") or Usage()
     try:
         record_run_guarded(
             expected_revision=(
@@ -290,10 +273,10 @@ def _record(user_id: str, started: datetime, rec: dict, status: str, reason: str
             profile_before=rec.get("profile_before", ""),
             profile_after=rec.get("profile_after", ""),
             chapter_hashes={CHAPTER: chapter_source(CHAPTER)},
-            model=rec.get("model", ""),
-            input_tokens=rec.get("input_tokens"),
-            output_tokens=rec.get("output_tokens"),
-            cost_usd=rec.get("cost_usd"),
+            model=usage.model,
+            input_tokens=usage.input_tokens or None,
+            output_tokens=usage.output_tokens or None,
+            cost_usd=round(usage.cost_usd, 6) if usage.input_tokens else None,
             status=status,
             reason=(reason or "")[:MAX_REASON],
         )

@@ -674,3 +674,21 @@ def test_a_keyless_removal_of_a_core_heading_removes_core_and_dynamic_rows():
 
     rows = _apply(_core_and_dynamic_interests(), [{"heading": "Current interests", "body": ""}], T)
     assert not [r for r in rows if r.heading == "Current interests"]
+
+
+def test_an_edit_run_cost_includes_its_never_store_check():
+    put_interests()
+    body = "You study only the weekly parsha."
+    llm = edit_model(
+        {
+            "status": "applied",
+            "reason": "Done.",
+            "sections": [{"key": "current_interests", "heading": "x", "body": body}],
+        }
+    )
+    status, _ = edit_profile(USER, "only in the context of parsha", llm=llm)
+    assert status == "applied"
+    assert any("yes or no" in c["system"] for c in llm.calls)
+    run = ProfileWriterRun.objects.get(trigger="edit")
+    sent = sum((len(c["system"]) + len(c["user"])) // 4 for c in llm.calls)
+    assert run.input_tokens == sent  # the edit call and the check call

@@ -35,7 +35,7 @@ from .checks import MAX_WORDS, check_profile, normalize_heading, word_count
 from .core_slots import CORE_KEYS
 from .jev import JevClient
 from .jev_gate import ask_gate
-from .llm import AnthropicLLMClient, LLMClient
+from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .profile_store import (
     PromptRow,
     SectionData,
@@ -82,20 +82,6 @@ class RunResult:
 
 
 @dataclass
-class _Usage:
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cost_usd: float = 0.0
-    model: str = ""
-
-    def add(self, result, model: str) -> None:
-        self.input_tokens += result.input_tokens
-        self.output_tokens += result.output_tokens
-        self.cost_usd += result.cost_usd
-        self.model = model
-
-
-@dataclass
 class _Ctx:
     user_id: str
     trigger: str
@@ -106,7 +92,7 @@ class _Ctx:
     gate: dict | None = None
     sections: list[dict] = field(default_factory=list)
     profile_before: str = ""
-    usage: _Usage = field(default_factory=_Usage)
+    usage: Usage = field(default_factory=Usage)
 
 
 class _Fail(Exception):
@@ -142,6 +128,7 @@ def run_profile_job(
 
 def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
     ctx = _Ctx(user_id, trigger, started, get_settings(user_id).profile_revision)
+    llm = MeteredLLMClient(_bounded(llm), ctx.usage)
     try:
         return _steps(ctx, now, llm, jev)
     except _Fail as fail:
@@ -247,16 +234,27 @@ def _take_quota(user_id: str, trigger: str, now: datetime) -> None:
         raise _Fail("quota", "over_limit")
 
 
+def _bounded(llm: LLMClient) -> BoundedLLMClient:
+    """One deadline for the whole job (every update and never-store call), transient API errors
+    retried at most PERSONALIZATION_MODEL_RETRIES times, and no retries inside the SDK on top.
+    The deadline stays under the lock's stale time, so a slow job never loses its lock."""
+    base = llm.with_max_retries(0) if hasattr(llm, "with_max_retries") else llm
+    return BoundedLLMClient(
+        base,
+        float(settings.PERSONALIZATION_JOB_DEADLINE),
+        retries=settings.PERSONALIZATION_MODEL_RETRIES,
+    )
+
+
 def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) -> str:
-    model = settings.PERSONALIZATION_MODEL
+    """One update call. `llm` is the job's metered client, so its usage is already counted."""
     result = llm.complete(
         system=system,
         user=user,
-        model=model,
+        model=settings.PERSONALIZATION_MODEL,
         max_tokens=max_tokens,
         timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
     )
-    ctx.usage.add(result, model)
     return result.text
 
 

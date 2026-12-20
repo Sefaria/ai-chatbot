@@ -113,6 +113,91 @@ class AnthropicLLMClient:
         )
 
 
+def is_transient(exc: BaseException) -> bool:
+    """A model API error worth one more try: a timeout, a dropped connection, 429 or a 5xx.
+    Anything else (a bad request, an auth error, our own budget running out) is not."""
+    import anthropic
+
+    if isinstance(exc, anthropic.APIConnectionError):  # includes APITimeoutError
+        return True
+    if isinstance(exc, anthropic.APIStatusError):
+        return exc.status_code == 429 or exc.status_code >= 500
+    return False
+
+
+class BoundedLLMClient:
+    """Wraps a model client with one shared deadline and a bounded retry of transient errors.
+
+    Every call gets the time left of the budget as its timeout, and a call after the budget is
+    spent fails at once with `TimeoutError`. A transient API error (`is_transient`) is retried at
+    most `retries` times, with exponential backoff, while the budget still covers the wait. Wrap a
+    client with its own retries off (`AnthropicLLMClient.with_max_retries(0)`), so they don't stack.
+    """
+
+    def __init__(
+        self,
+        llm: LLMClient,
+        seconds: float,
+        *,
+        retries: int = 0,
+        backoff: float = 1.0,
+        sleep: Callable[[float], None] | None = None,
+    ):
+        self.llm, self.retries, self.backoff = llm, retries, backoff
+        self._sleep = sleep or time.sleep
+        self.end = time.monotonic() + seconds
+
+    def complete(self, **kwargs):
+        asked = kwargs.get("timeout")
+        attempt = 0
+        while True:
+            left = self.end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("model call budget spent")
+            kwargs["timeout"] = round(max(min(asked or left, left), 0.05), 2)
+            try:
+                return self.llm.complete(**kwargs)
+            except Exception as exc:
+                delay = self.backoff * 2**attempt
+                if (
+                    attempt >= self.retries
+                    or not is_transient(exc)
+                    or self.end - time.monotonic() <= delay
+                ):
+                    raise
+                attempt += 1
+                self._sleep(delay)
+
+
+@dataclass
+class Usage:
+    """Tokens and cost summed over every model call of one run."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    model: str = ""
+
+    def add(self, result: LLMResult, model: str) -> None:
+        self.input_tokens += result.input_tokens
+        self.output_tokens += result.output_tokens
+        self.cost_usd += result.cost_usd
+        self.model = model
+
+
+class MeteredLLMClient:
+    """Adds every call's tokens and cost to `usage`, so a run's recorded cost covers all its calls
+    (the never-store checks as well as the update)."""
+
+    def __init__(self, llm: LLMClient, usage: Usage):
+        self.llm, self.usage = llm, usage
+
+    def complete(self, **kwargs):
+        result = self.llm.complete(**kwargs)
+        self.usage.add(result, kwargs.get("model", ""))
+        return result
+
+
 class LLMCallError(RuntimeError):
     """A headless model call failed. The message is a fixed phrase and an exit code at most:
     never the command line, the prompts or the process's stderr."""
