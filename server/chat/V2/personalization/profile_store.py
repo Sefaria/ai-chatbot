@@ -16,12 +16,15 @@ from django.utils import timezone
 from chat.models import (
     ChatMessage,
     ChatSession,
+    LabJobLock,
+    LabQuota,
     PersonalizationSettings,
     ProfileSection,
     ProfileWriterRun,
 )
 
 from . import config
+from .quota import ALL_KEY, NIGHTLY_KEY
 
 TARGETS = ("instructions", "profile")
 # A turn still STARTED or RUNNING after this long is treated as abandoned: it neither blocks the
@@ -233,6 +236,49 @@ def clear_profile(user_id: str) -> SettingsData:
             ]
         )
         return _settings_data(row)
+
+
+def delete_user_data(user_id: str, *, keep_marker: bool = True) -> dict[str, int]:
+    """Delete everything personalization holds for one user, for a deleted Sefaria account:
+    Profile sections, run rows, quota counters and the job lock keyed to them, the notice flag kept
+    on their messages, and the Instructions. Chats are not touched.
+
+    The settings row is kept with no text and both switches off (`keep_marker`), or only when the
+    user still has chats: the nightly update picks users from their chats and would otherwise write
+    a new Profile from them, including from a chat sent later with a token issued before the
+    deletion. Its revision moves on, so a job already running cannot write its Profile back.
+    Idempotent: a second call finds nothing to delete. Returns the deleted row counts."""
+    if not user_id or user_id in (ALL_KEY, NIGHTLY_KEY):
+        raise ValueError("not a user id")
+    with transaction.atomic():
+        row = _locked_row(user_id)
+        revision = row.profile_revision + 1
+        counts = {
+            "sections": ProfileSection.objects.filter(user_id=user_id).delete()[0],
+            "runs": ProfileWriterRun.objects.filter(user_id=user_id).delete()[0],
+            "quotas": LabQuota.objects.filter(key=user_id).delete()[0],
+            "locks": LabJobLock.objects.filter(user_id=user_id).delete()[0],
+            "notices": ChatMessage.objects.filter(
+                user_id=user_id, personalization__isnull=False
+            ).update(personalization=None),
+        }
+        if not keep_marker and not ChatMessage.objects.filter(user_id=user_id).exists():
+            row.delete()
+            return counts
+        # Overwrite the row in place (every field back to its default) rather than delete it, so a
+        # job waiting on this row's lock finds it and stops at the moved revision.
+        now = timezone.now()
+        PersonalizationSettings(
+            pk=row.pk,
+            user_id=user_id,
+            instructions_enabled=False,
+            profile_enabled=False,
+            profile_revision=revision,
+            processed_through=now,
+            cleared_at=now,
+            last_run_at=now,
+        ).save(force_update=True)
+    return counts
 
 
 def take_notice(user_id: str, message_id: str | None = None) -> bool:
