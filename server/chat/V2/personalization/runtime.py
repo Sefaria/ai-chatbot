@@ -30,7 +30,7 @@ class PersonalizationContext:
 
 
 def notice_for_message(user_id: str, message_id: str | None) -> bool:
-    """Whether the turn that answered this user message showed the one-time notice. Kept in the
+    """Whether the turn that answered this user message showed the notice. Kept in the
     database, not process memory, so the recover path can repeat it from any worker."""
     try:
         return profile_store.notice_shown_for(user_id, message_id)
@@ -61,8 +61,11 @@ def context_for_request(
         if not instructions and not profile:
             return PersonalizationContext()
 
-        # The notice is about the Profile: only a turn that carries the Profile block shows it.
-        notice = profile_store.take_notice(user_id, message_id) if profile else False
+        # Every turn that carries the Profile block shows the notice; the widget keeps it up for the
+        # chat and hides it for good once the reader dismisses it (Penina, 2026-12-20).
+        notice = bool(profile)
+        if notice:
+            profile_store.record_notice_turn(user_id, message_id)
         meta = {
             "personalized": True,
             "profile_on": settings_row.profile_enabled,

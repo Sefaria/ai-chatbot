@@ -852,28 +852,21 @@ step('R2', 'Chat before any Profile: no notice on answer 1; the notice appears o
     "I'm new to Chassidic thought: what is the Chassidic angle on this week's Torah portion? Please answer in English, kept simple.",
   ];
   // With "update after every message" On (production-like) the Profile is written about 20 s after an answer, so the notice
-  // belongs to the first answer given once a Profile exists (the second answer of chat 1) and stays up in that chat. The server
-  // raises the notice once per applied Profile update, not once per chat (take_notice in profile_store.py): a new chat shows it
-  // only if a later update changed the Profile, so chat 2 is logged, not asserted (R4 asserts it after a forced change). A turn
-  // that stalled and was asked again lost its notice with the failed first try, so that answer is not asserted either.
+  // belongs to the first answer given once a Profile exists (the second answer of chat 1, or the first of chat 2), and shows
+  // in every chat until dismissed (Penina, 2026-12-20). Answer 1 can never have it: the Profile was cleared in R0.
   let toastedInChat = false;
-  let noticeSeen = false;
   for (const [i, q] of qs.entries()) {
     if (i === 0 || i === 2) toastedInChat = false;
     const hadProfile = !!(await profileState(s)).text;
-    const stallsBefore = stallsThisStep;
     const { la, text, profileUsed } = await ask(s, q, { fresh: i === 0 || i === 2 });
-    const stalled = stallsThisStep > stallsBefore;
     expect(text.length).toBeGreaterThan(40);
     const notices = await toastOf(la).count();
-    quote(`answer ${i + 1} (complete; toasts ${notices}; Profile existed before asking: ${hadProfile}; stalled and re-asked: ${stalled}; profile-used line: ${profileUsed ? 'yes' : 'no'}; first 15 words)`, words(text));
+    quote(`answer ${i + 1} (complete; toasts ${notices}; Profile existed before asking: ${hadProfile}; profile-used line: ${profileUsed ? 'yes' : 'no'}; first 15 words)`, words(text));
     await shot(s.page, `R2-chat-${i + 1}`);
     if (i === 0) expect(notices, 'no notice on the first answer, before any Profile').toBe(0);
-    else if (stalled) evidence.push(`answer ${i + 1}: stalled and re-asked, notice not asserted (the failed first try may have taken it)`);
     else if (toastedInChat) expect(notices, `notice stays up on answer ${i + 1}`).toBe(1);
-    else if (hadProfile && !noticeSeen) expect(notices, `notice on the first personalized answer (${i + 1})`).toBe(1);
-    else if (hadProfile) evidence.push(`answer ${i + 1}: first answer of a later chat, notice ${notices ? 'shown' : 'not shown (the last update did not change the Profile)'}`);
-    if (notices) { toastedInChat = true; noticeSeen = true; }
+    else if (hadProfile) expect(notices, `notice on the first personalized answer (${i + 1})`).toBe(1);
+    if (notices) toastedInChat = true;
   }
 });
 
