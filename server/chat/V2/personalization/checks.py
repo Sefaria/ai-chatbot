@@ -67,14 +67,15 @@ def check_profile(sections: list[SectionData], llm: LLMClient | None) -> CheckRe
     text = render_profile(sections)
     if never_store_text(text):
         return _fail("never_store_terms")
+    cfg = config.get()
     if llm is not None:
         for _attempt in range(2):  # an unparseable reply gets one more ask
             answer = llm.complete(
                 system=MODEL_CHECK_SYSTEM,
                 user=f"<profile>\n{clean_text(text)}\n</profile>",
-                model=config.get().model,
+                model=cfg.model,
                 max_tokens=5,
-                timeout=config.get().model_timeout,
+                timeout=cfg.model_timeout,
             )
             verdict = _normalize_verdict(answer.text)
             if verdict == "NO":
@@ -83,7 +84,6 @@ def check_profile(sections: list[SectionData], llm: LLMClient | None) -> CheckRe
                 return _fail("never_store_model")
         else:
             return _fail("never_store_unparseable")
-    cfg = config.get()
     if sum(1 for s in sections if s.kind == "dynamic") > cfg.profile_max_dynamic:
         return _fail("dynamic_cap")
     if word_count(sections) >= cfg.profile_max_words:  # "under N", as the update validator

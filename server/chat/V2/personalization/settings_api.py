@@ -122,12 +122,13 @@ def _lab_diagnostics(user_id: str) -> dict:
     """Why did the Profile not update: the user's latest runs (no text) and the job's limits."""
     from ...models import LabJobLock, LabQuota, ProfileWriterRun
 
+    cfg = config.get()
     now = timezone.now()
     hour = now.replace(minute=0, second=0, microsecond=0)
     runs = (
         ProfileWriterRun.objects.filter(user_id=user_id)
         .order_by("-started_at", "-id")
-        .only("started_at", "trigger", "window", "status", "reason")[: config.get().recent_runs]
+        .only("started_at", "trigger", "window", "status", "reason")[: cfg.recent_runs]
     )
     used = (
         LabQuota.objects.filter(scope="job", key=user_id, window_start=hour)
@@ -135,7 +136,7 @@ def _lab_diagnostics(user_id: str) -> dict:
         .first()
     )
     lock = LabJobLock.objects.filter(user_id=user_id).first()
-    stale_before = now - timedelta(seconds=config.get().lock_stale_seconds)
+    stale_before = now - timedelta(seconds=cfg.lock_stale_seconds)
     return {
         "recentRuns": [
             {
@@ -149,7 +150,7 @@ def _lab_diagnostics(user_id: str) -> dict:
         ],
         "jobState": {
             "hourUsed": used or 0,
-            "hourLimit": config.get().job_per_hour,
+            "hourLimit": cfg.job_per_hour,
             "lockHeld": bool(
                 lock and lock.running and lock.started_at and lock.started_at > stale_before
             ),
@@ -219,8 +220,9 @@ def _handle(action: str, user_id: str, data: dict):
         if not _is_str(text):
             return _bad_request()
         text = text.strip()
-        if len(text) > config.get().max_instructions:
-            return _bad_request("too_long", max=config.get().max_instructions)
+        cfg = config.get()
+        if len(text) > cfg.max_instructions:
+            return _bad_request("too_long", max=cfg.max_instructions)
         if profile_store.set_instructions(user_id, text).changed:
             _audit(action, user_id)
         return _respond(_state(user_id))
@@ -256,8 +258,9 @@ def _handle(action: str, user_id: str, data: dict):
         if not _is_str(request_text) or not request_text.strip():
             return _bad_request()
         request_text = request_text.strip()
-        if len(request_text) > config.get().max_edit_request:
-            return _bad_request("too_long", max=config.get().max_edit_request)
+        cfg = config.get()
+        if len(request_text) > cfg.max_edit_request:
+            return _bad_request("too_long", max=cfg.max_edit_request)
         if not _take_edit_quota(user_id):
             return _respond({"error": "quota"}, status.HTTP_429_TOO_MANY_REQUESTS)
         edit_status, reason = profile_edit.edit_profile(user_id, request_text)

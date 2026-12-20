@@ -256,8 +256,7 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 #
 # Model defaults: Sonnet for the main agent, Haiku for lightweight tasks
 # (guardrail classification, summarization). Override via env vars.
-from chat.V2.personalization import config as _personalization_config  # noqa: E402
-
+from . import personalization_config as _personalization_config
 from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT

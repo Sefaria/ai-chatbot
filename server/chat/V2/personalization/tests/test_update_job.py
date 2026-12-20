@@ -244,7 +244,7 @@ def test_a_model_error_fails_without_marking_the_run():
     assert store.get_settings(USER).last_run_at is None
 
 
-def test_a_held_lock_is_busy_and_over_quota_makes_no_call(tune, monkeypatch):
+def test_a_held_lock_is_busy_and_over_quota_makes_no_call(tune):
     seed()
     lease = quota.acquire_job_lock(USER, timezone.now())
     assert run(model(reply())).status == "busy"
@@ -254,7 +254,7 @@ def test_a_held_lock_is_busy_and_over_quota_makes_no_call(tune, monkeypatch):
     assert run(llm).status == "quota" and llm.calls == []
 
 
-def test_a_used_up_day_still_lets_the_nightly_run(tune, monkeypatch):
+def test_a_used_up_day_still_lets_the_nightly_run(tune):
     seed()
     tune(job_per_day=0)
     llm = model(reply())
@@ -263,7 +263,7 @@ def test_a_used_up_day_still_lets_the_nightly_run(tune, monkeypatch):
     assert result.status != "quota"
 
 
-def test_the_nightly_pool_has_its_own_limit(tune, monkeypatch):
+def test_the_nightly_pool_has_its_own_limit(tune):
     seed()
     tune(nightly_per_day=0)
     llm = model(reply())
@@ -501,7 +501,7 @@ def test_a_job_given_an_old_now_still_holds_a_fresh_lock():
     assert row.started_at > hours_ago
 
 
-def test_a_run_refused_by_the_quota_leaves_an_over_limit_row_and_no_call(tune, monkeypatch):
+def test_a_run_refused_by_the_quota_leaves_an_over_limit_row_and_no_call(tune):
     seed()
     tune(job_per_day=0)
     llm = model(reply())

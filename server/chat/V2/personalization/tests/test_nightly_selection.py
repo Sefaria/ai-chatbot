@@ -118,7 +118,7 @@ def test_recent_prompts_make_a_never_run_user_due(llm):
     assert due()
 
 
-def test_the_active_window_is_configurable(tune, llm, monkeypatch):
+def test_the_active_window_is_configurable(tune, llm):
     tune(nightly_active_days=2)
     add_prompt(USER, "a question", at=ago(days=3))
     assert not due()
@@ -152,7 +152,7 @@ def test_dry_run_reports_the_order_and_runs_nothing(llm):
     assert llm.calls == []
 
 
-def test_a_full_nightly_pool_stops_before_any_model_call(tune, llm, monkeypatch):
+def test_a_full_nightly_pool_stops_before_any_model_call(tune, llm):
     tune(nightly_per_day=0)
     add_prompt(USER, "a question", at=ago(hours=5))
     out = command("personalization_dream")
@@ -161,7 +161,7 @@ def test_a_full_nightly_pool_stops_before_any_model_call(tune, llm, monkeypatch)
     assert llm.calls == []
 
 
-def test_the_pool_running_out_mid_night_reports_the_rest_unserved(tune, llm, monkeypatch):
+def test_the_pool_running_out_mid_night_reports_the_rest_unserved(tune, llm):
     tune(nightly_per_day=1)
     add_prompt("first-user", "a question", at=ago(hours=5))
     add_prompt("second-user", "a question", at=ago(hours=5))
@@ -171,7 +171,7 @@ def test_the_pool_running_out_mid_night_reports_the_rest_unserved(tune, llm, mon
     assert len(llm.calls) == 1
 
 
-def test_the_time_budget_stops_the_night_before_any_user(tune, llm, monkeypatch):
+def test_the_time_budget_stops_the_night_before_any_user(tune, llm):
     tune(nightly_max_minutes=0)
     add_prompt(USER, "a question", at=ago(hours=5))
     out = command("personalization_dream")

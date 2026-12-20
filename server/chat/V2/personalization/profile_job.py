@@ -30,6 +30,7 @@ from chat.V2.prompts.chapters import chapter_source, load_chapter
 
 from . import config, quota
 from .checks import check_profile, normalize_heading, word_count
+from .config import PersonalizationConfig
 from .core_slots import CORE_KEYS
 from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .profile_store import (
@@ -202,14 +203,14 @@ def _bounded(llm: LLMClient) -> BoundedLLMClient:
     return BoundedLLMClient(base, cfg.job_deadline, retries=cfg.model_retries)
 
 
-def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) -> str:
+def _call(llm: LLMClient, cfg: PersonalizationConfig, system: str, user: str) -> str:
     """One update call. `llm` is the job's metered client, so its usage is already counted."""
     result = llm.complete(
         system=system,
         user=user,
-        model=config.get().model,
-        max_tokens=max_tokens,
-        timeout=config.get().model_timeout,
+        model=cfg.model,
+        max_tokens=cfg.update_max_tokens,  # a cut reply is not JSON
+        timeout=cfg.model_timeout,
     )
     return result.text
 
@@ -219,13 +220,13 @@ def _ask_model(ctx: _Ctx, llm: LLMClient, user: str, n_prompts: int) -> tuple[li
     the same input. A reply still too long comes back with its sections, for `_fit` to trim. A
     second invalid reply fails the run, which keeps the current Profile."""
     system = load_chapter(UPDATE_CHAPTER)
-    max_tokens = config.get().update_max_tokens  # a cut reply is not JSON
-    first = _call(ctx, llm, system, user, max_tokens)
+    cfg = config.get()
+    first = _call(llm, cfg, system, user)
     try:
         return validate_update_output(first, n_prompts), False
     except UpdateOutputError as exc:
         error = exc
-    retry = _call(ctx, llm, system, f"{user}\n\n{correction_block(error, first)}", max_tokens)
+    retry = _call(llm, cfg, system, f"{user}\n\n{correction_block(error, first)}")
     try:
         return validate_update_output(retry, n_prompts), True
     except UpdateOutputError as exc:
@@ -243,7 +244,8 @@ def _fit(
     dropped; a Profile that still does not fit fails the run, as a rejected reply does."""
     kept = list(returned)
     trimmed = False
-    while word_count(_assemble(existing, kept, prompts)) >= config.get().profile_max_words:
+    max_words = config.get().profile_max_words
+    while word_count(_assemble(existing, kept, prompts)) >= max_words:
         droppable = [r for r in kept if r["origin"] == "inferred" and not _held(existing, r)]
         # never trim to an empty reply: that would read as "remove every non-user section"
         if not droppable or len(kept) == 1:

@@ -20,13 +20,42 @@ def problems(env):
     return caught.value.problems
 
 
+DEFAULTS = {
+    "model": "claude-haiku-4-5-20251001",
+    "model_timeout": 20.0,
+    "job_deadline": 120.0,
+    "model_retries": 2,
+    "lock_stale_seconds": 300,
+    "update_max_tokens": 3000,
+    "edit_max_tokens": 900,
+    "max_prompts": 150,
+    "max_prompt_chars": 1000,
+    "abandoned_turn_minutes": 15,
+    "profile_max_words": 150,
+    "profile_retry_words": 120,
+    "profile_max_dynamic": 4,
+    "max_instructions": 300,
+    "max_edit_request": 300,
+    "job_per_hour": 10,
+    "job_per_day": 300,
+    "nightly_per_day": 300,
+    "edit_per_hour": 10,
+    "edit_per_day": 300,
+    "nightly_active_days": 30,
+    "nightly_max_minutes": 240,
+    "pool_workers": 2,
+    "recent_runs": 10,
+}
+
+
 def test_no_variables_gives_todays_values():
     cfg = load({})
     assert cfg == PersonalizationConfig()
-    assert (cfg.model_timeout, cfg.job_deadline, cfg.model_retries) == (20.0, 120.0, 2)
-    assert (cfg.max_prompts, cfg.profile_max_words, cfg.profile_max_dynamic) == (150, 150, 4)
-    assert (cfg.job_per_hour, cfg.job_per_day, cfg.nightly_per_day) == (10, 300, 300)
-    assert (cfg.lock_stale_seconds, cfg.max_instructions, cfg.pool_workers) == (300, 300, 2)
+    assert dataclasses.asdict(cfg) == DEFAULTS
+
+
+def test_a_whitespace_only_variable_means_default():
+    assert load({"PERSONALIZATION_MAX_PROMPTS": "  ", "PERSONALIZATION_MODEL": "\t"}) == load({})
 
 
 def test_settings_holds_the_loaded_config():
@@ -57,6 +86,9 @@ def test_values_are_read_and_empty_means_default():
         ("PERSONALIZATION_MODEL_TIMEOUT", "nan"),
         ("PERSONALIZATION_MODEL_TIMEOUT", "inf"),
         ("PERSONALIZATION_MODEL_TIMEOUT", "fast"),
+        ("PERSONALIZATION_MAX_PROMPTS", "١٢٠"),  # non-ASCII digits
+        ("PERSONALIZATION_MAX_PROMPTS", "--5"),
+        ("PERSONALIZATION_MAX_PROMPTS", "1_0"),
     ],
 )
 def test_a_value_that_does_not_parse_is_refused(name, raw):
@@ -112,6 +144,23 @@ def test_every_problem_is_listed_at_once():
     assert len(found) == 3
     with pytest.raises(ImproperlyConfigured, match="MAX_PROMPTS.*\n.*POOL_WORKERS.*\n.*DEADLINE"):
         load({"PERSONALIZATION_MAX_PROMPTS": "many", "PERSONALIZATION_POOL_WORKERS": "99", "PERSONALIZATION_JOB_DEADLINE": "290"})  # fmt: skip
+
+
+def test_an_explicit_plus_sign_is_a_whole_number():
+    assert load({"PERSONALIZATION_MAX_PROMPTS": "+20"}).max_prompts == 20
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"pool_workers": True}, {"model": 123}, {"model_timeout": "20"}, {"max_prompts": 20.5}],
+)
+def test_a_wrong_type_is_a_config_error_not_a_type_error(overrides):
+    with pytest.raises(ConfigError):
+        PersonalizationConfig(**overrides)
+
+
+def test_an_int_is_fine_for_a_float_field():
+    assert PersonalizationConfig(model_timeout=30).model_timeout == 30
 
 
 def test_a_blank_model_is_refused():

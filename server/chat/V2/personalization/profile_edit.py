@@ -140,7 +140,8 @@ def _apply(sections: list[SectionData], entries: list[dict], now: datetime) -> l
 def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple[str, str]:
     if not get_settings(user_id).profile_enabled:
         return _refuse("profile_off")
-    text = clean_text(request or "")[: config.get().max_edit_request]
+    cfg = config.get()
+    text = clean_text(request or "")[: cfg.max_edit_request]
     if not text:
         return _refuse("empty")
     if never_store_text(text):
@@ -152,10 +153,10 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
         base = base.with_max_retries(0)
     # The never-store check's calls count in the run's cost as well as the edit call.
     usage = rec.setdefault("usage", Usage())
-    llm = MeteredLLMClient(BoundedLLMClient(base, config.get().model_timeout), usage)
+    llm = MeteredLLMClient(BoundedLLMClient(base, cfg.model_timeout), usage)
     for _ in range(2):
         current = get_settings(user_id)
-        status, reason = _attempt(user_id, text, llm, rec, current)
+        status, reason = _attempt(user_id, text, llm, rec, current, cfg)
         if status != "moved":
             return status, reason
         # The Profile moved under the edit. A Clear discards the edit; anything else gets one retry
@@ -165,7 +166,7 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
     return _refuse("busy")
 
 
-def _attempt(user_id, text, llm, rec, current) -> tuple[str, str]:
+def _attempt(user_id, text, llm, rec, current, cfg) -> tuple[str, str]:
     """One read, model call, check and write. ("moved", "") when the write lost the revision race."""
     rec["base_revision"] = current.profile_revision
     sections = get_sections(user_id)
@@ -175,9 +176,9 @@ def _attempt(user_id, text, llm, rec, current) -> tuple[str, str]:
         result = llm.complete(
             system=load_chapter(CHAPTER),
             user=user,
-            model=config.get().model,
-            max_tokens=config.get().edit_max_tokens,
-            timeout=config.get().model_timeout,
+            model=cfg.model,
+            max_tokens=cfg.edit_max_tokens,
+            timeout=cfg.model_timeout,
         )
         raw = result.text
     except Exception as exc:  # a model error: nothing changes
