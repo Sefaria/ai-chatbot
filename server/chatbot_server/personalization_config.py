@@ -24,7 +24,8 @@ Seam for a later remote source (not built): a source would return a `{env name: 
 merged over the environment and passed to `load()`, so it goes through the same parsing and
 validation; the new object would replace `settings.PERSONALIZATION` in one assignment and a bad
 remote value would keep the last good object. Only fields with `remote_ok` set would be accepted from
-it (`ENV_FIELDS` carries the flag); `pool_workers` is read once per process and stays env-only.
+it (`ENV_FIELDS` carries the flag); `pool_workers`, `plain_shadow_workers` and `plain_shadow_queue`
+are read once per process and stay env-only.
 """
 
 from __future__ import annotations
@@ -96,6 +97,22 @@ class PersonalizationConfig:
         2, 1, 16, "Background job threads per web process", remote_ok=False
     )
     recent_runs: int = _tunable(10, 1, 50, "Runs listed in the lab diagnostics")
+    # The hidden plain comparison answer (`plain_shadow.py`), run after a personalized turn
+    plain_shadow_rate: float = _tunable(
+        1.0, 0.0, 1.0, "Share of personalized turns that get a hidden plain answer (0: off)"
+    )
+    plain_shadow_per_day: int = _tunable(
+        3000, 0, 1_000_000, "Hidden plain answers per day, whole site"
+    )
+    plain_shadow_workers: int = _tunable(
+        2, 1, 8, "Hidden plain answer threads per web process", remote_ok=False
+    )
+    plain_shadow_queue: int = _tunable(
+        8, 0, 100, "Hidden plain answers waiting per web process; more are dropped", remote_ok=False
+    )
+    plain_shadow_timeout: float = _tunable(
+        300.0, 30.0, 900.0, "Seconds one hidden plain answer may run"
+    )
 
     def __post_init__(self) -> None:
         problems = _range_problems(self)

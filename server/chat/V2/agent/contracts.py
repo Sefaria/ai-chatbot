@@ -62,6 +62,8 @@ class MessageContext:
     instructions_text: str | None = None
     # Root-span metadata from personalization.runtime; None leaves the trace alone.
     personalization_meta: dict[str, Any] | None = None
+    # A hidden run (the plain comparison answer): tools that change the user's account refuse.
+    read_only: bool = False
 
 
 @dataclass

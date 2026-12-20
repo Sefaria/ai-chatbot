@@ -45,6 +45,11 @@ DEFAULTS = {
     "nightly_max_minutes": 240,
     "pool_workers": 2,
     "recent_runs": 10,
+    "plain_shadow_rate": 1.0,
+    "plain_shadow_per_day": 3000,
+    "plain_shadow_workers": 2,
+    "plain_shadow_queue": 8,
+    "plain_shadow_timeout": 300.0,
 }
 
 
@@ -176,10 +181,33 @@ def test_the_object_is_frozen_and_replace_validates():
         dataclasses.replace(cfg, profile_max_words=100)  # retry words 120 is no longer below
 
 
-def test_only_pool_workers_is_kept_from_a_later_remote_source():
+def test_only_the_pool_sizes_are_kept_from_a_later_remote_source():
     assert [name for name, (_, remote_ok) in config.ENV_FIELDS.items() if not remote_ok] == [
-        "pool_workers"
+        "pool_workers",
+        "plain_shadow_workers",
+        "plain_shadow_queue",
     ]
+
+
+@pytest.mark.parametrize(
+    "env,problem",
+    [
+        ({"PERSONALIZATION_PLAIN_SHADOW_RATE": "1.5"}, "PERSONALIZATION_PLAIN_SHADOW_RATE=1.5"),
+        ({"PERSONALIZATION_PLAIN_SHADOW_RATE": "-0.1"}, "PERSONALIZATION_PLAIN_SHADOW_RATE=-0.1"),
+        ({"PERSONALIZATION_PLAIN_SHADOW_RATE": "half"}, "PERSONALIZATION_PLAIN_SHADOW_RATE='half'"),
+        ({"PERSONALIZATION_PLAIN_SHADOW_WORKERS": "0"}, "PERSONALIZATION_PLAIN_SHADOW_WORKERS=0"),
+        ({"PERSONALIZATION_PLAIN_SHADOW_PER_DAY": "-1"}, "PERSONALIZATION_PLAIN_SHADOW_PER_DAY=-1"),
+    ],
+)
+def test_plain_shadow_values_out_of_range_stop_startup(env, problem):
+    with pytest.raises(ConfigError) as caught:
+        load(env)
+    assert any(p.startswith(problem) for p in caught.value.problems)
+
+
+def test_plain_shadow_rate_zero_and_fractions_are_read():
+    assert load({"PERSONALIZATION_PLAIN_SHADOW_RATE": "0"}).plain_shadow_rate == 0.0
+    assert load({"PERSONALIZATION_PLAIN_SHADOW_RATE": "0.25"}).plain_shadow_rate == 0.25
 
 
 @pytest.mark.parametrize("chapter,text,field", config.CHAPTER_NUMBERS)
