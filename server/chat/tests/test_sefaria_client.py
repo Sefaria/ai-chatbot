@@ -977,12 +977,11 @@ def chat_logs(caplog):
 class TestApiKeyHeader:
     """SEFARIA_API_KEY is sent as x-api-key on every Sefaria API request.
 
-    knn-search also keeps its Bearer token. The manuscript image host is not a Sefaria
+    knn-search gets the key and no Bearer token. The manuscript image host is not a Sefaria
     API host, so the key must not reach it.
     """
 
     FAKE_KEY = "sfr_test_fake"
-    FAKE_BEARER = "bearer-test-fake"
 
     async def _run(
         self,
@@ -1047,7 +1046,6 @@ class TestApiKeyHeader:
 
     async def test_every_request_path_carries_x_api_key(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1055,20 +1053,19 @@ class TestApiKeyHeader:
         for request in seen:
             assert request.headers["x-api-key"] == self.FAKE_KEY, request.url
 
-    async def test_knn_search_keeps_bearer_alongside_x_api_key(self, monkeypatch):
+    async def test_knn_search_sends_x_api_key_and_no_bearer(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
+        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", "bearer-test-fake")
 
         seen = await self._run(monkeypatch, lambda c: c.semantic_search("love"))
 
         assert len(seen) == 1
         assert seen[0].url.path == "/api/knn-search"
         assert seen[0].headers["x-api-key"] == self.FAKE_KEY
-        assert seen[0].headers["authorization"] == f"Bearer {self.FAKE_BEARER}"
+        assert "authorization" not in seen[0].headers
 
     async def test_no_x_api_key_when_key_unset(self, monkeypatch):
         monkeypatch.delenv("SEFARIA_API_KEY", raising=False)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1423,7 +1420,6 @@ class TestApiKeyHeader:
     async def test_chatbot_never_sends_mcp_key(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.LA_KEY)
         monkeypatch.setenv("MCP_SEFARIA_API_KEY", self.MCP_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1434,7 +1430,6 @@ class TestApiKeyHeader:
     async def test_chatbot_sends_no_key_when_only_mcp_key_is_set(self, monkeypatch):
         monkeypatch.delenv("SEFARIA_API_KEY", raising=False)
         monkeypatch.setenv("MCP_SEFARIA_API_KEY", self.MCP_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1478,7 +1473,6 @@ class TestApiKeyHeader:
         from chat import sefaria_base_url
 
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
         monkeypatch.delenv("SEFARIA_API_KEY_EXTRA_HOSTS", raising=False)
         monkeypatch.setenv("SEFARIA_API_BASE_URL", "https://www.sefaria.org")
         sefaria_base_url._request_sefaria_base_url.set("https://www.sefaria.org.il")
@@ -1489,4 +1483,3 @@ class TestApiKeyHeader:
 
         assert [r.url.host for r in seen] == ["www.sefaria.org.il"]
         assert seen[0].headers["x-api-key"] == self.FAKE_KEY
-        assert seen[0].headers["authorization"] == f"Bearer {self.FAKE_BEARER}"
