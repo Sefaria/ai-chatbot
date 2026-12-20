@@ -24,13 +24,12 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from django.conf import settings
 from django.utils import timezone
 
 from chat.V2.prompts.chapters import chapter_source, load_chapter
 
-from . import quota
-from .checks import MAX_WORDS, check_profile, normalize_heading, word_count
+from . import config, quota
+from .checks import check_profile, normalize_heading, word_count
 from .core_slots import CORE_KEYS
 from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .profile_store import (
@@ -56,8 +55,6 @@ from .update_io import (
 logger = logging.getLogger(__name__)
 
 UPDATE_CHAPTER = "profile_update"
-UPDATE_MAX_TOKENS = 3000  # 12 sections under 150 words fit well under this; a cut reply is not JSON
-STALE_DAYS = 60  # the window of the retiring dream command
 REVISION_MOVED = "revision_moved"
 PROFILE_OFF = "profile_off"
 # Run reasons of the single update path (fixed codes).
@@ -186,42 +183,23 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient) -> RunResult:
 def _take_quota(user_id: str, trigger: str, now: datetime) -> None:
     hour = now.replace(minute=0, second=0, microsecond=0)
     day = hour.replace(hour=0)
+    cfg = config.get()
     if trigger == "nightly":
         # One run per user per night: only the nightly pool applies (see `quota.NIGHTLY_KEY`).
-        checks = [
-            (
-                quota.NIGHTLY_KEY,
-                day,
-                quota.limit("PERSONALIZATION_NIGHTLY_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
-            )
-        ]
+        checks = [(quota.NIGHTLY_KEY, day, cfg.nightly_per_day)]
     else:
-        checks = [
-            (
-                user_id,
-                hour,
-                quota.limit("PERSONALIZATION_JOB_PER_HOUR", quota.JOB_PER_HOUR_DEFAULT),
-            ),
-            (
-                quota.ALL_KEY,
-                day,
-                quota.limit("PERSONALIZATION_JOB_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
-            ),
-        ]
+        checks = [(user_id, hour, cfg.job_per_hour), (quota.ALL_KEY, day, cfg.job_per_day)]
     if not quota.take_quotas("job", checks):
         raise _Fail("quota", "over_limit")
 
 
 def _bounded(llm: LLMClient) -> BoundedLLMClient:
     """One deadline for the whole job (every update and never-store call), transient API errors
-    retried at most PERSONALIZATION_MODEL_RETRIES times, and no retries inside the SDK on top.
+    retried at most `model_retries` times, and no retries inside the SDK on top.
     The deadline stays under the lock's stale time, so a slow job never loses its lock."""
     base = llm.with_max_retries(0) if hasattr(llm, "with_max_retries") else llm
-    return BoundedLLMClient(
-        base,
-        float(settings.PERSONALIZATION_JOB_DEADLINE),
-        retries=settings.PERSONALIZATION_MODEL_RETRIES,
-    )
+    cfg = config.get()
+    return BoundedLLMClient(base, cfg.job_deadline, retries=cfg.model_retries)
 
 
 def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) -> str:
@@ -229,9 +207,9 @@ def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) ->
     result = llm.complete(
         system=system,
         user=user,
-        model=settings.PERSONALIZATION_MODEL,
+        model=config.get().model,
         max_tokens=max_tokens,
-        timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
+        timeout=config.get().model_timeout,
     )
     return result.text
 
@@ -241,14 +219,13 @@ def _ask_model(ctx: _Ctx, llm: LLMClient, user: str, n_prompts: int) -> tuple[li
     the same input. A reply still too long comes back with its sections, for `_fit` to trim. A
     second invalid reply fails the run, which keeps the current Profile."""
     system = load_chapter(UPDATE_CHAPTER)
-    first = _call(ctx, llm, system, user, UPDATE_MAX_TOKENS)
+    max_tokens = config.get().update_max_tokens  # a cut reply is not JSON
+    first = _call(ctx, llm, system, user, max_tokens)
     try:
         return validate_update_output(first, n_prompts), False
     except UpdateOutputError as exc:
         error = exc
-    retry = _call(
-        ctx, llm, system, f"{user}\n\n{correction_block(error, first)}", UPDATE_MAX_TOKENS
-    )
+    retry = _call(ctx, llm, system, f"{user}\n\n{correction_block(error, first)}", max_tokens)
     try:
         return validate_update_output(retry, n_prompts), True
     except UpdateOutputError as exc:
@@ -266,7 +243,7 @@ def _fit(
     dropped; a Profile that still does not fit fails the run, as a rejected reply does."""
     kept = list(returned)
     trimmed = False
-    while word_count(_assemble(existing, kept, prompts)) >= MAX_WORDS:
+    while word_count(_assemble(existing, kept, prompts)) >= config.get().profile_max_words:
         droppable = [r for r in kept if r["origin"] == "inferred" and not _held(existing, r)]
         # never trim to an empty reply: that would read as "remove every non-user section"
         if not droppable or len(kept) == 1:

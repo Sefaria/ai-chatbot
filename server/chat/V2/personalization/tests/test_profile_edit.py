@@ -478,8 +478,8 @@ def test_a_failing_check_call_refuses_instead_of_raising():
     assert ProfileWriterRun.objects.get(trigger="edit").status == "failed"
 
 
-def test_the_whole_edit_shares_one_model_budget(settings):
-    settings.PERSONALIZATION_MODEL_TIMEOUT = 0.3
+def test_the_whole_edit_shares_one_model_budget(tune, settings):
+    tune(_validate=False, model_timeout=0.3)
     put_interests()
     llm = _racing_model(0, [])
     real = llm.responder

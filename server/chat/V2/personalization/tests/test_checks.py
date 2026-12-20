@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from chat.V2.personalization.checks import MAX_DYNAMIC, MAX_WORDS, check_profile
+from chat.V2.personalization.checks import check_profile
 from chat.V2.personalization.llm import FakeLLMClient
 from chat.V2.personalization.profile_store import SectionData
 
@@ -22,7 +22,6 @@ def test_passes_a_small_profile_without_a_model():
 
 
 def test_149_words_pass_and_150_fail():
-    assert MAX_WORDS == 150  # "under 150", as the update validator
     assert check_profile([sec("Notes", " ".join(["word"] * 149))], None).ok
     result = check_profile([sec("Notes", " ".join(["word"] * 150))], None)
     assert not result.ok and result.failed == "words"
@@ -34,7 +33,6 @@ def test_words_count_across_sections():
 
 
 def test_five_dynamic_sections_fail():
-    assert MAX_DYNAMIC == 4
     four = [sec(f"Topic {i}", "x") for i in range(4)]
     assert check_profile(four, None).ok
     result = check_profile(four + [sec("Topic 5", "x")], None)
@@ -135,3 +133,11 @@ def test_never_store_checks_run_before_the_size_checks():
     too_long = [sec("Notes", " ".join(["w"] * 200))]
     assert check_profile(too_long, llm_says("yes")).failed == "never_store_model"
     assert check_profile(too_long, llm_says("no")).failed == "words"
+
+
+def test_the_word_and_dynamic_limits_come_from_the_config(tune):
+    tune(profile_max_words=100, profile_retry_words=80, profile_max_dynamic=1)
+    assert check_profile([sec("Notes", " ".join(["word"] * 99))], None).ok
+    assert check_profile([sec("Notes", " ".join(["word"] * 100))], None).failed == "words"
+    two = [sec("Topic 1", "x"), sec("Topic 2", "x")]
+    assert check_profile(two, None).failed == "dynamic_cap"

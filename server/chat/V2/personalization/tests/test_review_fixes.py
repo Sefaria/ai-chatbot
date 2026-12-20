@@ -9,12 +9,14 @@ from django.utils import timezone
 from chat.models import ProfileWriterRun
 from chat.V2.personalization import profile_edit, profile_job, quota, runtime
 from chat.V2.personalization import profile_store as store
+from chat.V2.personalization.config import PersonalizationConfig
 from chat.V2.personalization.llm import FakeLLMClient
 from chat.V2.personalization.profile_job import run_profile_job
 from chat.V2.personalization.profile_store import SectionData
 
 from .test_profile_store import add_prompt
 
+STALE = PersonalizationConfig().lock_stale_seconds  # the default lock stale time
 pytestmark = pytest.mark.django_db
 
 USER = "user-rf"
@@ -63,12 +65,12 @@ def test_a_worker_whose_lock_was_taken_over_cannot_release_the_new_holders_lock(
     t0 = NOW
     old = quota.acquire_job_lock(USER, t0)
     assert old
-    new = quota.acquire_job_lock(USER, t0 + timedelta(seconds=quota.LOCK_STALE_SECONDS + 10))
+    new = quota.acquire_job_lock(USER, t0 + timedelta(seconds=STALE + 10))
     assert new and new != old
     quota.release_job_lock(USER, old)  # the stale worker finishing late
-    assert not quota.acquire_job_lock(USER, t0 + timedelta(seconds=quota.LOCK_STALE_SECONDS + 20))
+    assert not quota.acquire_job_lock(USER, t0 + timedelta(seconds=STALE + 20))
     quota.release_job_lock(USER, new)
-    assert quota.acquire_job_lock(USER, t0 + timedelta(seconds=quota.LOCK_STALE_SECONDS + 30))
+    assert quota.acquire_job_lock(USER, t0 + timedelta(seconds=STALE + 30))
 
 
 def test_the_nightly_command_takes_the_time_per_user(monkeypatch, settings):

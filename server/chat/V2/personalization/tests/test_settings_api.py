@@ -14,10 +14,12 @@ from chat.models import ProfileWriterRun
 from chat.tests.test_streaming_integration import create_test_token
 from chat.V2.personalization import profile_edit, profile_job, quota
 from chat.V2.personalization import profile_store as store
+from chat.V2.personalization.config import PersonalizationConfig
 from chat.V2.personalization.llm import FakeLLMClient
 from chat.V2.personalization.profile_store import SectionData
 from chat.V2.prompts.chapters import load_chapter
 
+STALE = PersonalizationConfig().lock_stale_seconds  # the default lock stale time
 pytestmark = pytest.mark.django_db
 
 URL = "/api/v2/personalization/settings"
@@ -380,8 +382,8 @@ def test_edit_profile_routes_and_validates(client, monkeypatch):
     assert len(seen) == 1
 
 
-def test_edit_profile_quota_429(client, monkeypatch):
-    monkeypatch.setenv("PERSONALIZATION_EDIT_PER_HOUR", "1")
+def test_edit_profile_quota_429(tune, client, monkeypatch):
+    tune(edit_per_hour=1)
     monkeypatch.setattr(profile_edit, "edit_profile", lambda u, r, **_: ("applied", "ok"))
     assert call(client, "edit_profile", request="one").status_code == 200
     r = call(client, "edit_profile", request="two")
@@ -452,11 +454,11 @@ def test_run_now_when_a_job_holds_the_lock_is_200_busy(client, lab):
     assert r.status_code == 200 and r.json()["run"]["status"] == "busy"
 
 
-def test_run_now_quota_is_429_through_the_real_job(client, lab, monkeypatch):
+def test_run_now_quota_is_429_through_the_real_job(tune, client, lab, monkeypatch):
     from chat.V2.personalization.tests.test_profile_store import add_prompt
 
     add_prompt(USER_A, "a question", session="s1", at=timezone.now() - timedelta(days=1))
-    monkeypatch.setenv("PERSONALIZATION_JOB_PER_HOUR", "0")
+    tune(job_per_hour=0)
     monkeypatch.setattr(profile_job, "AnthropicLLMClient", lambda: FakeLLMClient(lambda s, u: ""))
     r = call(client, "run_now", kind="session")
     assert r.status_code == 429 and r.json() == {"error": "quota"}
@@ -721,7 +723,5 @@ def test_job_state_reports_quota_and_lock(client, lab):
     assert call(client, "get").json()["testing"]["jobState"]["lockHeld"] is True
     from chat.models import LabJobLock
 
-    LabJobLock.objects.filter(user_id=USER_A).update(
-        started_at=now - timedelta(seconds=quota.LOCK_STALE_SECONDS + 5)
-    )
+    LabJobLock.objects.filter(user_id=USER_A).update(started_at=now - timedelta(seconds=STALE + 5))
     assert call(client, "get").json()["testing"]["jobState"]["lockHeld"] is False
