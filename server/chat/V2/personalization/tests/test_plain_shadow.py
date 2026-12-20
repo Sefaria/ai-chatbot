@@ -321,6 +321,18 @@ def test_a_failure_is_isolated_and_recorded_with_its_class(monkeypatch, bt):
     assert outcome["status"] == "failed" and outcome["error"] == "ConnectionError"
 
 
+def test_a_quota_error_is_recorded_as_failed(shadow_agent, bt, monkeypatch):
+    def broken(scope, checks):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(plain_shadow.quota, "take_quotas", broken)
+    plain_shadow.schedule(request())
+    assert plain_shadow.wait_for_idle()
+    assert shadow_agent.contexts == []
+    outcome = pair_updates(bt)[0]["metadata"]["plain_shadow"]
+    assert outcome["status"] == "failed" and outcome["error"] == "RuntimeError"
+
+
 def test_a_slow_run_times_out(monkeypatch, bt, tune):
     tune(_validate=False, plain_shadow_timeout=0.1)
 

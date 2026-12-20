@@ -170,7 +170,7 @@ Limits, in this order:
 | `PLAIN_SHADOW_RATE` | request thread; a hash of the turn's trace id, so deterministic | `not_sampled` (rate 0: nothing at all) |
 | Pool and queue (`WORKERS` + `QUEUE` slots per process) | request thread, non-blocking | `dropped` |
 | `PLAIN_SHADOW_PER_DAY` (`LabQuota`, scope `plain_shadow`, UTC day) | worker, before any model call | `over_limit` |
-| `PLAIN_SHADOW_TIMEOUT` | worker | `timeout` |
+| `PLAIN_SHADOW_TIMEOUT` | worker; cancelling stops the SDK subprocess | `timeout` (with `aux_cost_usd`) |
 | Any exception | worker | `failed` with `error` (the exception class) |
 
 Changing the rate needs no code change, but it is an environment variable read once at startup, so it
@@ -186,14 +186,26 @@ personalized turn's trace gets `metadata.plain_shadow` (`status`, `trace_id`, `c
 `latency_ms`, `model`, `refused`, or `error`) and `metadata.plain_shadow_trace_id`, merged as
 `profile_update` is.
 
-Shadow spend per day (Braintrust SQL, project logs):
+Shadow spend per day (Braintrust SQL). Every LLM span in a shadow trace counts, timed-out and failed
+runs included, because the root span carries `plain_shadow = true` from its first log:
 
 ```sql
-SELECT day(created) AS day, count(*) AS runs, sum(metrics.plain_shadow_cost_usd) AS cost_usd
-FROM project_logs('<project id>')
-WHERE metadata.plain_shadow = true AND is_root AND created > now() - interval 30 day
+SELECT day(to_datetime(trace_start)) AS day, count(*) AS runs, sum(trace_cost) AS cost_usd
+FROM (
+  SELECT root_span_id,
+         min(metrics.start) AS trace_start,
+         any_value(CASE WHEN is_root THEN metadata.plain_shadow END) AS plain_shadow,
+         sum(estimated_cost()) AS trace_cost
+  FROM project_traces('<project id>')
+  WHERE created > now() - interval 30 day
+  GROUP BY root_span_id
+) AS per_trace
+WHERE plain_shadow = true
 GROUP BY 1 ORDER BY 1 DESC
 ```
+
+For completed runs, `metrics.plain_shadow_cost_usd` on the shadow root (and `metadata.plain_shadow.cost_usd`
+on the turn) is the exact cost the server computed, guardrail and router included.
 
 Outcomes per day (done, dropped, over_limit, ...): group the personalized turns' root spans by
 `metadata.plain_shadow.status`.

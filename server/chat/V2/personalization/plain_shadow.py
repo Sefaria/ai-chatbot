@@ -16,6 +16,7 @@ grows), and a timeout per run. Nothing here may fail or delay a chat turn.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import hashlib
 import logging
@@ -23,11 +24,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.utils import timezone
 
 from . import config, quota, tracing
+
+if TYPE_CHECKING:
+    from ..agent.contracts import MessageContext
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +70,7 @@ class ShadowRequest:
 
     text: str
     core_prompt_id: str
-    context: object  # agent.contracts.MessageContext
+    context: MessageContext
     pair_trace_id: str
 
 
@@ -155,7 +160,8 @@ def _done() -> None:
 def schedule(request: ShadowRequest) -> str | None:
     """Queue one plain run for a personalized turn and return what was recorded on its trace:
     None when the rate is 0 (off: nothing recorded), `not_sampled`, `dropped` or `scheduled`.
-    Never blocks and never raises."""
+    Never waits for a slot and never raises; `not_sampled` and `dropped` are queued to Braintrust's
+    background logger by `update_span` (no network call on this thread)."""
     global _pending
     try:
         rate = config.get().plain_shadow_rate
@@ -183,22 +189,31 @@ def schedule(request: ShadowRequest) -> str | None:
         return None
 
 
+def _close_connections() -> None:
+    try:
+        from django.db import connections
+
+        connections.close_all()
+    except Exception:
+        logger.debug("Could not close database connections", exc_info=True)
+
+
 def _run(request: ShadowRequest, slots: threading.BoundedSemaphore) -> None:
     try:
-        outcome = run_shadow(request)
+        _close_connections()  # a reused pool thread must not carry a stale connection in
+        # A fresh, empty context: the shadow's `chat-agent` span is a new root trace whatever this
+        # thread ran before, never a child of the personalized turn.
+        outcome = contextvars.Context().run(run_shadow, request)
         attach_to_turn(request.pair_trace_id, outcome)
         tracing.flush()
     except Exception:
         logger.warning("Plain shadow bookkeeping failed", exc_info=True)
     finally:
         try:
-            from django.db import connections
-
-            connections.close_all()
-        except Exception:
-            logger.debug("Could not close database connections", exc_info=True)
-        slots.release()
-        _done()
+            _close_connections()
+            slots.release()
+        finally:
+            _done()
 
 
 def _take_daily_slot() -> bool:
@@ -233,19 +248,26 @@ def run_shadow(request: ShadowRequest) -> dict:
     from ..agent import TurnCancelled
     from ..pricing import init_cost_accumulator, reset_cost_accumulator
 
-    if not _take_daily_slot():
-        return {"status": OVER_LIMIT}
     started = time.monotonic()
-    accumulator = init_cost_accumulator()  # guardrail and router costs of this run
-    timeout = config.get().plain_shadow_timeout
     try:
+        if not _take_daily_slot():
+            return {"status": OVER_LIMIT}
+        accumulator = init_cost_accumulator()  # guardrail and router costs of this run
+        timeout = config.get().plain_shadow_timeout
         agent = _agent()
         try:
+            # Cancelling the run leaves the SDK client's `async with`, which stops its subprocess
+            # (the same path as a user's Stop).
             response = asyncio.run(
                 asyncio.wait_for(_send(agent, request, started + timeout), timeout)
             )
         except (TimeoutError, TurnCancelled):
-            return {"status": TIMEOUT, "latency_ms": _ms(started)}
+            # The SDK's own spans in the shadow trace keep their cost; this is what is known here.
+            return {
+                "status": TIMEOUT,
+                "latency_ms": _ms(started),
+                "aux_cost_usd": round(accumulator.total, 6),
+            }
         cost = (response.total_cost_usd or 0.0) + accumulator.total
         outcome = {
             "status": DONE,
@@ -279,7 +301,7 @@ def _log_cost_on_shadow(trace_id: str | None, cost: float) -> None:
     try:
         bt_logger.update_span(id=trace_id, metrics={"plain_shadow_cost_usd": cost})
     except Exception:
-        logger.debug("Could not log the plain shadow cost", exc_info=True)
+        logger.warning("Could not log the plain shadow cost on %s", trace_id, exc_info=True)
 
 
 def attach_to_turn(pair_trace_id: str | None, outcome: dict) -> None:
@@ -296,4 +318,6 @@ def attach_to_turn(pair_trace_id: str | None, outcome: dict) -> None:
     try:
         bt_logger.update_span(id=pair_trace_id, metadata=metadata)
     except Exception:
-        logger.debug("Could not attach the plain shadow to the turn trace", exc_info=True)
+        logger.warning(
+            "Could not attach the plain shadow to the turn trace %s", pair_trace_id, exc_info=True
+        )
