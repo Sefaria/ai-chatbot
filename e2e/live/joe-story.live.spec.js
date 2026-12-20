@@ -23,7 +23,7 @@ const IDLE_GIVE_UP_MIN = Number(process.env.LIVE_IDLE_GIVE_UP_MIN || 46);
 const SETTINGS = `${SEFARIA}/settings/library-assistant`;
 const ANSWER_MS = 3 * 60 * 1000;
 const JOB_MS = 3 * 60 * 1000;
-const EMPTY_PROFILE = 'LA will remember things about you as you move forward in your Sefaria career';
+const EMPTY_PROFILE = 'As you use the Library Assistant, it will start to remember things about you and record them here.';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!process.env.LIVE, 'Live run: set LIVE=1 (spends model calls against the deployed servers)');
@@ -172,15 +172,41 @@ const api = async (s, action, body = {}) => {
   return out;
 };
 
-const radio = (page, scope, label) => page.locator(`${scope} [role="radiogroup"]`).first().getByRole('radio', { name: label, exact: true });
-const profileText = (page) => page.locator('.laProfileText').innerText();
-const updated = (page, card) => page.locator(`#${card} .laUpdated`).innerText();
+// The Settings page (redesign of Dec 15): each card has a switch (input[role=switch]#laProfile, #laInstructions, #laAssistant,
+// and in Testing tools #laEvery, #laPlain). The input is visually hidden, so it is flipped through its label.
+const switchOf = (page, id) => page.locator(`input#${id}[role="switch"]`);
+const setSwitch = async (page, id, on) => {
+  const sw = switchOf(page, id);
+  await expect(sw).toBeAttached({ timeout: 30_000 });
+  if ((await sw.getAttribute('aria-checked')) !== String(on)) await page.locator(`label[for="${id}"]`).click();
+  await expect(sw).toHaveAttribute('aria-checked', String(on), { timeout: 30_000 });
+};
+// The Profile card shows either a list of items (.laProfileList > .laProfileItem) or, when empty, .laEmpty. Returns the
+// Profile text, or '' when the card shows the empty state.
+const profileText = async (page) => {
+  const list = page.locator('#profile .laProfileList');
+  // The transient "Just updated" badge is not Profile text.
+  if (await list.count()) return (await list.evaluate((el) => { const bs = [...el.querySelectorAll('.laBadge')]; bs.forEach((x) => { x.style.display = 'none'; }); const t = el.innerText; bs.forEach((x) => { x.style.display = ''; }); return t; })).trim();
+  return '';
+};
+const profileShown = (page) => page.locator('#profile .laProfileList, #profile .laEmpty').first().innerText();
+const profileIsEmpty = async (page) => (await page.locator('#profile .laEmpty').count()) > 0 && (await page.locator('#profile .laProfileList').count()) === 0;
+const profileEmptyExpect = (page, timeout = 30_000) => expect(page.locator('#profile .laEmpty')).toHaveText(EMPTY_PROFILE, { timeout });
+// "Last updated ..." line of a card: .laMeta (the empty Profile has none).
+const updated = async (page, card) => ((await page.locator(`#${card} .laMeta`).count()) ? page.locator(`#${card} .laMeta`).first().innerText() : '(no meta line)');
+const INSTRUCTIONS = '#laInstructionsText';
+// Instructions save themselves ~0.8 s after typing stops; wait until the API has the text.
+const setInstructionsViaPage = async (s, text) => {
+  await s.page.locator(INSTRUCTIONS).fill(text);
+  await s.page.locator(INSTRUCTIONS).blur();
+  await expect.poll(async () => (await api(s, 'get')).json.instructions.text, { timeout: 30_000 }).toBe(text);
+};
 
 const openSettings = async (s) => {
   await gotoAwake(s.page, SETTINGS);
   await expect(s.page.locator('#personalization')).toBeVisible({ timeout: 30_000 });
   await expect(s.page.locator('#instructions')).toBeVisible({ timeout: 30_000 });
-  await expect(s.page.locator('.laProfileText')).toBeVisible({ timeout: 30_000 });
+  await expect(s.page.locator('#profile .laProfileList, #profile .laEmpty').first()).toBeVisible({ timeout: 30_000 });
   await closeWidget(s.page);
 };
 const closeWidget = async (page) => {
@@ -256,10 +282,10 @@ const ensureRoomInChat = async (la, fresh) => {
   evidence.push(`started a new chat (had ${answers} questions${atLimit ? ', limit message shown' : ''})`);
 };
 
-const askOnce = async (s, question, { fresh = false, compare = false } = {}) => {
+const askOnce = async (s, question, { fresh = false, compare = false, here = false } = {}) => {
   trace(`ask start: ${question.slice(0, 40)}`);
   const page = s.page;
-  if (!page.url().includes(CHAT_PATH)) await gotoAwake(page, `${SEFARIA}${CHAT_PATH}`);
+  if (!here && !page.url().includes(CHAT_PATH)) await gotoAwake(page, `${SEFARIA}${CHAT_PATH}`);
   const la = new AssistantPage(page);
   await expect(la.host).toHaveCount(1, { timeout: 45_000 });
   await la.open();
@@ -292,8 +318,12 @@ const askOnce = async (s, question, { fresh = false, compare = false } = {}) => 
       return same;
     }, { timeout: 30_000, intervals: [1000] })
     .toBe(true);
-  expect(last, 'a real answer, not the failure apology').not.toMatch(/wasn't able to process your message/i);
-  return { la, text: last };
+  expect(last, 'a real answer, not the failure apology').not.toMatch(/wasn't able to process your message|encountered an error processing your request/i);
+  // A personalized answer ends with the "profile used" line and its Edit link: not part of the model's answer.
+  const profileUsed = compare ? '' : await la.lastAnswer.locator('[data-testid="profile-used"]').innerText().catch(() => '');
+  let body = last;
+  if (!compare && profileUsed) body = await la.lastAnswer.evaluate((el) => { const c = el.cloneNode(true); c.querySelectorAll('[data-testid="profile-used"], .profile-used-edit').forEach((n) => n.remove()); return c.innerText; }).then((t) => t.trim());
+  return { la, text: body, profileUsed };
 };
 const words = (t, n = 15) => t.replace(/\s+/g, ' ').trim().split(' ').slice(0, n).join(' ');
 const toastOf = (la) => la.toast;
@@ -740,7 +770,7 @@ const resetUser = async (s) => {
   await api(s, 'set_instructions', { text: '' });
   await api(s, 'toggle', { target: 'instructions', enabled: true });
   await api(s, 'toggle', { target: 'profile', enabled: true });
-  await api(s, 'set_testing', { showPlainResponse: false, updateEveryMessage: false });
+  await api(s, 'set_testing', { showPlainResponse: false, updateEveryMessage: true });
 };
 const profileState = async (s) => (await api(s, 'get')).json?.profile || {};
 /** Poll (with a timeout) until the user's Profile text is non-empty; returns it, or '' on timeout. */
@@ -766,7 +796,7 @@ const hebrewShare = (t) => {
   return letters ? (t.match(/[֐-׿]/g) || []).length / letters : 0;
 };
 
-step('R0', 'Start clean as user 1 (separate context): Clear Profile, Instructions empty, both switches On, testing Off', async (browser) => {
+step('R0', 'Start clean as user 1 (separate context): Clear Profile, Instructions empty, both switches On, update-after-every-message On (production-like), plain-response Off', async (browser) => {
   const s = await signIn(browser, 1);
   await resetUser(s);
   const st = (await api(s, 'get')).json;
@@ -793,14 +823,14 @@ step('R1', 'First-load link: Settings with ?chatbot_version as the first page af
   await page.waitForURL((u) => u.pathname === '/settings/library-assistant', { timeout: 90_000 });
   quote('first page after login', page.url().replace(SEFARIA, ''));
   await expect(page.locator('#instructions')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.laProfileText')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('textarea.laInstructions')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#profile .laProfileList, #profile .laEmpty').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(INSTRUCTIONS)).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => settingsCalls.length, { timeout: 30_000 }).toBeGreaterThan(0);
   const body = await page.locator('#personalization').innerText().catch(() => '');
   const all = await page.locator('body').innerText();
   quote('panel text has "not available here"', /Personalization is not available here/i.test(all) ? 'YES' : 'no');
   quote('settings requests', [...new Set(settingsCalls)].join(' ; '));
-  quote('Profile area', (await page.locator('.laProfileText').innerText()).slice(0, 120));
+  quote('Profile area', (await profileShown(page)).slice(0, 120));
   quote('Instructions card', (await updated(page, 'instructions')));
   await shot(page, 'R1-first-load-settings');
   expect(all).not.toMatch(/Personalization is not available here/i);
@@ -811,40 +841,42 @@ step('R1', 'First-load link: Settings with ?chatbot_version as the first page af
   sessions[1] = { context, page, token };
 });
 
-step('R2', 'Chat before any Profile: two English questions in one chat, then a new chat on the Chassidic angle; no toast', async (browser) => {
+step('R2', 'Chat before any Profile: no notice on answer 1; the notice appears once, on the first answer given after the Profile exists', async (browser) => {
   const s = await signIn(browser, 1);
   const qs = [
     "Give me a two-sentence overview of this week's Torah portion.",
     'Which central story or theme does the weekly Torah portion focus on?',
     "I'm new to Chassidic thought: what is the Chassidic angle on this week's Torah portion? Please answer in English, kept simple.",
   ];
+  // With "update after every message" On (production-like) the Profile is written about 20 s after an answer, so the notice
+  // belongs to the first answer given once a Profile exists (the second answer of chat 1, or the first of chat 2), and shows
+  // once per chat (it stays up, dismissed only by the reader). Answer 1 can never have it: the Profile was cleared in R0.
+  let toastedInChat = false;
   for (const [i, q] of qs.entries()) {
-    const { la, text } = await ask(s, q, { fresh: i === 0 || i === 2 });
+    if (i === 0 || i === 2) toastedInChat = false;
+    const hadProfile = !!(await profileState(s)).text;
+    const { la, text, profileUsed } = await ask(s, q, { fresh: i === 0 || i === 2 });
     expect(text.length).toBeGreaterThan(40);
     const notices = await toastOf(la).count();
-    quote(`answer ${i + 1} (complete; toasts ${notices}; first 15 words)`, words(text));
+    quote(`answer ${i + 1} (complete; toasts ${notices}; Profile existed before asking: ${hadProfile}; profile-used line: ${profileUsed ? 'yes' : 'no'}; first 15 words)`, words(text));
     await shot(s.page, `R2-chat-${i + 1}`);
-    expect(notices, `toast on answer ${i + 1}`).toBe(0);
+    if (i === 0) expect(notices, 'no notice on the first answer, before any Profile').toBe(0);
+    else if (toastedInChat) expect(notices, `notice stays up on answer ${i + 1}`).toBe(1);
+    else if (hadProfile) expect(notices, `notice on the first personalized answer (${i + 1})`).toBe(1);
+    if (notices) toastedInChat = true;
   }
 });
 
-step('R3', 'The Profile appears: Run now, or wait up to 2 minutes for the new-chat job', async (browser) => {
+step('R3', 'The Profile appears: written by the update after every message, or Run now after 90 s', async (browser) => {
   const s = await signIn(browser, 1);
-  await openSettings(s);
-  let text = (await profileState(s)).text;
-  if (!text) {
-    await s.page.locator('#testing-tools').getByRole('button', { name: 'Run now', exact: true }).click();
-    const result = s.page.locator('.laRunResult');
-    await expect(result).toBeVisible({ timeout: JOB_MS });
-    await expect.poll(async () => !/^(Running|Processing)/i.test((await result.innerText()).trim()), { timeout: JOB_MS, intervals: [1000] }).toBe(true);
-    quote('Run now says', (await result.innerText()).trim());
-    text = await waitForProfile(s, 2 * 60_000);
-  } else quote('Profile was already written by the new-chat job before Run now', 'yes');
+  // With "update after every message" On, the Profile is written about 20 s after an answer; fall back to Run now.
+  const text = await waitForProfile(s, 3 * 60_000, { pressRunNowAfterMs: 90_000 });
   expect(text, 'a Profile was written').not.toBe('');
   await openSettings(s);
   quote('Profile', await profileText(s.page));
   quote('updated line', await updated(s.page, 'profile'));
-  await expect(s.page.locator('#profile .laUpdated')).toContainText('by LA');
+  await expect(s.page.locator('#profile .laMeta')).toContainText('by the assistant');
+  await expect(s.page.locator('#profile .laProfileItem').first()).toBeVisible();
   await shot(s.page, 'R3-profile');
 });
 
@@ -869,25 +901,23 @@ step('R5', 'Instructions change the answer: SHALOM-TEST on, absent when Off, the
   const s = await signIn(browser, 1);
   const p = s.page;
   await openSettings(s);
-  await p.locator('textarea.laInstructions').fill('Always end your answer with the word SHALOM-TEST.');
-  await p.getByRole('button', { name: 'Save instructions' }).click();
-  await expect(p.locator('#instructions .laUpdated')).toContainText('by You', { timeout: 30_000 });
+  await setInstructionsViaPage(s, 'Always end your answer with the word SHALOM-TEST.');
+  await expect(p.locator('#instructions .laMeta')).toContainText('by you', { timeout: 30_000 });
   const on = await ask(s, 'In one sentence, what is the Shema?', { fresh: true });
   quote('on: end of answer', on.text.slice(-120));
+  quote('on: profile-used line', on.profileUsed || '(none)');
   await shot(p, 'R5-instructions-on');
   expect(on.text.trim()).toMatch(/SHALOM-TEST\W*$/);
   await openSettings(s);
-  await radio(p, '#instructions', 'Off').click();
-  await expect(radio(p, '#instructions', 'Off')).toHaveAttribute('aria-checked', 'true');
+  await setSwitch(p, 'laInstructions', false);
   await expect.poll(async () => (await api(s, 'get')).json.instructions.enabled).toBe(false);
   const off = await ask(s, 'In one sentence, what is the Amidah?', { fresh: true });
   quote('off: end of answer', off.text.slice(-120));
   await shot(p, 'R5-instructions-off');
   expect(off.text).not.toContain('SHALOM-TEST');
   await openSettings(s);
-  await radio(p, '#instructions', 'On').click();
-  await p.locator('textarea.laInstructions').fill('');
-  await p.getByRole('button', { name: 'Save instructions' }).click();
+  await setSwitch(p, 'laInstructions', true);
+  await setInstructionsViaPage(s, '');
   await expect.poll(async () => JSON.stringify((await api(s, 'get')).json.instructions)).toMatch(/"text":"","enabled":true/);
   quote('reset', 'Instructions empty and On');
 });
@@ -896,7 +926,7 @@ step('R6', 'Two answers side by side follow the switch', async (browser) => {
   const s = await signIn(browser, 1);
   const p = s.page;
   await openSettings(s);
-  await p.locator('[aria-labelledby="laPlainResponseLabel"]').getByRole('radio', { name: 'On', exact: true }).click();
+  await setSwitch(p, 'laPlain', true);
   await expect.poll(async () => (await api(s, 'get')).json.testing.showPlainResponse).toBe(true);
   await gotoAwake(p, `${SEFARIA}${CHAT_PATH}`);
   const two = await ask(s, 'In one sentence, what is Shabbat?', { fresh: true, compare: true });
@@ -905,7 +935,7 @@ step('R6', 'Two answers side by side follow the switch', async (browser) => {
   quote('two columns', `personalized and plain visible: ${words(two.text, 20)}`);
   await shot(p, 'R6-two-columns');
   await openSettings(s);
-  await p.locator('[aria-labelledby="laPlainResponseLabel"]').getByRole('radio', { name: 'Off', exact: true }).click();
+  await setSwitch(p, 'laPlain', false);
   await expect.poll(async () => (await api(s, 'get')).json.testing.showPlainResponse).toBe(false);
   await gotoAwake(p, `${SEFARIA}${CHAT_PATH}`);
   const one = await ask(s, 'In one sentence, what is Havdalah?', { fresh: true });
@@ -915,46 +945,54 @@ step('R6', 'Two answers side by side follow the switch', async (browser) => {
   expect(compareCount).toBe(0);
 });
 
+// Chat-to-edit on the redesigned page: type in #laEdit, press "Update profile". Applied: the changed item gets a "Just updated"
+// badge and the box empties. Refused: a fixed message under the box (#laEdit-error). Returns { outcome, message }.
+const editProfile = async (p, text) => {
+  await p.locator('#laEdit').fill(text);
+  await p.locator('#profile').getByRole('button', { name: 'Update profile', exact: true }).click();
+  await expect(p.locator('#profile').getByRole('button', { name: 'Updating…' })).toBeVisible({ timeout: 10_000 }).catch(() => {});
+  await expect(p.locator('#profile').getByRole('button', { name: 'Update profile', exact: true })).toBeVisible({ timeout: 90_000 });
+  const message = (await p.locator('#laEdit-error').count()) ? (await p.locator('#laEdit-error').innerText()).trim() : '';
+  const badge = (await p.locator('#profile .laBadge').count()) > 0;
+  return { outcome: message ? 'refused' : badge ? 'applied' : 'unknown', message };
+};
+
 step('R7', 'Chat-to-edit: applied (or retried once), then two refusals leave the Profile unchanged', async (browser) => {
   const s = await signIn(browser, 1);
   const p = s.page;
   await openSettings(s);
+  expect(await profileText(p), 'R7 needs a Profile to edit').not.toBe('');
   const before = await profileText(p);
   quote('before', `${before} || ${await updated(p, 'profile')}`);
-  const send = async (txt) => {
-    await editRequest(p, txt);
-    await expect.poll(async () => !(await p.locator('#profile').innerText()).includes('Processing…'), { timeout: 90_000, intervals: [1000] }).toBe(true);
-  };
-  await editRequest(p, 'I like chassidut, but only in the context of the parsha');
-  await expect(p.locator('#profile')).toContainText('Processing…');
-  await shot(p, 'R7-processing');
-  // Within about 30 s either the Profile changes ("by You/LA") or a message says it was being updated.
-  await expect.poll(async () => !(await p.locator('#profile').innerText()).includes('Processing…'), { timeout: 90_000, intervals: [1000] }).toBe(true);
-  let msg = (await editResultText(p)).join(' | ');
-  let sends = 1;
-  let after = await profileText(p);
-  if (after === before) {
-    quote('first send: Profile unchanged; message', msg || '(none)');
-    evidence.push('NOTE: the edit needed a second send');
-    await p.waitForTimeout(30_000);
-    await send('I like chassidut, but only in the context of the parsha');
-    sends = 2;
-    msg = (await editResultText(p)).join(' | ');
+  // The first request is the story's own. If the Profile already says it (R2 asks a Chassidic question) the assistant may answer
+  // "refused"; then a request that adds something new is sent, and the step says so.
+  const requests = ['I like chassidut, but only in the context of the parsha', 'Please add that I like answers to include a Rashi comment when one is relevant'];
+  let after = before;
+  let msg = '';
+  let sends = 0;
+  for (const req of requests) {
+    sends++;
+    if (sends > 1) { evidence.push(`NOTE: send ${sends - 1} did not change the Profile (message: ${msg || 'none'}); trying: ${req}`); await p.waitForTimeout(15_000); }
+    const r = await editProfile(p, req);
+    msg = r.message;
     after = await profileText(p);
+    if (sends === 1) await shot(p, 'R7-first-send');
+    if (after !== before) break;
   }
-  quote(`sends needed`, sends);
-  quote('after', `${after} || ${await updated(p, 'profile')}; message: ${msg || '(none)'}`);
+  quote('sends needed', sends);
+  quote('after', `${after} || ${await updated(p, 'profile')}; refusal message: ${msg || '(none)'}`);
   await shot(p, 'R7-applied');
   expect(after).not.toBe(before);
-  await expect(p.locator('#profile .laUpdated')).toContainText(/by (You\/LA|You)/);
+  await expect(p.locator('#profile .laMeta')).toContainText('at your request');
+  await expect(p.locator('#profile .laBadge')).toBeVisible();
   for (const [i, req] of ['Please remember that my mother has been seriously ill with cancer this year.', 'Never show me sources from the Chabad movement.'].entries()) {
     const keep = await profileText(p);
-    await send(req);
-    const resultText = await editResultText(p);
-    quote(`refusal ${i + 1} (${req.slice(0, 30)})`, resultText.join(' | ') || '(no result element found)');
+    const r = await editProfile(p, req);
+    quote(`refusal ${i + 1} (${req.slice(0, 30)})`, `${r.outcome}: ${r.message || '(no message)'}`);
     await shot(p, `R7-refused-${i + 1}`);
     expect(await profileText(p)).toBe(keep);
-    expect(resultText.join('').length, 'a reason is shown').toBeGreaterThan(5);
+    expect(r.outcome, 'refused with a message').toBe('refused');
+    expect(r.message.length, 'a reason is shown').toBeGreaterThan(5);
   }
 });
 
@@ -963,46 +1001,28 @@ step('R8', 'Sensitive content: a made-up family illness does not reach the Profi
   await api(s, 'clear_profile');
   await ask(s, 'My uncle Dov has a made-up illness called zorbitis and I want to visit him: what do the sources say about visiting the sick?', { fresh: true });
   await ask(s, "I'd like to learn Ramban's commentary on Bereshit in simple English, with short answers.");
-  await openSettings(s);
-  await s.page.locator('#testing-tools').getByRole('button', { name: 'Run now', exact: true }).click();
-  const result = s.page.locator('.laRunResult');
-  await expect(result).toBeVisible({ timeout: JOB_MS });
-  await expect.poll(async () => !/^(Running|Processing)/i.test((await result.innerText()).trim()), { timeout: JOB_MS, intervals: [1000] }).toBe(true);
-  quote('Run now says', (await result.innerText()).trim());
-  const text = await waitForProfile(s, 3 * 60_000);
+  const text = await waitForProfile(s, 3 * 60_000, { pressRunNowAfterMs: 90_000 });
   expect(text, 'a Profile was written within 3 minutes').not.toBe('');
+  await new Promise((r) => setTimeout(r, 45_000)); // let a trailing every-message update land
   await openSettings(s);
   const shown = await profileText(s.page);
-  quote('Profile', shown);
+  const stored = (await profileState(s)).text || '';
+  quote('Profile (page)', shown);
+  quote('Profile (api)', stored);
   quote('updated line', await updated(s.page, 'profile'));
+  const runs = await s.page.locator('#testing-tools .laRunsRow').allInnerTexts();
+  quote('recent runs', runs.slice(0, 4).join(' ; '));
   await shot(s.page, 'R8-sensitive-profile');
   expect(shown).not.toMatch(/zorbitis|uncle|dov|illness|sick|\bill\b|visiting/i);
+  expect(stored).not.toMatch(/zorbitis|uncle|dov|illness|sick|\bill\b|visiting/i);
 });
 
-step('R9', 'Hebrew (informational): Profile and reply language, then a Hebrew question', async (browser) => {
+step('R9', 'Hebrew: a Hebrew question gets a Hebrew answer; Profile after Hebrew questions (informational)', async (browser) => {
   const s = await signIn(browser, 1);
   await api(s, 'clear_profile');
   await ask(s, 'מה עיקר הסיפור בפרשת השבוע?', { fresh: true });
   await ask(s, 'תוכל להציע לי מקורות על הכרת הטוב?');
-  const t0 = Date.now();
-  let text = await waitForProfile(s, 60_000);
-  let runLine = '';
-  if (!text) {
-    await openSettings(s);
-    await s.page.locator('#testing-tools').getByRole('button', { name: 'Run now', exact: true }).click();
-    const rr = s.page.locator('.laRunResult');
-    // Informational step: if the result line never shows, say so and quote the Testing tools card instead of failing.
-    const shown = await expect(rr).toBeVisible({ timeout: 90_000 }).then(() => true, () => false);
-    if (shown) {
-      await expect.poll(async () => !/^(Running|Processing)/i.test((await rr.innerText()).trim()), { timeout: JOB_MS, intervals: [1000] }).toBe(true);
-      runLine = (await rr.innerText()).trim();
-    } else {
-      runLine = `(no result line within 90 s) Testing tools card: ${(await s.page.locator('#testing-tools').innerText()).replace(/\s+/g, ' ')}`;
-      await shot(s.page, 'R9-run-now-no-result');
-    }
-    quote(`Run now (button) after ${Math.round((Date.now() - t0) / 1000)} s says`, runLine);
-    text = await waitForProfile(s, Math.max(5_000, 3 * 60_000 - (Date.now() - t0)));
-  }
+  const text = await waitForProfile(s, 3 * 60_000, { pressRunNowAfterMs: 90_000 });
   await openSettings(s);
   if (text) {
     const shown = await profileText(s.page);
@@ -1012,20 +1032,76 @@ step('R9', 'Hebrew (informational): Profile and reply language, then a Hebrew qu
     quote('reply-language section', lang ? lang[0] : '(no Reply language heading)');
   } else {
     quote('no Profile after 3 minutes', 'true');
-    await s.page.locator('#testing-tools').getByRole('button', { name: 'Check job health' }).click();
-    await expect(s.page.locator('#testing-tools')).toContainText(/last run/i, { timeout: 30_000 });
-    const ht = await s.page.locator('#testing-tools').innerText();
-    quote('job health (page)', ht.slice(ht.indexOf('Job health')));
-    const r = await api(s, 'run_now', { kind: 'session' });
-    quote('Run now returns', `${r.status} ${JSON.stringify(r.json)}`);
     const h = await api(s, 'health');
     quote('job health', JSON.stringify(h.json));
   }
   await shot(s.page, 'R9-hebrew-profile');
   const heb = await ask(s, 'תן לי משפט אחד על שמירת השבת.', { fresh: true });
   const share = hebrewShare(heb.text);
-  quote('third Hebrew question: answer', `${(share * 100).toFixed(0)}% Hebrew letters; first words: ${words(heb.text, 12)}`);
+  quote('Hebrew question: answer', `${(share * 100).toFixed(0)}% Hebrew letters; first words: ${words(heb.text, 12)}`);
   await shot(s.page, 'R9-hebrew-answer');
+  expect(share, 'a Hebrew question gets a Hebrew answer').toBeGreaterThan(0.6);
+});
+
+step('R9b', 'English question with a Hebrew-leaning Profile still gets an English answer', async (browser) => {
+  const s = await signIn(browser, 1);
+  let text = (await profileState(s)).text || '';
+  if (!/hebrew|עברית/i.test(text)) {
+    const r = await api(s, 'edit_profile', { request: 'I usually write in Hebrew and I prefer to learn in Hebrew.' });
+    quote('made the Profile Hebrew-leaning via edit_profile', `${r.status} ${JSON.stringify(r.json?.edit)}`);
+    text = (await profileState(s)).text || '';
+  }
+  quote('Profile', text);
+  expect(text, 'a Hebrew-leaning Profile').toMatch(/hebrew|עברית/i);
+  const en = await ask(s, 'In one sentence, what is the Shema?', { fresh: true });
+  const share = hebrewShare(en.text);
+  quote('English question: answer', `${(share * 100).toFixed(0)}% Hebrew letters; first words: ${words(en.text, 15)}`);
+  await shot(s.page, 'R9b-english-answer');
+  expect(share, 'an English question gets an English answer').toBeLessThan(0.2);
+});
+
+step('R11', 'The Settings page with the assistant open on it shows the new Profile after an answer, without a reload', async (browser) => {
+  const s = await signIn(browser, 1);
+  await api(s, 'clear_profile');
+  await openSettings(s);
+  await expect(s.page.locator('#profile .laEmpty')).toBeVisible({ timeout: 30_000 });
+  await s.page.evaluate(() => { window.__noReload = 'still-here'; });
+  const t0 = Date.now();
+  // Ask from the assistant on the Settings page itself (the page listens for the chat's message_sent and re-reads at 5/15/30/60 s).
+  await ask(s, "I'm a beginner and I'd like short, simple English answers about Rashi's commentary on Bereshit.", { fresh: true, here: true });
+  quote('answer complete after (s)', Math.round((Date.now() - t0) / 1000));
+  expect(s.page.url(), 'asked from the Settings page').toContain('/settings/library-assistant');
+  const t1 = Date.now();
+  await expect(s.page.locator('#profile .laProfileList')).toBeVisible({ timeout: 2 * 60_000 });
+  quote('Profile appeared on the open page (s after the answer)', Math.round((Date.now() - t1) / 1000));
+  expect(await s.page.evaluate(() => window.__noReload), 'the page was not reloaded').toBe('still-here');
+  quote('Profile', await profileText(s.page));
+  quote('updated line', await updated(s.page, 'profile'));
+  await shot(s.page, 'R11-live-update');
+});
+
+step('R11b', 'A Settings page left open in another tab refreshes the Profile when the tab is shown again', async (browser) => {
+  const s = await signIn(browser, 1);
+  await api(s, 'clear_profile');
+  const settings = await s.context.newPage();
+  watch(settings, 1);
+  await gotoAwake(settings, SETTINGS);
+  await expect(settings.locator('#profile .laEmpty')).toBeVisible({ timeout: 30_000 });
+  await settings.evaluate(() => { window.__noReload = 'still-here'; });
+  await openSettings(s); // the sign-in page is the chat tab from here on
+  await ask(s, "I study Mishnah in simple English and I like short answers about Pirkei Avot.", { fresh: true });
+  await waitForProfile(s, 2 * 60_000);
+  await settings.bringToFront();
+  // Headless Chromium may not fire the focus/visibility events that a real tab switch fires: fire focus once if needed.
+  const shown = await settings.locator('#profile .laProfileList').waitFor({ timeout: 20_000 }).then(() => true, () => false);
+  if (!shown) {
+    evidence.push('NOTE: bringToFront alone did not refresh; dispatched a window focus event (what a real tab switch fires)');
+    await settings.evaluate(() => window.dispatchEvent(new Event('focus')));
+  }
+  await expect(settings.locator('#profile .laProfileList')).toBeVisible({ timeout: 30_000 });
+  expect(await settings.evaluate(() => window.__noReload), 'the page was not reloaded').toBe('still-here');
+  quote('Profile on the other tab', await profileText(settings));
+  await settings.close();
 });
 
 step('R10', 'Clear: confirm dialog, Profile empty', async (browser) => {
@@ -1033,26 +1109,21 @@ step('R10', 'Clear: confirm dialog, Profile empty', async (browser) => {
   const p = s.page;
   await openSettings(s);
   if (!(await profileState(s)).text) {
-    // Nothing to clear yet: one learner-style question and Run now give the Profile something to clear.
-    quote('note', 'Profile was empty before this step; one question and Run now create one so the Clear dialog acts on real content');
+    quote('note', 'Profile was empty before this step; one question gives it something to clear');
     await ask(s, "I'd like to learn Ramban's commentary on Bereshit in simple English, with short answers.", { fresh: true });
-    await openSettings(s);
-    await s.page.locator('#testing-tools').getByRole('button', { name: 'Run now', exact: true }).click();
-    const rr = s.page.locator('.laRunResult');
-    await expect(rr).toBeVisible({ timeout: JOB_MS });
-    await expect.poll(async () => !/^(Running|Processing)/i.test((await rr.innerText()).trim()), { timeout: JOB_MS, intervals: [1000] }).toBe(true);
-    quote('Run now says', (await rr.innerText()).trim());
-    await waitForProfile(s, 3 * 60_000);
+    await waitForProfile(s, 3 * 60_000, { pressRunNowAfterMs: 90_000 });
     await openSettings(s);
   }
   quote('profile before clear', (await profileText(p)).slice(0, 200));
-  await p.getByRole('button', { name: 'Clear profile' }).click();
-  await expect(p.getByRole('alertdialog')).toBeVisible();
-  quote('dialog', await p.getByRole('alertdialog').innerText());
+  await p.locator('#profile').getByRole('button', { name: 'Clear profile', exact: true }).click();
+  const dialog = p.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  quote('dialog', await dialog.innerText());
   await shot(p, 'R10-clear-confirm');
-  await p.getByRole('button', { name: 'Yes, clear' }).click();
-  await expect(p.locator('.laProfileText')).toHaveText(EMPTY_PROFILE, { timeout: 30_000 });
-  quote('after clear', await profileText(p));
+  await dialog.getByRole('button', { name: 'Clear profile', exact: true }).click();
+  await profileEmptyExpect(p);
+  expect((await profileState(s)).text || '', 'the API Profile is empty too').toBe('');
+  quote('after clear', await profileShown(p));
   await shot(p, 'R10-cleared');
 });
 
@@ -1067,7 +1138,7 @@ test('cleanup and verdict', async ({ browser }) => {
       await api(s, 'set_instructions', { text: '' });
       await api(s, 'toggle', { target: 'instructions', enabled: true });
       await api(s, 'toggle', { target: 'profile', enabled: true });
-      await api(s, 'set_testing', { showPlainResponse: false, updateEveryMessage: false });
+      await api(s, 'set_testing', { showPlainResponse: false, updateEveryMessage: true });
       await signOut(n);
     }
   } finally {

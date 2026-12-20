@@ -60,9 +60,16 @@ results file for a clean verdict.
 
 ## Clean re-run suite (`LIVE_SUITE=r`)
 
-`LIVE_SUITE=r` runs steps R0 to R10 (user 1) instead of the 17 numbered steps: a first-load link check, English chat before
-any Profile, Run now, the notice, Instructions, two-answer display, chat-to-edit, sensitive content, Hebrew, Clear.
+`LIVE_SUITE=r` runs steps R0 to R11b (user 1 only) instead of the 17 numbered steps: a first-load link check, English chat before
+any Profile, the Profile appearing, the notice, Instructions, two-answer display, chat-to-edit, sensitive content, Hebrew
+question and English question with a Hebrew-leaning Profile, live refresh of an open Settings page (same page and another tab), Clear.
+It targets the redesigned Settings page (Dec 15): switches are `input[role=switch]` (`#laProfile`, `#laInstructions`, `#laEvery`,
+`#laPlain`), Instructions are `#laInstructionsText` and save by themselves, the Profile is `#profile .laProfileList`
+(`.laProfileItem`) or `#profile .laEmpty`, "Last updated" is `.laMeta`, chat-to-edit is `#laEdit` + "Update profile".
+R0 sets the testing switch "update after every message" On (production-like: the Profile is written about 20 s after an answer).
+The numbered steps 1 to 17 still use the old selectors and need the same update before they can be run.
 The site allows three questions per chat. The script asks at most two per chat, starts a new chat after that, and treats the
 "conversation has reached its limit" message as a normal end state. A turn can show two assistant blocks (a short "let me
-check..." line, then the answer), so questions are counted from the user's own messages. A stall is an answer that never
+check..." line, then the answer), so questions are counted from the user's own messages. A personalized answer ends with a
+"profile used" line and an Edit link; the script strips both before reading the answer text. A stall is an answer that never
 completes (no final answer in 3 minutes, input disabled, no limit message).
