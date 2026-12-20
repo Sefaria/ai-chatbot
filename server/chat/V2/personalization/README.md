@@ -23,8 +23,7 @@ beta, and when `ENVIRONMENT` is unset, whatever the other flags say.
 | `PERSONALIZATION_OVERRIDE_ENABLED` | off | off | Lab path: with `_ALLOW_ALL`, admits users on a non-production `ENVIRONMENT`. |
 | `PERSONALIZATION_OVERRIDE_ALLOW_ALL` | unset | unset | Lab path: must be `true` for the lab path to admit users. |
 | `PERSONALIZATION_LAB_SEED` | unset | unset | Shows the lab controls. Only honoured on a non-production `ENVIRONMENT`. |
-| `PERSONALIZATION_EVERY_MESSAGE` | off | not set until the release decision | Queues the Profile job after every successful reply, for every signed-in user, in any environment. |
-| `PERSONALIZATION_LIVE_TRIGGERS` | off | off | The live triggers (first message of a new chat, idle sweep). Off: the nightly run and Run Now build the Profile. |
+| `PERSONALIZATION_EVERY_MESSAGE` | off | not set until the release decision | Queues the Profile job after every successful reply, for every signed-in user, in any environment. Off: the nightly run and Run Now build the Profile. |
 | `ENVIRONMENT` | unset | `prod` | Deployment name. Unset or a production value refuses the lab controls. |
 
 Profile jobs are capped by `PERSONALIZATION_JOB_PER_HOUR` (10 per user, `quota.py`) and
@@ -55,10 +54,16 @@ asynchronous and a failure gives an unpersonalized answer.
 | `settings_api.py` | The settings endpoint (skeleton) |
 | `runtime.py` | What a turn gets from personalization; the background queue |
 | `quota.py` | Job cost limits and single-flight locks (`LabQuota`, `LabJobLock`) |
-| `jev.py`, `llm.py`, `parsing.py`, `signals.py` | Jev client, model clients, JSON and text helpers, the sensitive screen |
+| `llm.py`, `parsing.py`, `signals.py` | Model clients, JSON and text helpers, the sensitive screen and language signals |
 
-Prompt chapters live in `chat/V2/prompts/chapters/` and load through `load_chapter(name)`.
-The anonymized real-data loader (for writer evidence) is under `tests/support/`.
+Prompt chapters live in `chat/V2/prompts/chapters/` (`personalization_answer`, `profile_update`,
+`profile_alter`) and load through `load_chapter(name)`.
+
+The schema is one migration, `0016_personalization`, squashed from the POC's twelve (0016-0027). It
+keeps `replaces`, so a database that ran the old twelve records it as applied and runs nothing.
+
+The A/B harness and the anonymized real-data loader used to evaluate the writer are on the
+`research/p13n-ab-harness` branch, not in this tree.
 
 ## Nightly update (`manage.py personalization_dream`)
 
