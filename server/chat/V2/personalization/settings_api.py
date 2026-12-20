@@ -166,6 +166,7 @@ def _state(user_id: str) -> dict:
             "text": settings_.instructions_text,
             "enabled": settings_.instructions_enabled,
             "updatedAt": _iso(settings_.instructions_updated_at),
+            "maxLength": config.get().max_instructions,
         },
         "profile": {
             "text": profile_store.render_profile(sections),

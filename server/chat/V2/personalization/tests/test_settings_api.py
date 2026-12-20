@@ -75,7 +75,7 @@ def test_get_default_state(client):
     assert r.status_code == 200
     assert r["Cache-Control"] == "no-store, private"
     assert r.json() == {
-        "instructions": {"text": "", "enabled": True, "updatedAt": None},
+        "instructions": {"text": "", "enabled": True, "updatedAt": None, "maxLength": 300},
         "profile": {
             "text": "",
             "sections": [],
@@ -126,6 +126,14 @@ def test_set_instructions_300_ok_301_rejected(client):
     assert bad.status_code == 400
     assert bad.json() == {"error": "too_long", "max": 300}
     assert call(client, "get").json()["instructions"]["text"] == "a" * 300
+
+
+def test_the_instructions_limit_follows_the_config_and_is_in_the_state(client, tune):
+    tune(max_instructions=100)
+    assert call(client, "get").json()["instructions"]["maxLength"] == 100
+    assert call(client, "set_instructions", text="a" * 100).status_code == 200
+    bad = call(client, "set_instructions", text="a" * 101)
+    assert bad.status_code == 400 and bad.json() == {"error": "too_long", "max": 100}
 
 
 def test_set_instructions_needs_a_string(client):
