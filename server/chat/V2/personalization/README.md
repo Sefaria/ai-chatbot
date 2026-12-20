@@ -61,6 +61,11 @@ between fields (`JOB_DEADLINE` at least 30 s under `LOCK_STALE_SECONDS`, `MODEL_
 | `PERSONALIZATION_NIGHTLY_MAX_MINUTES` | 240 | 0-1,440 | Minutes one night may run (0: none) | no for the nightly job (next run); yes for web pods |
 | `PERSONALIZATION_POOL_WORKERS` | 2 | 1-16 | Background job threads per web process | yes |
 | `PERSONALIZATION_RECENT_RUNS` | 10 | 1-50 | Runs listed in the lab diagnostics | yes |
+| `PERSONALIZATION_PLAIN_SHADOW_RATE` | 1.0 | 0-1 | Share of personalized turns that get a hidden plain answer (0: off) | yes |
+| `PERSONALIZATION_PLAIN_SHADOW_PER_DAY` | 3,000 | 0-1,000,000 | Hidden plain answers per day, whole site | yes |
+| `PERSONALIZATION_PLAIN_SHADOW_WORKERS` | 2 | 1-8 | Hidden plain answer threads per web process | yes |
+| `PERSONALIZATION_PLAIN_SHADOW_QUEUE` | 8 | 0-100 | Hidden plain answers waiting per web process; more are dropped | yes |
+| `PERSONALIZATION_PLAIN_SHADOW_TIMEOUT` | 300 | 30-900 | Seconds one hidden plain answer may run | yes |
 
 Restart: the web pods read the variables once, so a change needs a rollout. The nightly CronJob is a
 new process each night and picks a change up at its next run. The switches in the table above
@@ -109,6 +114,7 @@ asynchronous and a failure gives an unpersonalized answer.
 | `profile_store.py` | All reads and writes of settings, sections and writer runs |
 | `settings_api.py` | The settings endpoint (skeleton) |
 | `runtime.py` | What a turn gets from personalization; the background queue |
+| `plain_shadow.py` | The hidden plain comparison answer (see below) |
 | `config.py` | The tunables (see Configuration) |
 | `quota.py` | Job cost limits and single-flight locks (`LabQuota`, `LabJobLock`) |
 | `llm.py`, `parsing.py`, `signals.py` | Model clients, JSON and text helpers, the sensitive screen and language signals |
@@ -138,3 +144,62 @@ when every attempted user failed. `--dry-run` prints the same counts and runs no
 In Braintrust a night is one `personalization-nightly` span with a `personalization-job` span per run
 and a summary (served, applied, no change, rejected, failed, over limit, busy, unserved, cost); the
 log has one line at the start and one at the end.
+
+## Hidden plain comparison answer (`plain_shadow.py`)
+
+After a personalized turn (Profile and/or Instructions injected) has streamed its answer, the server
+runs the same question once more without personalization, in the background, so each personalized
+answer has a plain answer to compare with in Braintrust. The user never sees it: it is not saved as
+a ChatMessage, so it is not in history, recover or summaries, and the Profile job never reads it.
+
+When: only on the production switch (`PERSONALIZATION_ENABLED`; the lab path is not shadowed), for a
+signed-in user, on a turn that was personalized and answered successfully, with Braintrust logging
+on. Never for a load test (`isLoadTest`) or a thread whose tracing is suppressed (`tracing_guard`).
+It is queued after the final SSE event has been handed to the client, so it cannot delay the answer.
+
+How: the same agent pipeline as a turn (guardrail, router, tools, the same core prompt slug, summary
+and page context), with the Profile and Instructions removed and `read_only` set: the tools that
+change the user's account (`create_source_sheet`, `update_source_sheet`, `update_topic_prompt`)
+refuse, so a sheet is never created twice. A sheet-making question therefore gets a plain answer
+that says it could not make the sheet.
+
+Limits, in this order:
+
+| Check | Where | When it fails |
+|---|---|---|
+| `PLAIN_SHADOW_RATE` | request thread; a hash of the turn's trace id, so deterministic | `not_sampled` (rate 0: nothing at all) |
+| Pool and queue (`WORKERS` + `QUEUE` slots per process) | request thread, non-blocking | `dropped` |
+| `PLAIN_SHADOW_PER_DAY` (`LabQuota`, scope `plain_shadow`, UTC day) | worker, before any model call | `over_limit` |
+| `PLAIN_SHADOW_TIMEOUT` | worker | `timeout` |
+| Any exception | worker | `failed` with `error` (the exception class) |
+
+Changing the rate needs no code change, but it is an environment variable read once at startup, so it
+needs a rollout of the web pods (as every value in the Configuration table). Rate 0 is the quick off
+switch; `PERSONALIZATION_ENABLED` off stops it with the rest of personalization.
+
+Tracing: the plain answer is its own trace (root span `chat-agent`), tagged `plain_shadow`, with
+`metadata.plain_shadow = true`, `metadata.pair_trace_id` (the personalized turn's root span id), the
+same `user_id`, `session_id` and `turn_number` as the turn, `personalized = false`, the model, the core
+prompt id and version, `metrics.latency_ms` and the SDK cost (`metrics.total_cost_usd`). When it ends,
+its root span gets `metrics.plain_shadow_cost_usd` (agent plus guardrail and router), and the
+personalized turn's trace gets `metadata.plain_shadow` (`status`, `trace_id`, `cost_usd`,
+`latency_ms`, `model`, `refused`, or `error`) and `metadata.plain_shadow_trace_id`, merged as
+`profile_update` is.
+
+Shadow spend per day (Braintrust SQL, project logs):
+
+```sql
+SELECT day(created) AS day, count(*) AS runs, sum(metrics.plain_shadow_cost_usd) AS cost_usd
+FROM project_logs('<project id>')
+WHERE metadata.plain_shadow = true AND is_root AND created > now() - interval 30 day
+GROUP BY 1 ORDER BY 1 DESC
+```
+
+Outcomes per day (done, dropped, over_limit, ...): group the personalized turns' root spans by
+`metadata.plain_shadow.status`.
+
+Cost and load: at rate 1 every personalized turn costs about two answers. Each run starts its own
+Claude Agent SDK subprocess, so a web process runs at most `WORKERS` (2) extra subprocesses and keeps
+at most `QUEUE` (8) waiting; a run waiting in the queue holds only its request. Runs still queued when
+a pod stops are lost (they are a sample, not a record).
+

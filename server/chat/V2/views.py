@@ -68,6 +68,7 @@ from .agent.tracing_guard import suppress_tracing
 from .logging import get_turn_logging_service
 from .origin import resolve_origin
 from .personalization import gate as personalization_gate
+from .personalization import plain_shadow
 from .personalization import runtime as personalization_runtime
 from .pricing import bind_cost_accumulator, init_cost_accumulator, reset_cost_accumulator
 from .prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE, INTERNAL_ERROR_MESSAGE
@@ -324,6 +325,43 @@ def _queue_personalization_job(
         )
     except Exception:
         logger.warning("Could not queue the personalization job", exc_info=True)
+
+
+def _schedule_plain_shadow(
+    actor,
+    *,
+    personalization,
+    is_load_test: bool,
+    response_message,
+    text: str,
+    core_prompt_id: str,
+    msg_context,
+    trace_id: str | None,
+) -> None:
+    """After a personalized answer has reached the user, queue the hidden plain answer to the same
+    question (see `personalization/plain_shadow.py`). Never raises and never waits."""
+    try:
+        if (
+            not trace_id
+            or response_message.status != ChatMessage.Status.SUCCESS
+            or not plain_shadow.eligible(
+                user_id=actor.user_id,
+                is_anonymous=actor.is_anonymous,
+                is_load_test=is_load_test,
+                personalized=bool((personalization.meta or {}).get("personalized")),
+            )
+        ):
+            return
+        plain_shadow.schedule(
+            plain_shadow.ShadowRequest(
+                text=text,
+                core_prompt_id=core_prompt_id,
+                context=msg_context,
+                pair_trace_id=trace_id,
+            )
+        )
+    except Exception:
+        logger.warning("Could not schedule the plain shadow", exc_info=True)
 
 
 def _is_stream_break_test_enabled() -> bool:
@@ -1009,6 +1047,17 @@ def chat_stream_v2(request):
                     "turn_id": turn_id,
                     "response_message_id": response_message.message_id,
                 },
+            )
+            # The answer has been handed to the client: only now queue the hidden plain answer.
+            _schedule_plain_shadow(
+                actor,
+                personalization=personalization,
+                is_load_test=is_load_test,
+                response_message=response_message,
+                text=data["text"],
+                core_prompt_id=core_prompt_slug,
+                msg_context=msg_context,
+                trace_id=agent_response.trace_id,
             )
         except TurnCancelled:
             relay_cancel_if_flagged()

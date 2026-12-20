@@ -62,10 +62,13 @@ class BraintrustTraceLogger:
         # Tag non-prod traces with "dev" so they can be filtered in Braintrust.
         # The tag should only ever be "dev" (DEFAULT_ORIGIN) — not the caller's origin value.
         is_prod = context.origin in PROD_ORIGINS if context.origin else False
+        tags = [] if is_prod else [DEFAULT_ORIGIN]
+        if span_metadata.get("plain_shadow"):
+            tags.append("plain_shadow")  # the hidden plain comparison answer
         bt_span.log(
             input=span_input,
             metadata=span_metadata,
-            **({} if is_prod else {"tags": [DEFAULT_ORIGIN]}),
+            **({"tags": tags} if tags else {}),
         )
 
     def log_prompt_metadata(
