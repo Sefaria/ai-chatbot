@@ -380,8 +380,8 @@
   );
   let showFloatingButtonModal = $state(false);
   // Personalization toast (above the text box). It appears with a chat's first personalized answer. Dismiss (✕) or
-  // Manage closes it for good. Left alone, it stays up and comes back with the first personalized answer of the
-  // next chat. Kept in this browser for now (an account setting later).
+  // Manage closes it for good. Left alone, it stays up in that chat. The server raises the notice once per applied Profile update, so a later chat
+  // shows it again only after the Profile changed. Kept in this browser for now (an account setting later).
   let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
   let chatIsPersonalized = $derived(messages.some((m) => m.role === 'assistant' && m.personalizationNotice === true));
   let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed && !loginRequired);

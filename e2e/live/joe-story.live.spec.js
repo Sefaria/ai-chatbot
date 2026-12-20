@@ -195,10 +195,13 @@ const profileEmptyExpect = (page, timeout = 30_000) => expect(page.locator('#pro
 // "Last updated ..." line of a card: .laMeta (the empty Profile has none).
 const updated = async (page, card) => ((await page.locator(`#${card} .laMeta`).count()) ? page.locator(`#${card} .laMeta`).first().innerText() : '(no meta line)');
 const INSTRUCTIONS = '#laInstructionsText';
-// Instructions save themselves ~0.8 s after typing stops; wait until the API has the text.
+// Instructions save only through the Update button (#laInstructionsUpdate); Clear (#laInstructionsClear) empties and saves.
+// Wait until the API has the text. Update and Clear stay disabled while there is nothing to save, so an unchanged value is a no-op.
 const setInstructionsViaPage = async (s, text) => {
-  await s.page.locator(INSTRUCTIONS).fill(text);
-  await s.page.locator(INSTRUCTIONS).blur();
+  const p = s.page;
+  await p.locator(INSTRUCTIONS).fill(text);
+  const button = p.locator(text === '' ? '#laInstructionsClear' : '#laInstructionsUpdate');
+  if (await button.isEnabled()) await button.click();
   await expect.poll(async () => (await api(s, 'get')).json.instructions.text, { timeout: 30_000 }).toBe(text);
 };
 
@@ -849,21 +852,28 @@ step('R2', 'Chat before any Profile: no notice on answer 1; the notice appears o
     "I'm new to Chassidic thought: what is the Chassidic angle on this week's Torah portion? Please answer in English, kept simple.",
   ];
   // With "update after every message" On (production-like) the Profile is written about 20 s after an answer, so the notice
-  // belongs to the first answer given once a Profile exists (the second answer of chat 1, or the first of chat 2), and shows
-  // once per chat (it stays up, dismissed only by the reader). Answer 1 can never have it: the Profile was cleared in R0.
+  // belongs to the first answer given once a Profile exists (the second answer of chat 1) and stays up in that chat. The server
+  // raises the notice once per applied Profile update, not once per chat (take_notice in profile_store.py): a new chat shows it
+  // only if a later update changed the Profile, so chat 2 is logged, not asserted (R4 asserts it after a forced change). A turn
+  // that stalled and was asked again lost its notice with the failed first try, so that answer is not asserted either.
   let toastedInChat = false;
+  let noticeSeen = false;
   for (const [i, q] of qs.entries()) {
     if (i === 0 || i === 2) toastedInChat = false;
     const hadProfile = !!(await profileState(s)).text;
+    const stallsBefore = stallsThisStep;
     const { la, text, profileUsed } = await ask(s, q, { fresh: i === 0 || i === 2 });
+    const stalled = stallsThisStep > stallsBefore;
     expect(text.length).toBeGreaterThan(40);
     const notices = await toastOf(la).count();
-    quote(`answer ${i + 1} (complete; toasts ${notices}; Profile existed before asking: ${hadProfile}; profile-used line: ${profileUsed ? 'yes' : 'no'}; first 15 words)`, words(text));
+    quote(`answer ${i + 1} (complete; toasts ${notices}; Profile existed before asking: ${hadProfile}; stalled and re-asked: ${stalled}; profile-used line: ${profileUsed ? 'yes' : 'no'}; first 15 words)`, words(text));
     await shot(s.page, `R2-chat-${i + 1}`);
     if (i === 0) expect(notices, 'no notice on the first answer, before any Profile').toBe(0);
+    else if (stalled) evidence.push(`answer ${i + 1}: stalled and re-asked, notice not asserted (the failed first try may have taken it)`);
     else if (toastedInChat) expect(notices, `notice stays up on answer ${i + 1}`).toBe(1);
-    else if (hadProfile) expect(notices, `notice on the first personalized answer (${i + 1})`).toBe(1);
-    if (notices) toastedInChat = true;
+    else if (hadProfile && !noticeSeen) expect(notices, `notice on the first personalized answer (${i + 1})`).toBe(1);
+    else if (hadProfile) evidence.push(`answer ${i + 1}: first answer of a later chat, notice ${notices ? 'shown' : 'not shown (the last update did not change the Profile)'}`);
+    if (notices) { toastedInChat = true; noticeSeen = true; }
   }
 });
 
@@ -926,6 +936,13 @@ step('R6', 'Two answers side by side follow the switch', async (browser) => {
   const s = await signIn(browser, 1);
   const p = s.page;
   await openSettings(s);
+  // The lab test box exists only on the lab cauldron (la-p13n-r3). Skip only when it is not on the page at all.
+  if ((await p.locator('#laPlain').count()) === 0) {
+    const why = 'SKIPPED: #laPlain (the lab test box) is not on this Settings page; it exists only on the la-p13n-r3 cauldron';
+    evidence.push(why);
+    console.log(`[SKIP] step R6: ${why}`);
+    return;
+  }
   await setSwitch(p, 'laPlain', true);
   await expect.poll(async () => (await api(s, 'get')).json.testing.showPlainResponse).toBe(true);
   await gotoAwake(p, `${SEFARIA}${CHAT_PATH}`);
