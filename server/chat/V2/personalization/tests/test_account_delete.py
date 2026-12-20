@@ -188,9 +188,17 @@ def test_also_clears_rows_under_the_raw_sefaria_id(client):
     assert PersonalizationSettings.objects.filter(user_id=USER_A).exists()
 
 
-def test_a_chat_token_still_works_on_the_chat_endpoints(client, settings):
+def test_a_chat_token_still_works_on_the_chat_endpoints(client, settings, monkeypatch):
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("PERSONALIZATION_OVERRIDE_ALLOW_ALL", "true")
     r = client.get("/api/history/conversations", {"userId": create_test_token(USER_A, SECRET)})
+    assert r.status_code == 200
+    r = client.post(
+        "/api/v2/personalization/settings",
+        {"userId": create_test_token(USER_A, SECRET), "action": "get"},
+        format="json",
+    )
     assert r.status_code == 200
 
 
