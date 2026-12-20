@@ -334,8 +334,6 @@ class ChatMessage(models.Model):
 class PersonalizationSettings(models.Model):
     """One row per signed-in user: Instructions, the Profile switches and the writer's watermark."""
 
-    MAX_INSTRUCTIONS = 300
-
     user_id = models.CharField(max_length=100, unique=True)
     # Written by the user; the 300-character cap is a column limit as well as an API check.
     instructions_text = models.CharField(max_length=300, blank=True, default="")

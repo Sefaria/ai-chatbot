@@ -4,25 +4,16 @@ Lock and quota transactions are short and commit before any model call."""
 
 from __future__ import annotations
 
-import os
 from datetime import timedelta
 
 from django.db import transaction
 
-JOB_PER_HOUR_DEFAULT = 10
-JOB_PER_DAY_DEFAULT = 300
+from . import config
+
 ALL_KEY = "__all__"
-# The nightly update counts against its own daily pool, so daytime runs (Run now, live triggers,
-# after-every-message) can't use up the day and leave the night's users with no update.
+# The nightly update counts against its own daily pool, so daytime runs (Run now, after every
+# message) can't use up the day and leave the night's users with no update.
 NIGHTLY_KEY = "__nightly__"
-LOCK_STALE_SECONDS = 300
-
-
-def limit(name: str, default: int) -> int:
-    try:
-        return max(int(os.environ.get(name, "")), 0)
-    except ValueError:
-        return default
 
 
 def take_quota(scope: str, key: str, window_start, limit_: int) -> bool:
@@ -41,13 +32,13 @@ def take_quota(scope: str, key: str, window_start, limit_: int) -> bool:
 
 def nightly_pool_left(now) -> int:
     """Runs left in today's nightly pool, read without counting anything. The nightly loop checks
-    it before each user, so a run is never started on a full pool (no model or Jev call)."""
+    it before each user, so a run is never started on a full pool (no model call)."""
     from chat.models import LabQuota
 
     day = now.replace(minute=0, second=0, microsecond=0, hour=0)
     row = LabQuota.objects.filter(scope="job", key=NIGHTLY_KEY, window_start=day).first()
     used = row.count if row else 0
-    return limit("PERSONALIZATION_NIGHTLY_PER_DAY", JOB_PER_DAY_DEFAULT) - used
+    return config.get().nightly_per_day - used
 
 
 def take_quotas(scope: str, checks) -> bool:
@@ -72,7 +63,7 @@ def acquire_job_lock(user_id: str, now):
         if (
             lock.running
             and lock.started_at is not None
-            and lock.started_at > now - timedelta(seconds=LOCK_STALE_SECONDS)
+            and lock.started_at > now - timedelta(seconds=config.get().lock_stale_seconds)
         ):
             return None
         lock.running, lock.started_at = True, now

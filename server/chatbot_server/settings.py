@@ -256,13 +256,16 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 #
 # Model defaults: Sonnet for the main agent, Haiku for lightweight tasks
 # (guardrail classification, summarization). Override via env vars.
+from . import personalization_config as _personalization_config
 from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
 
 # Profile and Instructions personalization (see chat/V2/personalization/README.md and gate.py).
-PERSONALIZATION_MODEL = os.environ.get("PERSONALIZATION_MODEL", _GUARDRAIL_MODEL_DEFAULT)
+# Tunables (model, timeouts, sizes, cost limits): read once here from PERSONALIZATION_* variables,
+# validated, and read by the code through personalization.config.get(). A bad value stops startup.
+PERSONALIZATION = _personalization_config.load()
 # The production switch: on, every signed-in user gets Profile and Instructions in any environment,
 # production included. Off (default), the lab path below is the only way in. Also the kill switch.
 PERSONALIZATION_ENABLED = os.environ.get("PERSONALIZATION_ENABLED") == "true"
@@ -272,12 +275,6 @@ PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENAB
 # user, in any environment. Independent of the lab switch. Off: the Profile is built only by the
 # nightly `personalization_dream` and Run Now.
 PERSONALIZATION_EVERY_MESSAGE = os.environ.get("PERSONALIZATION_EVERY_MESSAGE") == "true"
-# Explicit timeout in seconds for the writer's model calls.
-PERSONALIZATION_MODEL_TIMEOUT = 20
-# One Profile job's budget for all its model calls, and the retries of a transient API error
-# (429, 5xx, timeout) per call. The budget stays under the job lock's stale time (300 s).
-PERSONALIZATION_JOB_DEADLINE = 120
-PERSONALIZATION_MODEL_RETRIES = 2
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
 APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)

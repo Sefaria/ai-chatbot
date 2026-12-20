@@ -7,15 +7,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from django.conf import settings
-
+from . import config
 from .llm import LLMClient
 from .parsing import clean_text
 from .profile_store import SectionData, render_profile
 from .signals import is_sensitive, is_user_statement
-
-MAX_WORDS = 150
-MAX_DYNAMIC = 4
 
 # Beyond the sensitive screen: denomination or observance level, location, family members.
 _NEVER_STORE_EXTRA = re.compile(
@@ -71,14 +67,15 @@ def check_profile(sections: list[SectionData], llm: LLMClient | None) -> CheckRe
     text = render_profile(sections)
     if never_store_text(text):
         return _fail("never_store_terms")
+    cfg = config.get()
     if llm is not None:
         for _attempt in range(2):  # an unparseable reply gets one more ask
             answer = llm.complete(
                 system=MODEL_CHECK_SYSTEM,
                 user=f"<profile>\n{clean_text(text)}\n</profile>",
-                model=settings.PERSONALIZATION_MODEL,
+                model=cfg.model,
                 max_tokens=5,
-                timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
+                timeout=cfg.model_timeout,
             )
             verdict = _normalize_verdict(answer.text)
             if verdict == "NO":
@@ -87,8 +84,8 @@ def check_profile(sections: list[SectionData], llm: LLMClient | None) -> CheckRe
                 return _fail("never_store_model")
         else:
             return _fail("never_store_unparseable")
-    if sum(1 for s in sections if s.kind == "dynamic") > MAX_DYNAMIC:
+    if sum(1 for s in sections if s.kind == "dynamic") > cfg.profile_max_dynamic:
         return _fail("dynamic_cap")
-    if word_count(sections) >= MAX_WORDS:  # "under 150", as the update validator
+    if word_count(sections) >= cfg.profile_max_words:  # "under N", as the update validator
         return _fail("words")
     return CheckResult(True)

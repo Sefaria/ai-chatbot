@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from ..prompts import chapters
-from . import gate, profile_store, tracing
+from . import config, gate, profile_store, tracing
 from .core_slots import CORE_KEYS
 from .parsing import escape_block
 
@@ -109,7 +109,6 @@ def update_every_message(user_id: str) -> bool:
         return False
 
 
-_POOL_WORKERS = 2
 _pool: ThreadPoolExecutor | None = None
 _pool_lock = threading.Lock()
 _user_queues: dict[str, deque[str]] = {}  # users with a drain task queued or running
@@ -124,7 +123,7 @@ def _get_pool() -> ThreadPoolExecutor:
     with _pool_lock:
         if _pool is None:
             _pool = ThreadPoolExecutor(
-                max_workers=_POOL_WORKERS, thread_name_prefix="personalization-job"
+                max_workers=config.get().pool_workers, thread_name_prefix="personalization-job"
             )
         return _pool
 

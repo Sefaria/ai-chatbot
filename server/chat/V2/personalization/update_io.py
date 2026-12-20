@@ -9,19 +9,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .checks import MAX_DYNAMIC, MAX_WORDS, normalize_heading
+from . import config
+from .checks import normalize_heading
 from .core_slots import CORE_HEADINGS, CORE_KEYS
 from .parsing import clean_text, parse_json_object
 from .profile_store import PromptRow, get_sections, get_settings, unprocessed_user_prompts
 from .signals import is_sensitive, session_language
 
-MAX_PROMPTS = 150
-MAX_PROMPT_CHARS = 1000  # per prompt, in the update input
 ORIGINS = ("stated", "inferred", "user")
 NEEDS_SUPPORT = ("stated", "inferred")
 
 
-RETRY_WORDS = 120  # the shorter target a too-long reply is asked for, under MAX_WORDS
 MAX_PREVIOUS_CHARS = 3000  # the model's last reply, as far as it goes into the retry
 
 # One fixed sentence per reason code raised in validate_update_output (a test keeps them in step).
@@ -36,7 +34,7 @@ REASON_TEXT = {
     "bad_origin": "a section had an origin other than stated, inferred or user.",
     "bad_support": "a section had a support number that is not a prompt number in the list.",
     "missing_support": "a stated or inferred section had no support numbers.",
-    "too_many_dynamic": "there were more than four dynamic sections.",
+    "too_many_dynamic": "there were more than {max_dynamic} dynamic sections.",
     "too_long": "",  # built from the word count, see correction_block
 }
 
@@ -55,16 +53,18 @@ class UpdateOutputError(Exception):
 def correction_block(error: UpdateOutputError, raw: str) -> str:
     """The text appended to the user message on the retry: the reason in plain words, the numbers
     from code, and the model's own previous reply (cleaned and cut) to shorten rather than redo."""
+    cfg = config.get()
     if error.reason == "too_long":
         reason = (
-            f"it had {error.words} words, and the limit is under {MAX_WORDS}. "
-            f"Shorten it to at most {RETRY_WORDS} words by tightening the wording and dropping "
+            f"it had {error.words} words, and the limit is under {cfg.profile_max_words}. "
+            f"Shorten it to at most {cfg.profile_retry_words} words by tightening the wording and dropping "
             "the weakest inferred sections first. Never drop a user section."
         )
     elif error.reason == "not_json_sections":
         reason = REASON_TEXT[error.reason] + " Return only the JSON object, nothing else."
     else:
         reason = REASON_TEXT.get(error.reason) or "it broke a format rule."
+        reason = reason.format(max_dynamic=config.number_word(cfg.profile_max_dynamic))
     previous = clean_text(raw if isinstance(raw, str) else "")[:MAX_PREVIOUS_CHARS]
     return (
         "<correction>\n"
@@ -84,19 +84,20 @@ def support_dates(section: dict, prompts: list[PromptRow]) -> datetime:
 
 
 def _update_prompts(user_id: str) -> list[PromptRow]:
-    """The last MAX_PROMPTS distinct screened prompts of any age (after the last Clear), oldest
+    """The last `max_prompts` distinct screened prompts of any age (after the last Clear), oldest
     first, rule screened and cleaned. An exact duplicate text is kept once, at its latest
     occurrence (so its date shows when the learner last asked it), and duplicates go before the
-    newest MAX_PROMPTS are taken, so the model gets up to MAX_PROMPTS distinct prompts."""
+    newest `max_prompts` are taken, so the model gets up to that many distinct prompts."""
+    cfg = config.get()
     out: list[PromptRow] = []
     for p in unprocessed_user_prompts(user_id, None):
         if is_sensitive(p.text):
             continue
-        text = clean_text(p.text)[:MAX_PROMPT_CHARS]
+        text = clean_text(p.text)[: cfg.max_prompt_chars]
         if text:
             out.append(PromptRow(p.message_id, p.session_id, text, p.server_timestamp))
     last_at = {p.text: i for i, p in enumerate(out)}
-    return [p for i, p in enumerate(out) if last_at[p.text] == i][-MAX_PROMPTS:]
+    return [p for i, p in enumerate(out) if last_at[p.text] == i][-cfg.max_prompts :]
 
 
 def build_update_input(user_id: str, now: datetime) -> tuple[str, list[PromptRow]]:
@@ -191,8 +192,9 @@ def validate_update_output(raw: str, n_prompts: int) -> list[dict]:
                 "support": sorted(set(support)),
             }
         )
-    if dynamic > MAX_DYNAMIC:
+    cfg = config.get()
+    if dynamic > cfg.profile_max_dynamic:
         raise UpdateOutputError("too_many_dynamic")
-    if words >= MAX_WORDS:
+    if words >= cfg.profile_max_words:
         raise UpdateOutputError("too_long", words=words, sections=sections)
     return sections

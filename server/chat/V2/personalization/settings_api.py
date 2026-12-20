@@ -26,12 +26,11 @@ from rest_framework.response import Response
 
 from ...auth import AuthenticationError, UserTokenExpired, authenticate_request
 from ...serializers import IdentitySerializerMixin
-from . import gate, health, profile_edit, profile_job, profile_store, quota, tracing
+from . import config, gate, health, profile_edit, profile_job, profile_store, quota, tracing
 
 logger = logging.getLogger("chat")
 audit_logger = logging.getLogger("chat.personalization.audit")
 
-MAX_REQUEST = profile_store.MAX_INSTRUCTIONS
 NO_STORE = "no-store, private"
 
 # The fixed reason codes a run row can hold: the Profile job (profile_job.py), its checks
@@ -119,19 +118,17 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
-RECENT_RUNS = 10
-
-
 def _lab_diagnostics(user_id: str) -> dict:
     """Why did the Profile not update: the user's latest runs (no text) and the job's limits."""
     from ...models import LabJobLock, LabQuota, ProfileWriterRun
 
+    cfg = config.get()
     now = timezone.now()
     hour = now.replace(minute=0, second=0, microsecond=0)
     runs = (
         ProfileWriterRun.objects.filter(user_id=user_id)
         .order_by("-started_at", "-id")
-        .only("started_at", "trigger", "window", "status", "reason")[:RECENT_RUNS]
+        .only("started_at", "trigger", "window", "status", "reason")[: cfg.recent_runs]
     )
     used = (
         LabQuota.objects.filter(scope="job", key=user_id, window_start=hour)
@@ -139,7 +136,7 @@ def _lab_diagnostics(user_id: str) -> dict:
         .first()
     )
     lock = LabJobLock.objects.filter(user_id=user_id).first()
-    stale_before = now - timedelta(seconds=quota.LOCK_STALE_SECONDS)
+    stale_before = now - timedelta(seconds=cfg.lock_stale_seconds)
     return {
         "recentRuns": [
             {
@@ -153,7 +150,7 @@ def _lab_diagnostics(user_id: str) -> dict:
         ],
         "jobState": {
             "hourUsed": used or 0,
-            "hourLimit": quota.limit("PERSONALIZATION_JOB_PER_HOUR", quota.JOB_PER_HOUR_DEFAULT),
+            "hourLimit": cfg.job_per_hour,
             "lockHeld": bool(
                 lock and lock.running and lock.started_at and lock.started_at > stale_before
             ),
@@ -170,6 +167,7 @@ def _state(user_id: str) -> dict:
             "text": settings_.instructions_text,
             "enabled": settings_.instructions_enabled,
             "updatedAt": _iso(settings_.instructions_updated_at),
+            "maxLength": config.get().max_instructions,
         },
         "profile": {
             "text": profile_store.render_profile(sections),
@@ -199,11 +197,9 @@ def _take_edit_quota(user_id: str) -> bool:
     now = timezone.now()
     hour = now.replace(minute=0, second=0, microsecond=0)
     day = hour.replace(hour=0)
-    per_hour = quota.limit("PERSONALIZATION_EDIT_PER_HOUR", quota.JOB_PER_HOUR_DEFAULT)
-    per_day = quota.limit("PERSONALIZATION_EDIT_PER_DAY", quota.JOB_PER_DAY_DEFAULT)
+    cfg = config.get()
     return quota.take_quotas(
-        "edit",
-        [(user_id, hour, per_hour), (quota.ALL_KEY, day, per_day)],
+        "edit", [(user_id, hour, cfg.edit_per_hour), (quota.ALL_KEY, day, cfg.edit_per_day)]
     )
 
 
@@ -224,8 +220,9 @@ def _handle(action: str, user_id: str, data: dict):
         if not _is_str(text):
             return _bad_request()
         text = text.strip()
-        if len(text) > profile_store.MAX_INSTRUCTIONS:
-            return _bad_request("too_long", max=profile_store.MAX_INSTRUCTIONS)
+        cfg = config.get()
+        if len(text) > cfg.max_instructions:
+            return _bad_request("too_long", max=cfg.max_instructions)
         if profile_store.set_instructions(user_id, text).changed:
             _audit(action, user_id)
         return _respond(_state(user_id))
@@ -261,8 +258,9 @@ def _handle(action: str, user_id: str, data: dict):
         if not _is_str(request_text) or not request_text.strip():
             return _bad_request()
         request_text = request_text.strip()
-        if len(request_text) > MAX_REQUEST:
-            return _bad_request("too_long", max=MAX_REQUEST)
+        cfg = config.get()
+        if len(request_text) > cfg.max_edit_request:
+            return _bad_request("too_long", max=cfg.max_edit_request)
         if not _take_edit_quota(user_id):
             return _respond({"error": "quota"}, status.HTTP_429_TOO_MANY_REQUESTS)
         edit_status, reason = profile_edit.edit_profile(user_id, request_text)

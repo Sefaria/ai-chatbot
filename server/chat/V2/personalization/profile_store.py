@@ -21,11 +21,11 @@ from chat.models import (
     ProfileWriterRun,
 )
 
-MAX_INSTRUCTIONS = PersonalizationSettings.MAX_INSTRUCTIONS
+from . import config
+
 TARGETS = ("instructions", "profile")
 # A turn still STARTED or RUNNING after this long is treated as abandoned: it neither blocks the
 # watermark nor counts as a prompt.
-UNFINISHED_TURN_ABANDONED_AFTER = timedelta(minutes=15)
 
 
 @dataclass
@@ -92,7 +92,7 @@ def set_instructions(user_id: str, text: str) -> SettingsData:
     """Store the Instructions (stripped). The date moves only when the stored text changes; the
     result's `changed` says whether it did."""
     text = text.strip()
-    if len(text) > MAX_INSTRUCTIONS:
+    if len(text) > config.get().max_instructions:
         raise ValueError("too_long")
     with transaction.atomic():
         row = _locked_row(user_id)
@@ -290,9 +290,9 @@ def unprocessed_user_prompts(
     failed, were cancelled or were refused by the guardrail. Only turns that completed are read.
     A blank processing state is how the chat pipeline first saves a user message (it marks the
     turn started a few queries later), so a blank counts as finished only when the message is
-    older than UNFINISHED_TURN_ABANDONED_AFTER or its turn has a successful assistant response.
+    older than `abandoned_turn_minutes` or its turn has a successful assistant response.
     The list stops before the earliest turn still unfinished (blank, started or running), so a
-    watermark never passes it; such a turn older than UNFINISHED_TURN_ABANDONED_AFTER is
+    watermark never passes it; such a turn older than `abandoned_turn_minutes` is
     abandoned and skipped.
     """
     cleared_at = (
@@ -309,7 +309,7 @@ def unprocessed_user_prompts(
     hidden_sessions = ChatSession.objects.filter(user_id=user_id, is_deleted=True).values(
         "session_id"
     )
-    recent = timezone.now() - UNFINISHED_TURN_ABANDONED_AFTER
+    recent = timezone.now() - timedelta(minutes=config.get().abandoned_turn_minutes)
     answered = ChatMessage.objects.filter(
         user_id=user_id,
         role=ChatMessage.Role.ASSISTANT,

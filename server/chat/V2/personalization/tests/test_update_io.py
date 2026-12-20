@@ -269,3 +269,14 @@ def test_correction_block_has_fixed_text_numbers_and_a_cut_previous_reply():
     assert "at most 120 words" in block and "Never drop a user section" in block
     assert "<b>" not in block and "‹b›" in block
     assert len(block) < 3500
+
+
+def test_correction_block_uses_the_tuned_limits(tune):
+    from chat.V2.personalization.update_io import correction_block
+
+    tune(profile_max_words=200, profile_retry_words=100, profile_max_dynamic=2)
+    block = correction_block(UpdateOutputError("too_long", words=230), "x")
+    assert "it had 230 words, and the limit is under 200" in block
+    assert "at most 100 words" in block
+    block = correction_block(UpdateOutputError("too_many_dynamic"), "x")
+    assert "more than two dynamic sections" in block

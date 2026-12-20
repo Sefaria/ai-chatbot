@@ -15,7 +15,7 @@ import time
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from chat.V2.personalization import gate, profile_job, profile_store, quota, tracing
+from chat.V2.personalization import config, gate, profile_job, profile_store, quota, tracing
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +53,9 @@ class Command(BaseCommand):
             self.stdout.write("dream skipped: the nightly run is switched off")
             return
         now = timezone.now()
-        active_days = quota.limit("PERSONALIZATION_NIGHTLY_ACTIVE_DAYS", 30)
-        budget = quota.limit("PERSONALIZATION_NIGHTLY_MAX_MINUTES", 240) * 60
+        cfg = config.get()
+        active_days = cfg.nightly_active_days
+        budget = cfg.nightly_max_minutes * 60
         candidates = profile_store.nightly_candidates(now, active_days)
         if options["dry_run"]:
             due = [u for u in candidates if is_due(u)]

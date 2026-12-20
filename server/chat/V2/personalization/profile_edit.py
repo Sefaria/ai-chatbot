@@ -12,12 +12,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from django.conf import settings
 from django.utils import timezone
 
 from chat.models import ProfileSection
 from chat.V2.prompts.chapters import chapter_source, load_chapter
 
+from . import config
 from .checks import check_profile, never_store_text, normalize_heading
 from .core_slots import CORE_HEADINGS, CORE_KEYS
 from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
@@ -37,7 +37,6 @@ USER_ORIGIN = ProfileSection.Origin.USER.value
 logger = logging.getLogger(__name__)
 
 CHAPTER = "profile_alter"
-MAX_REQUEST = 300
 MAX_REASON = 200
 
 REASONS = {
@@ -141,7 +140,8 @@ def _apply(sections: list[SectionData], entries: list[dict], now: datetime) -> l
 def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple[str, str]:
     if not get_settings(user_id).profile_enabled:
         return _refuse("profile_off")
-    text = clean_text(request or "")[:MAX_REQUEST]
+    cfg = config.get()
+    text = clean_text(request or "")[: cfg.max_edit_request]
     if not text:
         return _refuse("empty")
     if never_store_text(text):
@@ -153,12 +153,10 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
         base = base.with_max_retries(0)
     # The never-store check's calls count in the run's cost as well as the edit call.
     usage = rec.setdefault("usage", Usage())
-    llm = MeteredLLMClient(
-        BoundedLLMClient(base, float(settings.PERSONALIZATION_MODEL_TIMEOUT)), usage
-    )
+    llm = MeteredLLMClient(BoundedLLMClient(base, cfg.model_timeout), usage)
     for _ in range(2):
         current = get_settings(user_id)
-        status, reason = _attempt(user_id, text, llm, rec, current)
+        status, reason = _attempt(user_id, text, llm, rec, current, cfg)
         if status != "moved":
             return status, reason
         # The Profile moved under the edit. A Clear discards the edit; anything else gets one retry
@@ -168,7 +166,7 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
     return _refuse("busy")
 
 
-def _attempt(user_id, text, llm, rec, current) -> tuple[str, str]:
+def _attempt(user_id, text, llm, rec, current, cfg) -> tuple[str, str]:
     """One read, model call, check and write. ("moved", "") when the write lost the revision race."""
     rec["base_revision"] = current.profile_revision
     sections = get_sections(user_id)
@@ -178,9 +176,9 @@ def _attempt(user_id, text, llm, rec, current) -> tuple[str, str]:
         result = llm.complete(
             system=load_chapter(CHAPTER),
             user=user,
-            model=settings.PERSONALIZATION_MODEL,
-            max_tokens=900,
-            timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
+            model=cfg.model,
+            max_tokens=cfg.edit_max_tokens,
+            timeout=cfg.model_timeout,
         )
         raw = result.text
     except Exception as exc:  # a model error: nothing changes
