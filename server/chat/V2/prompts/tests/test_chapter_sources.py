@@ -88,7 +88,6 @@ def test_personalized_turn_meta_has_prompt_versions(lab_on):  # noqa: F811
 
 SLUG_VARS = {
     "PERSONALIZATION_PROMPT_SLUG_ANSWER": "la-p13n-personalization-answer",
-    "PERSONALIZATION_PROMPT_SLUG_PROFILE_USED": "la-p13n-personalization-profile-used",
     "PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE": "la-p13n-profile-update",
     "PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER": "la-p13n-profile-alter",
 }

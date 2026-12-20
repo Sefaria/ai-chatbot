@@ -29,8 +29,6 @@ class PersonalizationContext:
     profile_text: str | None = None
     meta: dict = field(default_factory=dict)
     notice: bool = False
-    # Ask the model to end with the `<profile_used>` line (lab only, Profile block injected).
-    ask_profile_used: bool = False
 
 
 def notice_for_message(user_id: str, message_id: str | None) -> bool:
@@ -85,9 +83,7 @@ def context_for_request(
             "instructions_present": bool(instructions),
             "profile_last_update": profile_store.last_run(user_id),
         }
-        ask_profile_used = bool(profile) and gate.lab_enabled()
-        names = [CHAPTER] + (["personalization_profile_used"] if ask_profile_used else [])
-        meta["prompt_versions"] = {name: chapters.chapter_source(name) for name in names}
+        meta["prompt_versions"] = {CHAPTER: chapters.chapter_source(CHAPTER)}
         if gate.lab_enabled():
             meta["profile_injected"] = profile
             meta["instructions_injected"] = instructions
@@ -96,7 +92,6 @@ def context_for_request(
             profile_text=profile or None,
             meta=meta,
             notice=notice,
-            ask_profile_used=ask_profile_used,
         )
     except Exception:
         logger.warning("Personalization failed; answering without it", exc_info=True)

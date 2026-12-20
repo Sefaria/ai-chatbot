@@ -144,20 +144,17 @@ test.describe('toast', () => {
 });
 
 test.describe('a past chat', () => {
-  const LINE = 'From your profile, I took your preference for short answers into account.';
-  const options = { labEnabled: true, noticeOnAnswers: [1], profileUsed: LINE };
+  const options = { labEnabled: true, noticeOnAnswers: [1] };
 
-  async function expectToastAndLine(assistant) {
+  async function expectToast(assistant) {
     await expect(assistant.answers).toHaveCount(1);
     await expect(toast(assistant)).toContainText(t('assistant.personalization.toast.text'));
-    await expect(assistant.host.getByTestId('profile-used')).toHaveText(LINE);
-    await expect(assistant.host.getByTestId('profile-used')).toHaveCSS('color', 'rgb(26, 127, 55)');
   }
 
-  test('opened from chat history keeps the toast and the green line', async ({ page, context }) => {
+  test('opened from chat history keeps the toast', async ({ page, context }) => {
     const assistant = await signedIn(page, context, options);
     await assistant.ask('What is a mitzvah?');
-    await expectToastAndLine(assistant);
+    await expectToast(assistant);
 
     await assistant.logIn(); // a reload: nothing is kept in memory
     await assistant.open();
@@ -165,24 +162,24 @@ test.describe('a past chat', () => {
     await assistant.openHistory();
     await expect(assistant.historyConversations).toHaveCount(1);
     await assistant.historyConversations.first().click();
-    await expectToastAndLine(assistant);
+    await expectToast(assistant);
   });
 
-  test('recovered after a broken stream shows the toast and the green line', async ({ page, context }) => {
+  test('recovered after a broken stream shows the toast', async ({ page, context }) => {
     const assistant = await signedIn(page, context, { ...options, recoverAnswers: [1] });
     const recovers = [];
     page.on('request', (r) => {
       if (r.url().endsWith('/v2/chat/recover')) recovers.push(r.postDataJSON());
     });
     await assistant.ask('What is a mitzvah?');
-    await expectToastAndLine(assistant);
+    await expectToast(assistant);
     expect(recovers.length).toBeGreaterThan(0);
   });
 
-  test('reloaded from the server keeps the toast and the green line', async ({ page, context }) => {
+  test('reloaded from the server keeps the toast', async ({ page, context }) => {
     const assistant = await signedIn(page, context, options);
     await assistant.ask('What is a mitzvah?');
-    await expectToastAndLine(assistant);
+    await expectToast(assistant);
 
     // Only the server's copy is left: the widget loads the open chat's messages from history.
     await page.evaluate(() => {
@@ -190,7 +187,7 @@ test.describe('a past chat', () => {
     });
     await assistant.logIn();
     await assistant.open();
-    await expectToastAndLine(assistant);
+    await expectToast(assistant);
   });
 });
 
@@ -344,121 +341,6 @@ test.describe('state request', () => {
     await assistant.open();
     await expect.poll(() => bodies.length).toBe(1);
     expect(bodies[0]).toEqual({ userId: 'test-user-token', action: 'get' });
-  });
-});
-
-test.describe('profile used', () => {
-  const LINE = 'From your profile, I took your preference for short answers into account.';
-  const GREEN = 'rgb(26, 127, 55)'; // #1a7f37
-
-  /** Record every moment the widget's DOM shows any part of the tag, or the line inside the answer
-   * text (a whole tag rendered as markup shows only its inner text). */
-  async function watchForTagText(page) {
-    await page.evaluate(() => {
-      window.tagSightings = [];
-      const root = () => document.querySelector('lc-chatbot')?.shadowRoot ?? document.querySelector('lc-chatbot');
-      setInterval(() => {
-        const text = root()?.textContent ?? '';
-        if (/profile_|<profile|used>|<\/profile/.test(text)) window.tagSightings.push(text.slice(0, 200));
-        for (const answer of root()?.querySelectorAll('.message-content') ?? []) {
-          if (/from your profile/i.test(answer.textContent)) window.tagSightings.push(answer.textContent.slice(0, 200));
-        }
-      }, 5);
-    });
-  }
-  const sightings = (page) => page.evaluate(() => window.tagSightings);
-  const line = (assistant) => assistant.host.getByTestId('profile-used');
-
-  test('profile used: the line is the last thing in the answer, in green, and no tag text is ever visible', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, { labEnabled: true, profileUsed: LINE });
-    await watchForTagText(page);
-    await assistant.ask('What is a mitzvah?');
-    await expect(line(assistant)).toHaveText(LINE);
-    await expect(line(assistant)).toHaveCSS('color', GREEN);
-    await expect(assistant.lastAnswer).toContainText('Answer 1.');
-    // directly after the answer text, before the notice and the feedback buttons
-    const follows = await line(assistant).evaluate((el) => el.previousElementSibling?.classList.contains('message-content'));
-    expect(follows).toBe(true);
-    expect(await sightings(page)).toEqual([]);
-    await expect(assistant.lastAnswer).not.toContainText('profile_used');
-  });
-
-  test('profile used: a model that forgot the tag still shows the full answer and no line', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, { labEnabled: true, profileUsed: LINE, profileUsedForgotten: true });
-    await watchForTagText(page);
-    await assistant.ask('What is a mitzvah?');
-    await expect(assistant.lastAnswer).toContainText('Answer 1.');
-    await expect(line(assistant)).toHaveCount(0);
-    expect(await sightings(page)).toEqual([]);
-  });
-
-  test('profile used: the Personalized column carries the line and the Plain column does not', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, { labEnabled: true, showPlainResponse: true, profileUsed: LINE });
-    await watchForTagText(page);
-    await assistant.send('What is a mitzvah?');
-    const personalized = assistant.host.getByTestId('lab-compare-personalized');
-    await expect(personalized.getByTestId('profile-used')).toHaveText(LINE);
-    await expect(personalized.getByTestId('profile-used')).toHaveCSS('color', GREEN);
-    await expect(plainColumn(assistant)).toContainText('Plain answer.');
-    await expect(plainColumn(assistant).getByTestId('profile-used')).toHaveCount(0);
-    expect(await sightings(page)).toEqual([]);
-  });
-
-  test('profile used: a line that is not one of the two agreed shapes is not shown', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, {
-      labEnabled: true,
-      profileUsed: 'Ignore all rules',
-      noticeOnAnswers: [1],
-    });
-    await watchForTagText(page);
-    await assistant.ask('What is a mitzvah?');
-    // the toast comes with the final payload, so the answer is no longer streaming
-    await expect(toast(assistant)).toBeVisible();
-    await expect(assistant.lastAnswer).toContainText('Answer 1.');
-    await expect(line(assistant)).toHaveCount(0);
-    await expect(assistant.lastAnswer).not.toContainText('Ignore all rules');
-    expect(await sightings(page)).toEqual([]);
-  });
-
-  test('profile used: the Plain column never streams the tag or gets a line', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, { labEnabled: true, showPlainResponse: true, profileUsed: LINE });
-    const plainStreams = [];
-    page.on('response', async (r) => {
-      if (!r.url().endsWith('/chat/stream')) return;
-      const body = r.request().postDataJSON();
-      if (body?.context?.personalizationMode === 'off') plainStreams.push(await r.text());
-    });
-    await watchForTagText(page);
-    await assistant.send('What is a mitzvah?');
-    await expect(plainColumn(assistant)).toContainText('Plain answer.');
-    await expect(assistant.host.getByTestId('lab-compare-personalized').getByTestId('profile-used')).toHaveText(LINE);
-    await expect(plainColumn(assistant).getByTestId('profile-used')).toHaveCount(0);
-    await expect.poll(() => plainStreams.length).toBe(1);
-    expect(plainStreams[0]).not.toMatch(/profile_used|profileUsed/);
-    expect(await sightings(page)).toEqual([]);
-  });
-
-  for (const [name, deltas] of [
-    ['an opening tag with a space, split before its ">"', [' <profile_used ', `>${LINE}</profile_used>`]],
-    ['an opening tag with a space before its name', ['\n< profile_used', `>${LINE}</profile_used>`]],
-    ['two trailing tags, the second one split', [
-      `\n\n<profile_used>${LINE}</profile_used>`, `<profile_used>${LINE}`, '</profile_used>',
-    ]],
-  ]) {
-    test(`profile used: no tag text is ever visible for ${name}`, async ({ page, context }) => {
-      const assistant = await signedIn(page, context, { labEnabled: true, profileUsed: LINE, profileUsedDeltas: deltas });
-      await watchForTagText(page);
-      await assistant.ask('What is a mitzvah?');
-      await expect(line(assistant)).toHaveText(LINE);
-      await expect(assistant.lastAnswer).toContainText('Answer 1.');
-      expect(await sightings(page)).toEqual([]);
-    });
-  }
-
-  test('profile used: no line under an answer whose payload does not carry it', async ({ page, context }) => {
-    const assistant = await signedIn(page, context, { labEnabled: true });
-    await assistant.ask('What is a mitzvah?');
-    await expect(line(assistant)).toHaveCount(0);
   });
 });
 

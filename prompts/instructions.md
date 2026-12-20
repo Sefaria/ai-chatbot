@@ -76,7 +76,7 @@ Use sparingly — skips PR review entirely.
 
 ## Changing a personalization prompt
 
-The four personalization prompts (`personalization_answer`, `personalization_profile_used`, `profile_update`, `profile_alter`) work differently from the core prompts above.
+The three personalization prompts (`personalization_answer`, `profile_update`, `profile_alter`) work differently from the core prompts above.
 
 - **The repo file is the source:** `server/chat/V2/prompts/chapters/<name>.md`.
 - **The server reads the newest Braintrust version** of its one shared slug (`la-p13n-*`) in every environment, within 5 minutes (the prompt cache TTL). A Braintrust edit reaches users without a deploy.

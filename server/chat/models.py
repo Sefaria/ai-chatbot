@@ -296,8 +296,7 @@ class ChatMessage(models.Model):
         help_text="Prompt-level topic appetizer metadata displayed in chat history",
     )
     # Personalization shown with this assistant message, so history and recover show it again:
-    # {"notice": true} when the turn showed the notice, "profileUsed": the line when one was kept.
-    # Null when neither.
+    # {"notice": true} when the turn showed the notice. Null otherwise.
     personalization = models.JSONField(null=True, blank=True)
     input_tokens = models.IntegerField(null=True, blank=True)
     output_tokens = models.IntegerField(null=True, blank=True)
@@ -316,11 +315,10 @@ class ChatMessage(models.Model):
     def __str__(self):
         return f"{self.role}: {self.content[:50]}..."
 
-    def personalization_shown(self) -> tuple[bool, str | None]:
-        """(the notice was shown, the profile-used line) kept on this message; (False, None)."""
+    def personalization_shown(self) -> bool:
+        """Whether the notice was shown with this message."""
         record = self.personalization if isinstance(self.personalization, dict) else {}
-        line = record.get("profileUsed")
-        return record.get("notice") is True, line if isinstance(line, str) and line else None
+        return record.get("notice") is True
 
     @classmethod
     def generate_message_id(cls):

@@ -5,7 +5,6 @@ import pytest
 
 EXPECTED = {
     "personalization_answer": "la-p13n-personalization-answer",
-    "personalization_profile_used": "la-p13n-personalization-profile-used",
     "profile_update": "la-p13n-profile-update",
     "profile_alter": "la-p13n-profile-alter",
 }

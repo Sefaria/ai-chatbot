@@ -96,12 +96,12 @@ def test_the_profile_is_still_shown_in_production():
     assert body["profile"]["text"] == "# Reply language\nEnglish."
 
 
-def test_the_profile_used_line_is_not_requested_in_production():
+def test_no_profile_used_line_is_requested():
     add_profile()
     store.set_instructions(USER, "Answer briefly.")
     context = runtime.context_for_request(USER, plain=False)
     assert context.profile_text and context.instructions_text
-    assert context.ask_profile_used is False
+    assert not hasattr(context, "ask_profile_used")
     assert "personalization_profile_used" not in context.meta["prompt_versions"]
 
 
