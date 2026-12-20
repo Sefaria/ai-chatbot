@@ -19,6 +19,7 @@ import logging
 import re
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view
@@ -331,7 +332,8 @@ def personalization_delete(request):
     Not behind the gate: data written while personalization was on is deleted after it is turned
     off. The only id is the one in the token, which must carry `ACCOUNT_DELETE_AUDIENCE`; Sefaria
     mints it with the shared secret for the account being deleted. Idempotent: a repeat returns 200.
-    The raw Sefaria id the token carries is cleared too (rows from before ids were hashed)."""
+    The raw Sefaria id the token carries is cleared too (rows from before ids were hashed), in the
+    same transaction."""
     data = request.data
     token = data.get("userId") if isinstance(data, dict) else None
     if not isinstance(token, str) or not token:
@@ -345,13 +347,17 @@ def personalization_delete(request):
     except UserTokenError:  # expired included: a retry mints a new token
         return _respond({"error": "invalid_userId"}, status.HTTP_401_UNAUTHORIZED)
 
-    user_ids = [identity.user_id]
-    if identity.sefaria_user_id and identity.sefaria_user_id not in user_ids:
-        user_ids.append(identity.sefaria_user_id)
+    # The hashed id always keeps the empty settings row (a chat sent later with an older token must
+    # not start a new Profile); the raw id, which new rows never use, keeps one only if it has chats.
+    deletions = [(identity.user_id, True)]
+    if identity.sefaria_user_id and identity.sefaria_user_id != identity.user_id:
+        deletions.append((identity.sefaria_user_id, False))
     totals: dict[str, int] = {}
-    for user_id in user_ids:
-        for name, count in profile_store.delete_user_data(user_id).items():
-            totals[name] = totals.get(name, 0) + count
+    with transaction.atomic():
+        for user_id, keep_marker in deletions:
+            counts = profile_store.delete_user_data(user_id, keep_marker=keep_marker)
+            for name, count in counts.items():
+                totals[name] = totals.get(name, 0) + count
     audit_logger.info(
         "personalization_audit action=account_delete user=%s %s",
         tracing.user_hash(identity.user_id),

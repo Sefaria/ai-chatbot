@@ -238,14 +238,15 @@ def clear_profile(user_id: str) -> SettingsData:
         return _settings_data(row)
 
 
-def delete_user_data(user_id: str) -> dict[str, int]:
+def delete_user_data(user_id: str, *, keep_marker: bool = True) -> dict[str, int]:
     """Delete everything personalization holds for one user, for a deleted Sefaria account:
     Profile sections, run rows, quota counters and the job lock keyed to them, the notice flag kept
-    on their messages, and the settings row with the Instructions. Chats are not touched.
+    on their messages, and the Instructions. Chats are not touched.
 
-    A user who still has chats keeps one settings row with no text and both switches off: the
-    nightly update picks users from their chats, and without it would write a new Profile from
-    them. The revision moves on, so a job already running cannot write its Profile afterwards.
+    The settings row is kept with no text and both switches off (`keep_marker`), or only when the
+    user still has chats: the nightly update picks users from their chats and would otherwise write
+    a new Profile from them, including from a chat sent later with a token issued before the
+    deletion. Its revision moves on, so a job already running cannot write its Profile back.
     Idempotent: a second call finds nothing to delete. Returns the deleted row counts."""
     if not user_id or user_id in (ALL_KEY, NIGHTLY_KEY):
         raise ValueError("not a user id")
@@ -261,7 +262,7 @@ def delete_user_data(user_id: str) -> dict[str, int]:
                 user_id=user_id, personalization__isnull=False
             ).update(personalization=None),
         }
-        if not ChatMessage.objects.filter(user_id=user_id).exists():
+        if not keep_marker and not ChatMessage.objects.filter(user_id=user_id).exists():
             row.delete()
             return counts
         # Overwrite the row in place (every field back to its default) rather than delete it, so a

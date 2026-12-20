@@ -124,16 +124,27 @@ def test_a_user_with_chats_keeps_an_empty_row_with_everything_off(client):
     assert USER_A not in store.users_to_screen()
 
 
-def test_a_user_without_chats_keeps_no_row(client):
+def test_a_user_without_chats_keeps_the_empty_row_too(client):
+    """A chat sent later with a token issued before the deletion must not start a new Profile."""
     seed(USER_A, chats=False)
 
     client.post(URL, {"userId": delete_token(USER_A)}, format="json")
+    ChatMessage.objects.create(
+        message_id="late",
+        session_id="s-late",
+        user_id=USER_A,
+        role=ChatMessage.Role.USER,
+        content="A question",
+    )
 
-    assert not PersonalizationSettings.objects.filter(user_id=USER_A).exists()
+    row = store.get_settings(USER_A)
+    assert row.instructions_text == "" and not row.profile_enabled
+    assert USER_A not in store.users_to_screen()
 
 
-def test_a_job_that_read_the_profile_before_the_delete_cannot_write_it_back(client):
-    seed(USER_A)
+@pytest.mark.parametrize("chats", [True, False])
+def test_a_job_that_read_the_profile_before_the_delete_cannot_write_it_back(client, chats):
+    seed(USER_A, chats=chats)
     base = store.get_settings(USER_A).profile_revision
 
     client.post(URL, {"userId": delete_token(USER_A)}, format="json")
@@ -164,12 +175,23 @@ def test_idempotent(client):
 
 
 def test_also_clears_rows_under_the_raw_sefaria_id(client):
-    seed("12345")
+    seed(USER_A)
+    seed("12345", chats=False)
 
     r = client.post(URL, {"userId": delete_token(USER_A, user_id=12345)}, format="json")
 
     assert r.status_code == 200
-    assert personal_rows("12345") == dict.fromkeys(personal_rows("12345"), 0)
+    for user in (USER_A, "12345"):
+        assert personal_rows(user) == dict.fromkeys(personal_rows(user), 0)
+    # The raw id gets no settings row of its own unless it has chats.
+    assert not PersonalizationSettings.objects.filter(user_id="12345").exists()
+    assert PersonalizationSettings.objects.filter(user_id=USER_A).exists()
+
+
+def test_a_chat_token_still_works_on_the_chat_endpoints(client, settings):
+    settings.PERSONALIZATION_OVERRIDE_ENABLED = True
+    r = client.get("/api/history/conversations", {"userId": create_test_token(USER_A, SECRET)})
+    assert r.status_code == 200
 
 
 @pytest.mark.parametrize(
