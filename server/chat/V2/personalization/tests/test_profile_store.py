@@ -209,7 +209,7 @@ def test_isolation():
     assert store.get_settings("b").instructions_text == ""
     assert store.get_sections("b") == []
     assert store.unprocessed_user_prompts("b", None) == []
-    assert store.take_notice("b") is False
+    assert store.notice_shown_for("b", "m-a") is False
     store.clear_profile("b")
     store.set_enabled("b", "profile", False)
     assert [s.heading for s in store.get_sections("a")] == ["A"]
@@ -223,9 +223,13 @@ def test_render_profile():
     assert store.render_profile([]) == ""
 
 
-def test_take_notice_once():
+def test_notice_turn_is_remembered_per_user():
     store.replace_sections(
-        "u1", 0, [section("A", "a")], updated_by="la", processed_through=None, set_notice=True
+        "u1", 0, [section("A", "a")], updated_by="la", processed_through=None, set_notice=False
     )
-    assert store.take_notice("u1") is True
-    assert store.take_notice("u1") is False
+    store.record_notice_turn("u1", "m-1")
+    assert store.notice_shown_for("u1", "m-1") is True
+    assert store.notice_shown_for("u1", "m-2") is False
+    assert store.notice_shown_for("u2", "m-1") is False
+    store.record_notice_turn("u1", None)  # no message id: nothing to remember, no error
+    assert store.notice_shown_for("u1", "m-1") is True

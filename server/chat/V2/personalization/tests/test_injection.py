@@ -299,24 +299,23 @@ def test_meta_keys_on_a_lab_deployment(lab_seed):
 
 
 @pytest.mark.django_db
-def test_notice_once(lab_on):
+def test_notice_on_every_turn_that_carries_the_profile(lab_on):
+    # Penina, 2026-12-20: the notice shows on the first personalized answer of every chat until the
+    # reader dismisses it (the widget remembers that); a Profile change does not raise it.
     seed("u1")
-    store.PersonalizationSettings.objects.filter(user_id="u1").update(notice_pending=True)
     first = runtime.context_for_request("u1", plain=False)
     assert first.notice is True and first.meta["notice_shown"] is True
     second = runtime.context_for_request("u1", plain=False)
-    assert second.notice is False and second.meta["notice_shown"] is False
+    assert second.notice is True and second.meta["notice_shown"] is True
 
 
 @pytest.mark.django_db
 def test_no_notice_on_a_turn_without_the_profile_block(lab_on):
     seed("u1")
     store.set_enabled("u1", "profile", False)
-    store.PersonalizationSettings.objects.filter(user_id="u1").update(notice_pending=True)
     context = runtime.context_for_request("u1", plain=False)
     assert context.profile_text is None and context.instructions_text
     assert context.notice is False and context.meta["notice_shown"] is False
-    assert store.get_settings("u1").notice_pending  # kept for the turn that does show the Profile
     store.set_enabled("u1", "profile", True)
     assert runtime.context_for_request("u1", plain=False).notice is True
 
@@ -336,7 +335,6 @@ def test_gate_failure_falls_back(lab_on):
 @pytest.mark.django_db
 def test_notice_on_recover_path(lab_seed):
     seed("u1")
-    store.PersonalizationSettings.objects.filter(user_id="u1").update(notice_pending=True)
     assert runtime.context_for_request("u1", plain=False, message_id="m-user").notice is True
 
     user = ChatMessage.objects.create(
@@ -393,12 +391,11 @@ def test_notice_on_recover_path_survives_a_cleared_cache(lab_on):
     from django.core.cache import cache
 
     seed("u1")
-    store.PersonalizationSettings.objects.filter(user_id="u1").update(notice_pending=True)
     assert runtime.context_for_request("u1", plain=False, message_id="m-user").notice is True
     cache.clear()  # another worker process would have an empty cache
     assert runtime.notice_for_message("u1", "m-user") is True
     assert runtime.notice_for_message("u1", "m-other") is False
     assert runtime.notice_for_message("u2", "m-user") is False
-    # the next turn consumes nothing, and the notice stays tied to the turn that showed it
+    # every turn with the Profile shows it, so the newest such turn is the one remembered
     runtime.context_for_request("u1", plain=False, message_id="m-next")
-    assert runtime.notice_for_message("u1", "m-user") is True
+    assert runtime.notice_for_message("u1", "m-next") is True

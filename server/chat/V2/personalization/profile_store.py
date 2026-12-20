@@ -281,15 +281,11 @@ def delete_user_data(user_id: str, *, keep_marker: bool = True) -> dict[str, int
     return counts
 
 
-def take_notice(user_id: str, message_id: str | None = None) -> bool:
-    """True once per pending notice. `message_id` (the user message of the turn) is remembered in
-    the database so the recover path, possibly on another process, can repeat the notice."""
-    return (
-        PersonalizationSettings.objects.filter(user_id=user_id, notice_pending=True).update(
-            notice_pending=False, notice_message_id=message_id or ""
-        )
-        > 0
-    )
+def record_notice_turn(user_id: str, message_id: str | None) -> None:
+    """Remember the user message of the newest turn that showed the notice, in the database, so the
+    recover path, possibly on another process, can repeat it."""
+    if message_id:
+        PersonalizationSettings.objects.filter(user_id=user_id).update(notice_message_id=message_id)
 
 
 def notice_shown_for(user_id: str, message_id: str | None) -> bool:

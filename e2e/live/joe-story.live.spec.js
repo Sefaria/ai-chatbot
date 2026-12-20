@@ -195,10 +195,13 @@ const profileEmptyExpect = (page, timeout = 30_000) => expect(page.locator('#pro
 // "Last updated ..." line of a card: .laMeta (the empty Profile has none).
 const updated = async (page, card) => ((await page.locator(`#${card} .laMeta`).count()) ? page.locator(`#${card} .laMeta`).first().innerText() : '(no meta line)');
 const INSTRUCTIONS = '#laInstructionsText';
-// Instructions save themselves ~0.8 s after typing stops; wait until the API has the text.
+// Instructions save only through the Update button (#laInstructionsUpdate); Clear (#laInstructionsClear) empties and saves.
+// Wait until the API has the text. Update and Clear stay disabled while there is nothing to save, so an unchanged value is a no-op.
 const setInstructionsViaPage = async (s, text) => {
-  await s.page.locator(INSTRUCTIONS).fill(text);
-  await s.page.locator(INSTRUCTIONS).blur();
+  const p = s.page;
+  await p.locator(INSTRUCTIONS).fill(text);
+  const button = p.locator(text === '' ? '#laInstructionsClear' : '#laInstructionsUpdate');
+  if (await button.isEnabled()) await button.click();
   await expect.poll(async () => (await api(s, 'get')).json.instructions.text, { timeout: 30_000 }).toBe(text);
 };
 
@@ -850,7 +853,7 @@ step('R2', 'Chat before any Profile: no notice on answer 1; the notice appears o
   ];
   // With "update after every message" On (production-like) the Profile is written about 20 s after an answer, so the notice
   // belongs to the first answer given once a Profile exists (the second answer of chat 1, or the first of chat 2), and shows
-  // once per chat (it stays up, dismissed only by the reader). Answer 1 can never have it: the Profile was cleared in R0.
+  // in every chat until dismissed (Penina, 2026-12-20). Answer 1 can never have it: the Profile was cleared in R0.
   let toastedInChat = false;
   for (const [i, q] of qs.entries()) {
     if (i === 0 || i === 2) toastedInChat = false;
@@ -926,6 +929,13 @@ step('R6', 'Two answers side by side follow the switch', async (browser) => {
   const s = await signIn(browser, 1);
   const p = s.page;
   await openSettings(s);
+  // The lab test box exists only on the lab cauldron (la-p13n-r3). Skip only when it is not on the page at all.
+  if ((await p.locator('#laPlain').count()) === 0) {
+    const why = 'SKIPPED: #laPlain (the lab test box) is not on this Settings page; it exists only on the la-p13n-r3 cauldron';
+    evidence.push(why);
+    console.log(`[SKIP] step R6: ${why}`);
+    return;
+  }
   await setSwitch(p, 'laPlain', true);
   await expect.poll(async () => (await api(s, 'get')).json.testing.showPlainResponse).toBe(true);
   await gotoAwake(p, `${SEFARIA}${CHAT_PATH}`);
