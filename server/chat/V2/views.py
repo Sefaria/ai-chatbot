@@ -295,13 +295,19 @@ def _build_appetizer_payload(result) -> dict:
 
 
 def _queue_personalization_job(
-    actor, user_id: str, *, plain: bool, first_in_session: bool, response_message
+    actor,
+    user_id: str,
+    *,
+    plain: bool,
+    first_in_session: bool,
+    response_message,
+    trace_id: str | None = None,
 ) -> None:
     """After a saved, successful reply on a personalized-eligible turn, queue at most one Profile
-    job: `every_message` when the user's testing switch is on (a tester's own choice, so it works
-    with live triggers off), else `new_chat` for the first message of a new session, only when
-    `PERSONALIZATION_LIVE_TRIGGERS` is on (default off: the nightly update and Run Now build the
-    Profile). Never raises and never waits."""
+    job: `every_message` when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's
+    testing switch is on (a tester's own choice, lab only), else `new_chat` for the first message of
+    a new session, only when `PERSONALIZATION_LIVE_TRIGGERS` is on (default off: the nightly update
+    and Run Now build the Profile). Never raises and never waits."""
     try:
         if (
             plain
@@ -310,13 +316,15 @@ def _queue_personalization_job(
             or not personalization_gate.enabled_for(user_id)
         ):
             return
-        if personalization_runtime.update_every_message(user_id):
+        if settings.PERSONALIZATION_EVERY_MESSAGE or personalization_runtime.update_every_message(
+            user_id
+        ):
             trigger = personalization_runtime.EVERY_MESSAGE
         elif first_in_session and settings.PERSONALIZATION_LIVE_TRIGGERS:
             trigger = "new_chat"
         else:
             return
-        personalization_runtime.queue_job(user_id, trigger)
+        personalization_runtime.queue_job(user_id, trigger, trace_id=trace_id)
     except Exception:
         logger.warning("Could not queue the personalization job", exc_info=True)
 
@@ -972,6 +980,7 @@ def chat_stream_v2(request):
                 plain=context.get("personalizationMode") == "off",
                 first_in_session=first_in_session,
                 response_message=response_message,
+                trace_id=agent_response.trace_id,
             )
 
             final_data = _build_response_payload(

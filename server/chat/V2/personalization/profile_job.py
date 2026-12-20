@@ -4,8 +4,9 @@ One function, `run_profile_job`, serves every trigger. Rules kept in code:
 
 - one job at a time per user (the lock); a busy lock skips the run, the next trigger picks it up
 - the rule-based sensitive screen and the Jev sensitive gate run before anything reaches the model
-- the model's JSON is validated (`update_io`); an invalid reply is retried once, then the current
-  Profile is kept unchanged
+- the model's JSON is validated (`update_io`); an invalid reply is retried once with a correction,
+  then the current Profile is kept unchanged. A Profile still over the word limit after that is
+  trimmed in code (whole inferred sections only); one that still does not fit keeps the current one
 - core headings, support dates and origins are set from code: `user` beats `stated` beats
   `inferred`, and a stored `user` section survives without prompt support
 - the never-store check runs per section and drops only the offending sections
@@ -30,11 +31,11 @@ from chat.V2.prompts.chapters import chapter_source, load_chapter
 
 from . import jev_questions as q
 from . import quota
-from .checks import check_profile, normalize_heading
+from .checks import MAX_WORDS, check_profile, normalize_heading, word_count
 from .core_slots import CORE_KEYS
 from .jev import JevClient
 from .jev_gate import ask_gate
-from .llm import AnthropicLLMClient, LLMClient
+from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .profile_store import (
     PromptRow,
     SectionData,
@@ -50,6 +51,7 @@ from .update_io import (
     ORIGINS,
     UpdateOutputError,
     build_update_input,
+    correction_block,
     support_dates,
     validate_update_output,
 )
@@ -57,16 +59,18 @@ from .update_io import (
 logger = logging.getLogger(__name__)
 
 UPDATE_CHAPTER = "profile_update"
-UPDATE_MAX_TOKENS = 1500
+UPDATE_MAX_TOKENS = 3000  # 12 sections under 150 words fit well under this; a cut reply is not JSON
 STALE_DAYS = 60  # the window of the retiring dream command
 REVISION_MOVED = "revision_moved"
 PROFILE_OFF = "profile_off"
 # Run reasons of the single update path (fixed codes).
 VALID_EMPTY = "valid_empty"
 RETRY_SUCCEEDED = "retry_succeeded"
+TRIMMED_TO_FIT = "trimmed_to_fit"
 VALIDATION_FAILED_KEPT_CURRENT = "validation_failed_kept_current"
 NEVER_STORE_REJECTED = "never_store_rejected"
 NO_PROMPTS = "no_prompts"
+OVER_LIMIT = "over_limit"  # the row status of a run refused by a quota (RunResult says "quota")
 
 
 @dataclass
@@ -74,20 +78,7 @@ class RunResult:
     status: str  # applied | no_change | rejected | failed | busy | quota
     reason: str | None = None
     run_id: int | None = None
-
-
-@dataclass
-class _Usage:
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cost_usd: float = 0.0
-    model: str = ""
-
-    def add(self, result, model: str) -> None:
-        self.input_tokens += result.input_tokens
-        self.output_tokens += result.output_tokens
-        self.cost_usd += result.cost_usd
-        self.model = model
+    cost_usd: float | None = None  # every model call of the run, never-store checks included
 
 
 @dataclass
@@ -101,7 +92,7 @@ class _Ctx:
     gate: dict | None = None
     sections: list[dict] = field(default_factory=list)
     profile_before: str = ""
-    usage: _Usage = field(default_factory=_Usage)
+    usage: Usage = field(default_factory=Usage)
 
 
 class _Fail(Exception):
@@ -119,25 +110,33 @@ def run_profile_job(
     llm: LLMClient | None = None,
     jev: JevClient | None = None,
 ) -> RunResult:
+    """`now` picks the quota windows and the input's date (the nightly passes its start time, so
+    one night counts against one day). The lock, the run row and `last_run_at` use this job's own
+    start time: a lock stamped with an older `now` would look stale to a concurrent job at once."""
     if not get_settings(user_id).profile_enabled:
         return RunResult("no_change", PROFILE_OFF)  # before any read, model or Jev call; no row
     now = now or timezone.now()
-    lease = quota.acquire_job_lock(user_id, now)
+    started = timezone.now()
+    lease = quota.acquire_job_lock(user_id, started)
     if not lease:
         return RunResult("busy", "job_running")
     try:
-        return _run(user_id, trigger, now, llm or AnthropicLLMClient(), jev)
+        return _run(user_id, trigger, now, started, llm or AnthropicLLMClient(), jev)
     finally:
         quota.release_job_lock(user_id, lease)
 
 
-def _run(user_id, trigger, now, llm, jev) -> RunResult:
-    ctx = _Ctx(user_id, trigger, now, get_settings(user_id).profile_revision)
+def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
+    ctx = _Ctx(user_id, trigger, started, get_settings(user_id).profile_revision)
+    llm = MeteredLLMClient(_bounded(llm), ctx.usage)
     try:
         return _steps(ctx, now, llm, jev)
     except _Fail as fail:
         if fail.status == "quota":
-            return RunResult("quota", fail.reason)
+            # No model call was made. The row makes an over-limit day visible in the database.
+            logger.info("profile job over the limit (trigger=%s)", ctx.trigger)
+            row = _finish(ctx, OVER_LIMIT, fail.reason)
+            return RunResult("quota", fail.reason, row.run_id, row.cost_usd)
         return _finish(ctx, fail.status, fail.reason, fail.failed_check)
     except Exception as exc:  # a model or store error: the run fails, the Profile stays
         logger.warning("profile job failed: %s", type(exc).__name__)
@@ -154,8 +153,9 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
     if not prompts:
         return _finish(ctx, "no_change", NO_PROMPTS)
 
-    _take_quota(ctx.user_id, now)
+    _take_quota(ctx.user_id, ctx.trigger, now)
     returned, retried = _ask_model(ctx, llm, text, len(prompts))
+    returned, trimmed = _fit(existing, returned, prompts)
     ctx.sections = [_section_summary(s["key"], s["origin"], len(s["support"])) for s in returned]
     final = _assemble(existing, returned, prompts)
     final, failed = _screen_sections(final, existing, llm)  # model calls: outside a transaction
@@ -165,6 +165,8 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
         if not returned
         else NEVER_STORE_REJECTED
         if failed
+        else TRIMMED_TO_FIT
+        if trimmed
         else RETRY_SUCCEEDED
         if retried
         else None
@@ -203,12 +205,20 @@ def _jev_screen(ctx: _Ctx, rows: list[PromptRow], jev: JevClient | None) -> list
     return [p for i, p in enumerate(rows) if i not in dropped]
 
 
-def _take_quota(user_id: str, now: datetime) -> None:
+def _take_quota(user_id: str, trigger: str, now: datetime) -> None:
     hour = now.replace(minute=0, second=0, microsecond=0)
     day = hour.replace(hour=0)
-    allowed = quota.take_quotas(
-        "job",
-        [
+    if trigger == "nightly":
+        # One run per user per night: only the nightly pool applies (see `quota.NIGHTLY_KEY`).
+        checks = [
+            (
+                quota.NIGHTLY_KEY,
+                day,
+                quota.limit("PERSONALIZATION_NIGHTLY_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
+            )
+        ]
+    else:
+        checks = [
             (
                 user_id,
                 hour,
@@ -219,36 +229,80 @@ def _take_quota(user_id: str, now: datetime) -> None:
                 day,
                 quota.limit("PERSONALIZATION_JOB_PER_DAY", quota.JOB_PER_DAY_DEFAULT),
             ),
-        ],
-    )
-    if not allowed:
+        ]
+    if not quota.take_quotas("job", checks):
         raise _Fail("quota", "over_limit")
 
 
+def _bounded(llm: LLMClient) -> BoundedLLMClient:
+    """One deadline for the whole job (every update and never-store call), transient API errors
+    retried at most PERSONALIZATION_MODEL_RETRIES times, and no retries inside the SDK on top.
+    The deadline stays under the lock's stale time, so a slow job never loses its lock."""
+    base = llm.with_max_retries(0) if hasattr(llm, "with_max_retries") else llm
+    return BoundedLLMClient(
+        base,
+        float(settings.PERSONALIZATION_JOB_DEADLINE),
+        retries=settings.PERSONALIZATION_MODEL_RETRIES,
+    )
+
+
 def _call(ctx: _Ctx, llm: LLMClient, system: str, user: str, max_tokens: int) -> str:
-    model = settings.PERSONALIZATION_MODEL
+    """One update call. `llm` is the job's metered client, so its usage is already counted."""
     result = llm.complete(
         system=system,
         user=user,
-        model=model,
+        model=settings.PERSONALIZATION_MODEL,
         max_tokens=max_tokens,
         timeout=settings.PERSONALIZATION_MODEL_TIMEOUT,
     )
-    ctx.usage.add(result, model)
     return result.text
 
 
 def _ask_model(ctx: _Ctx, llm: LLMClient, user: str, n_prompts: int) -> tuple[list[dict], bool]:
-    """The validated sections and whether the retry was needed. A second invalid reply fails the
-    run, which keeps the current Profile."""
+    """The validated sections and whether a retry was needed. The retry adds a correction block to
+    the same input. A reply still too long comes back with its sections, for `_fit` to trim. A
+    second invalid reply fails the run, which keeps the current Profile."""
     system = load_chapter(UPDATE_CHAPTER)
-    for attempt in range(2):
-        raw = _call(ctx, llm, system, user, UPDATE_MAX_TOKENS)
-        try:
-            return validate_update_output(raw, n_prompts), attempt == 1
-        except UpdateOutputError as exc:
-            error = exc
-    raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, error.reason)
+    first = _call(ctx, llm, system, user, UPDATE_MAX_TOKENS)
+    try:
+        return validate_update_output(first, n_prompts), False
+    except UpdateOutputError as exc:
+        error = exc
+    retry = _call(
+        ctx, llm, system, f"{user}\n\n{correction_block(error, first)}", UPDATE_MAX_TOKENS
+    )
+    try:
+        return validate_update_output(retry, n_prompts), True
+    except UpdateOutputError as exc:
+        if exc.reason == "too_long":
+            return exc.sections, True
+        raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, exc.reason) from None
+
+
+def _fit(
+    existing: list[SectionData], returned: list[dict], prompts: list[PromptRow]
+) -> tuple[list[dict], bool]:
+    """Drop whole inferred sections from the model's output until the Profile that would be saved
+    (stored `user` sections included) is under the word limit. Inferred dynamic sections go first,
+    then inferred core ones, least supported first. `stated` and `user` sections are never
+    dropped; a Profile that still does not fit fails the run, as a rejected reply does."""
+    kept = list(returned)
+    trimmed = False
+    while word_count(_assemble(existing, kept, prompts)) >= MAX_WORDS:
+        droppable = [r for r in kept if r["origin"] == "inferred" and not _held(existing, r)]
+        # never trim to an empty reply: that would read as "remove every non-user section"
+        if not droppable or len(kept) == 1:
+            raise _Fail("failed", VALIDATION_FAILED_KEPT_CURRENT, "too_long")
+        kept.remove(min(droppable, key=lambda r: (r["key"] is not None, len(r["support"]))))
+        trimmed = True
+    return kept, trimmed
+
+
+def _held(existing: list[SectionData], r: dict) -> bool:
+    """True when a stored `stated` or `user` section fills r's slot: `_assemble` keeps that stored
+    body, so dropping the model's inferred echo of it would delete the stored section."""
+    slot = _slot(r["key"], r["heading"])
+    return any(_slot(s.key, s.heading) == slot and s.origin != "inferred" for s in existing)
 
 
 def _slot(key: str | None, heading: str) -> tuple:
@@ -358,6 +412,7 @@ def _finish(
 ) -> RunResult:
     if status in ("applied", "no_change") or reason == VALIDATION_FAILED_KEPT_CURRENT:
         mark_run(ctx.user_id, ctx.started_at)  # a completed run, even one that kept the Profile
+    cost = round(ctx.usage.cost_usd, 6) if ctx.usage.input_tokens else None
     run_id = record_run_guarded(
         expected_revision=ctx.base_revision + 1 if status == "applied" else ctx.base_revision,
         user_id=ctx.user_id,
@@ -374,9 +429,9 @@ def _finish(
         model=ctx.usage.model,
         input_tokens=ctx.usage.input_tokens or None,
         output_tokens=ctx.usage.output_tokens or None,
-        cost_usd=round(ctx.usage.cost_usd, 6) if ctx.usage.input_tokens else None,
+        cost_usd=cost,
         status=status,
         failed_check=failed_check[:40],
         reason=(reason or "")[:200],
     )
-    return RunResult(status, reason, run_id)
+    return RunResult(status, reason, run_id, cost)

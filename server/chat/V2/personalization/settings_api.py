@@ -5,8 +5,9 @@ This is the access-control surface of personalization, so the rules are few and 
 - The user id comes only from the signed token in the JSON body field `userId` (through
   `IdentitySerializerMixin` and `authenticate_request`). No header, path or other body field names a
   user; `personalizationSubject`, `user_id`, `revision` and every other unknown field are ignored.
-- A logged-out visitor (`anonId`), a gate that is off and a production or beta deployment all get 404,
-  as do the lab-only actions anywhere else than on a lab deployment.
+- A logged-out visitor (`anonId`) and a gate that is off (`PERSONALIZATION_ENABLED` off and no lab
+  override) get 404. The lab-only actions (Run Now, testing switches, health) get 404 anywhere but on a
+  lab deployment, so production never shows them, whatever the production switch says.
 - Writes go through a fixed list of fields per action, validated here, never by echoing the body.
 - Responses are never cached. The token is never logged; the three write actions that change what
   the assistant knows each log one audit line with a hash of the user id and no text.
@@ -14,7 +15,6 @@ This is the access-control surface of personalization, so the rules are few and 
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from datetime import timedelta
@@ -26,7 +26,7 @@ from rest_framework.response import Response
 
 from ...auth import AuthenticationError, UserTokenExpired, authenticate_request
 from ...serializers import IdentitySerializerMixin
-from . import gate, health, profile_edit, profile_job, profile_store, quota
+from . import gate, health, profile_edit, profile_job, profile_store, quota, tracing
 
 logger = logging.getLogger("chat")
 audit_logger = logging.getLogger("chat.personalization.audit")
@@ -44,6 +44,7 @@ RUN_REASON_CODES = frozenset(
         profile_job.PROFILE_OFF,
         profile_job.VALID_EMPTY,
         profile_job.RETRY_SUCCEEDED,
+        profile_job.TRIMMED_TO_FIT,
         profile_job.VALIDATION_FAILED_KEPT_CURRENT,
         profile_job.NEVER_STORE_REJECTED,
         profile_job.NO_PROMPTS,
@@ -179,20 +180,19 @@ def _state(user_id: str) -> dict:
             "revision": settings_.profile_revision,
         },
         "labEnabled": lab,
-        "testing": {
+    }
+    if lab:  # the testing switches and diagnostics exist only on a lab deployment
+        state["testing"] = {
             "showPlainResponse": settings_.show_plain_response,
             "updateEveryMessage": settings_.update_every_message,
-        },
-    }
-    if lab:
-        state["testing"].update(_lab_diagnostics(user_id))
+            **_lab_diagnostics(user_id),
+        }
     return state
 
 
 def _audit(action: str, user_id: str) -> None:
     """One line: the action and a hash of the user id. Never the text."""
-    digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
-    audit_logger.info("personalization_audit action=%s user=%s", action, digest)
+    audit_logger.info("personalization_audit action=%s user=%s", action, tracing.user_hash(user_id))
 
 
 def _take_edit_quota(user_id: str) -> bool:
@@ -287,7 +287,7 @@ def _handle(action: str, user_id: str, data: dict):
 
 @api_view(["POST"])
 def personalization_settings(request):
-    # Gate first, before reading the body: a deployment that is not a lab one looks like it has no
+    # Gate first, before reading the body: with the gate off, the endpoint looks like it has no
     # such endpoint. A placeholder id is enough here; the real id is checked again below.
     if not gate.enabled_for("gate-probe"):
         return _not_found()

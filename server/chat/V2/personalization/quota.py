@@ -12,6 +12,9 @@ from django.db import transaction
 JOB_PER_HOUR_DEFAULT = 10
 JOB_PER_DAY_DEFAULT = 300
 ALL_KEY = "__all__"
+# The nightly update counts against its own daily pool, so daytime runs (Run now, live triggers,
+# after-every-message) can't use up the day and leave the night's users with no update.
+NIGHTLY_KEY = "__nightly__"
 LOCK_STALE_SECONDS = 300
 
 
@@ -34,6 +37,17 @@ def take_quota(scope: str, key: str, window_start, limit_: int) -> bool:
     row.count += 1
     row.save(update_fields=["count"])
     return True
+
+
+def nightly_pool_left(now) -> int:
+    """Runs left in today's nightly pool, read without counting anything. The nightly loop checks
+    it before each user, so a run is never started on a full pool (no model or Jev call)."""
+    from chat.models import LabQuota
+
+    day = now.replace(minute=0, second=0, microsecond=0, hour=0)
+    row = LabQuota.objects.filter(scope="job", key=NIGHTLY_KEY, window_start=day).first()
+    used = row.count if row else 0
+    return limit("PERSONALIZATION_NIGHTLY_PER_DAY", JOB_PER_DAY_DEFAULT) - used
 
 
 def take_quotas(scope: str, checks) -> bool:

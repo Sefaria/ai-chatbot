@@ -34,6 +34,10 @@ META_KEYS = {
     "chapter_sha",
     "prompt_versions",
     "notice_shown",
+    "profile_sections",
+    "profile_chars",
+    "instructions_present",
+    "profile_last_update",
 }
 
 
@@ -259,6 +263,30 @@ def test_meta_keys(lab_on):
     assert set(meta) == META_KEYS
     assert meta["chapter_sha"] == chapters.chapter_sha("personalization_answer")
     assert meta["profile_revision"] == store.get_settings("u1").profile_revision
+
+
+@pytest.mark.django_db
+def test_turn_trace_says_what_the_profile_added_without_its_text(lab_on):
+    seed("u1")
+    store.record_run_guarded(
+        user_id="u1", trigger="every_message", status="applied", cost_usd=0.0042
+    )
+    meta = runtime.context_for_request("u1", plain=False).meta
+    profile = store.render_profile(store.get_sections("u1"))
+    assert meta["profile_sections"] == ["dynamic"]  # a key, never the heading
+    assert meta["profile_chars"] == len(profile) > 0
+    assert meta["instructions_present"] is True
+    assert meta["profile_last_update"] == {"status": "applied", "cost_usd": 0.0042}
+    flat = json.dumps(meta)
+    assert "Prefers Rashi" not in flat and "Reading" not in flat and "Answer briefly" not in flat
+
+
+@pytest.mark.django_db
+def test_turn_trace_with_instructions_only(lab_on):
+    seed("u1", profile=None)
+    meta = runtime.context_for_request("u1", plain=False).meta
+    assert meta["profile_sections"] == [] and meta["profile_chars"] == 0
+    assert meta["instructions_present"] is True and meta["profile_last_update"] is None
 
 
 @pytest.mark.django_db

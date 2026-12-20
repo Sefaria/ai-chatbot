@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from django.conf import settings
 
 from ..prompts import chapters
-from . import gate, profile_store
+from . import gate, profile_store, tracing
+from .core_slots import CORE_KEYS
 from .parsing import escape_block
 
 logger = logging.getLogger(__name__)
@@ -55,10 +56,10 @@ def context_for_request(
             else ""
         )
         profile = ""
+        sections = []
         if settings_row.profile_enabled:
-            profile = escape_block(
-                profile_store.render_profile(profile_store.get_sections(user_id))
-            )
+            sections = profile_store.get_sections(user_id)
+            profile = escape_block(profile_store.render_profile(sections))
         if not instructions and not profile:
             return PersonalizationContext()
 
@@ -71,6 +72,16 @@ def context_for_request(
             "profile_revision": settings_row.profile_revision,
             "chapter_sha": chapters.chapter_sha(CHAPTER),
             "notice_shown": notice,
+            # What the Profile added, as codes and numbers only (no Profile or Instructions text):
+            # the core slot of each section used ("dynamic" for the rest), the Profile block's
+            # length, and the user's newest Profile run (the run this turn triggers is added to
+            # the trace as `profile_update` when it finishes).
+            "profile_sections": [s.key if s.key in CORE_KEYS else "dynamic" for s in sections]
+            if profile
+            else [],
+            "profile_chars": len(profile),
+            "instructions_present": bool(instructions),
+            "profile_last_update": profile_store.last_run(user_id),
         }
         meta["prompt_versions"] = {CHAPTER: chapters.chapter_source(CHAPTER)}
         if gate.lab_enabled():
@@ -93,7 +104,7 @@ EVERY_MESSAGE = "every_message"
 def update_every_message(user_id: str) -> bool:
     """The user's lab testing switch: run the job after every reply. A tester's own choice, so it works
     whether or not `PERSONALIZATION_LIVE_TRIGGERS` is on, but only where the testing tools are shown
-    (`gate.lab_enabled()`): elsewhere the switch, which defaults on, is invisible and must do nothing."""
+    (`gate.lab_enabled()`): elsewhere the switch is invisible and must do nothing, even if stored on."""
     try:
         return gate.lab_enabled() and bool(profile_store.get_settings(user_id).update_every_message)
     except Exception:
@@ -104,6 +115,8 @@ _POOL_WORKERS = 2
 _pool: ThreadPoolExecutor | None = None
 _pool_lock = threading.Lock()
 _user_queues: dict[str, deque[str]] = {}  # users with a drain task queued or running
+# The trace of the newest turn behind each queued (user, trigger): the run's result goes there.
+_trace_ids: dict[tuple[str, str], str] = {}
 _idle = threading.Condition()
 _pending = 0
 
@@ -118,47 +131,19 @@ def _get_pool() -> ThreadPoolExecutor:
         return _pool
 
 
-def _open_span(user_id: str, trigger: str):
-    """One Braintrust span per job run, only when a logger is already initialised (never creates
-    one, never needs credentials). Metadata is the trigger, the run id and the status: no text."""
-    try:
-        import braintrust
-
-        bt_logger = braintrust.current_logger()
-        if bt_logger is None:
-            return None
-        return bt_logger.start_span(name="personalization-job", metadata={"trigger": trigger})
-    except Exception:
-        return None
-
-
-def _close_span(span, result) -> None:
-    if span is None:
-        return
-    try:
-        span.log(
-            metadata={
-                "run_id": getattr(result, "run_id", None),
-                "status": getattr(result, "status", "error"),
-            }
-        )
-        span.end()
-    except Exception:
-        logger.debug("Could not close the personalization job span", exc_info=True)
-
-
-def _run_job(user_id: str, trigger: str) -> None:
+def _run_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
     from . import profile_job
 
     result = None
     span = None
     try:
-        span = _open_span(user_id, trigger)
+        span = tracing.start_job_span(tracing.get_logger(), user_id, trigger)
         result = profile_job.run_profile_job(user_id, trigger)
     except Exception:
         logger.warning("Personalization job failed (trigger=%s)", trigger, exc_info=True)
     finally:
-        _close_span(span, result)
+        tracing.end_job_span(span, result)
+        tracing.attach_to_turn(trace_id, result)
         try:
             from django.db import connections
 
@@ -177,18 +162,22 @@ def _drain(user_id: str) -> None:
                 del _user_queues[user_id]
                 return
             trigger = queue.popleft()
+            trace_id = _trace_ids.pop((user_id, trigger), None)
         try:
-            _run_job(user_id, trigger)
+            _run_job(user_id, trigger, trace_id)
         finally:
             with _idle:
                 _pending -= 1
                 _idle.notify_all()
 
 
-def queue_job(user_id: str, trigger: str) -> None:
+def queue_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
     """Queue a Profile job on a small background pool (2 workers). One user's jobs run one at a
     time, in the order queued. Never blocks the reply and never raises. While
-    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch) is queued."""
+    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch, or `PERSONALIZATION_EVERY_MESSAGE`) is queued.
+    A job reads all of the user's prompts, so a trigger already waiting for this user (not the one
+    running) absorbs the new one: one more run still follows the running one. `trace_id`, the
+    turn that triggered the job, gets the run's status and cost (`profile_update`)."""
     global _pending
     if not settings.PERSONALIZATION_LIVE_TRIGGERS and trigger != EVERY_MESSAGE:
         return
@@ -198,10 +187,16 @@ def queue_job(user_id: str, trigger: str) -> None:
     except Exception:
         logger.debug("Could not read the Profile switch; queueing anyway", exc_info=True)
     try:
-        with _idle:
-            _pending += 1
         with _pool_lock:
             queue = _user_queues.get(user_id)
+            if queue is not None and trigger in queue:
+                if trace_id:
+                    _trace_ids[(user_id, trigger)] = trace_id  # the waiting run covers this turn
+                return  # the same job is already waiting: it will read these prompts too
+            if trace_id:
+                _trace_ids[(user_id, trigger)] = trace_id
+            with _idle:
+                _pending += 1
             if queue is not None:
                 queue.append(trigger)  # a worker is already draining this user
                 return
@@ -211,6 +206,7 @@ def queue_job(user_id: str, trigger: str) -> None:
         except Exception:
             with _pool_lock:
                 _user_queues.pop(user_id, None)
+                _trace_ids.pop((user_id, trigger), None)
             raise
     except Exception:
         with _idle:

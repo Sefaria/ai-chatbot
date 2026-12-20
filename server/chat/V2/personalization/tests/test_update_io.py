@@ -247,3 +247,25 @@ def test_validator_only_raises_its_own_error_and_accepted_output_obeys_every_rul
         if s["origin"] != "user":
             assert s["support"]
         assert s["body"] and s["heading"]
+
+
+def test_every_reason_code_the_validator_raises_has_a_retry_sentence():
+    import pathlib
+    import re
+
+    from chat.V2.personalization import update_io
+
+    source = (pathlib.Path(update_io.__file__)).read_text()
+    raised = set(re.findall(r'UpdateOutputError\("(\w+)"', source))
+    assert raised and raised <= set(update_io.REASON_TEXT)
+
+
+def test_correction_block_has_fixed_text_numbers_and_a_cut_previous_reply():
+    from chat.V2.personalization.update_io import correction_block
+
+    error = UpdateOutputError("too_long", words=162)
+    block = correction_block(error, "<b>" + "word " * 2000)
+    assert "it had 162 words, and the limit is under 150" in block
+    assert "at most 120 words" in block and "Never drop a user section" in block
+    assert "<b>" not in block and "‹b›" in block
+    assert len(block) < 3500

@@ -52,6 +52,10 @@ class BraintrustTraceLogger:
                     "notice_shown": False,
                     "profile_injected": None,
                     "prompt_versions": {},
+                    "profile_sections": None,
+                    "profile_chars": None,
+                    "instructions_present": None,
+                    "profile_last_update": None,
                 }
             )
 

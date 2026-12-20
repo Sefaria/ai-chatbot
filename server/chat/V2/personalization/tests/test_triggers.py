@@ -2,6 +2,7 @@
 
 import io
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
@@ -174,12 +175,12 @@ SECRET = "test-secret-key-for-tokens"
 USER = "user_123"
 
 
-@pytest.fixture
-def queued(monkeypatch):
+@pytest.fixture(name="queued")
+def queued_calls(monkeypatch):
     """Replace the pool with a recorder, and stub the model and the services around the stream."""
     calls = []
     monkeypatch.setattr(
-        runtime, "queue_job", lambda user_id, trigger: calls.append((user_id, trigger))
+        runtime, "queue_job", lambda user_id, trigger, **kw: calls.append((user_id, trigger))
     )
     executors = []
 
@@ -283,7 +284,7 @@ def test_a_refused_or_failed_turn_queues_nothing(queued):
 
 
 def test_a_queueing_error_does_not_break_the_reply(queued, monkeypatch):
-    def boom(user_id, trigger):
+    def boom(user_id, trigger, **kw):
         raise RuntimeError("pool is gone")
 
     monkeypatch.setattr(runtime, "queue_job", boom)
@@ -325,3 +326,147 @@ def test_queue_job_closes_database_connections_after_each_job(monkeypatch):
     monkeypatch.setattr("django.db.connections.close_all", lambda: closed.append(1))
     runtime.queue_job("u", "t")
     assert runtime.wait_for_idle() and closed == [1]
+
+
+# ---- coalescing: one waiting job per trigger per user ------------------------------------------
+
+
+@pytest.fixture
+def blocked_job(monkeypatch):
+    """A first job that holds the user's worker until the test lets it finish. Later runs record."""
+    seen, started, release = [], threading.Event(), threading.Event()
+
+    def run(user_id, trigger):
+        seen.append(trigger)
+        if trigger == "running":
+            started.set()
+            release.wait(5)
+
+    monkeypatch.setattr(profile_job, "run_profile_job", run)
+    yield seen, started, release
+    release.set()
+
+
+def test_a_second_every_message_while_one_waits_adds_no_job(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-coalesce", "running")
+    assert started.wait(5)
+    for _ in range(3):
+        runtime.queue_job("u-coalesce", "every_message")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message"]
+
+
+def test_the_running_job_does_not_absorb_the_next_trigger(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-running", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-running", "every_message")  # the running one is not in the queue
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message"]
+
+
+def test_different_triggers_are_not_coalesced(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-kinds", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-kinds", "every_message")
+    runtime.queue_job("u-kinds", "new_chat")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert seen == ["running", "every_message", "new_chat"]
+
+
+def test_coalescing_keeps_the_pending_count_right(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-count", "running")
+    assert started.wait(5)
+    for _ in range(4):
+        runtime.queue_job("u-count", "every_message")
+    with runtime._idle:
+        assert runtime._pending == 2  # the running job and the one waiting
+    release.set()
+    assert runtime.wait_for_idle()
+    with runtime._idle:
+        assert runtime._pending == 0
+    assert seen == ["running", "every_message"]
+
+
+def test_another_user_is_not_coalesced_with(blocked_job):
+    seen, started, release = blocked_job
+    runtime.queue_job("u-first", "running")
+    assert started.wait(5)
+    runtime.queue_job("u-first", "every_message")
+    runtime.queue_job("u-second", "every_message")
+    release.set()
+    assert runtime.wait_for_idle()
+    assert sorted(seen) == ["every_message", "every_message", "running"]
+
+
+# ---- tracing: the job span and the turn that triggered it ---------------------------------------
+
+
+def test_a_job_span_carries_the_hashed_user_status_and_cost_and_the_turn_gets_the_result(
+    monkeypatch,
+):
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+    monkeypatch.setattr(
+        profile_job,
+        "run_profile_job",
+        lambda user_id, trigger: profile_job.RunResult("applied", None, 7, 0.0123),
+    )
+    runtime.queue_job("traced-user", "every_message", trace_id="turn-trace-1")
+    assert runtime.wait_for_idle()
+    [span] = fake.spans
+    assert span.name == "personalization-job" and span.ended
+    assert span.metadata["trigger"] == "every_message"
+    assert span.metadata["user"] == tracing.user_hash("traced-user") != "traced-user"
+    assert span.metadata["status"] == "applied" and span.metadata["cost_usd"] == 0.0123
+    assert fake.updates == [
+        {
+            "id": "turn-trace-1",
+            "metadata": {
+                "profile_update": {
+                    "run_id": 7,
+                    "status": "applied",
+                    "reason": None,
+                    "cost_usd": 0.0123,
+                }
+            },
+        }
+    ]
+
+
+def test_an_over_limit_job_is_traced_as_over_limit(monkeypatch):
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+    monkeypatch.setattr(
+        profile_job,
+        "run_profile_job",
+        lambda user_id, trigger: profile_job.RunResult("quota", "over_limit", 3),
+    )
+    runtime.queue_job("u-limit", "every_message")
+    assert runtime.wait_for_idle()
+    assert fake.spans[0].metadata["status"] == "over_limit"
+    assert fake.updates == []  # no turn trace to update
+
+
+def test_the_reply_passes_its_trace_id_to_the_job(queued, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        runtime, "queue_job", lambda user_id, trigger, **kw: seen.append((trigger, kw))
+    )
+    store.set_testing(USER, update_every_message=True)
+    send("sess-1", "m1")
+    assert seen == [("every_message", {"trace_id": "trace_1"})]
