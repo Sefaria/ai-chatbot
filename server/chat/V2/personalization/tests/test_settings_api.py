@@ -83,8 +83,7 @@ def test_get_default_state(client):
             "revision": 0,
         },
         "labEnabled": False,
-        "testing": {"showPlainResponse": True, "updateEveryMessage": True},
-    }
+    }  # no testing switches outside a lab deployment
 
 
 def test_state_shows_sections_and_lab_flag(client, lab):
@@ -304,7 +303,7 @@ def test_production_env_404(client, monkeypatch, environment):
 def test_lab_only_actions_404_off_lab(client, action, fields):
     assert call(client, action, **fields).status_code == 404
     # Untouched: still the default for a user with no saved choice.
-    assert store.get_settings(USER_A).show_plain_response is True
+    assert store.get_settings(USER_A).show_plain_response is False
 
 
 def test_set_testing_on_lab(client, lab):
@@ -313,9 +312,9 @@ def test_set_testing_on_lab(client, lab):
     flags = lambda r: {  # noqa: E731
         k: v for k, v in r.json()["testing"].items() if k not in ("recentRuns", "jobState")
     }
-    assert flags(r) == {"showPlainResponse": True, "updateEveryMessage": True}
-    r = call(client, "set_testing", updateEveryMessage=False)
     assert flags(r) == {"showPlainResponse": True, "updateEveryMessage": False}
+    r = call(client, "set_testing", updateEveryMessage=True)
+    assert flags(r) == {"showPlainResponse": True, "updateEveryMessage": True}
     assert call(client, "set_testing", showPlainResponse="yes").status_code == 400
 
 
@@ -709,8 +708,7 @@ def test_recent_runs_reads_only_the_five_fields_it_returns(client, lab):
 
 def test_recent_runs_absent_without_lab(client):
     _run_row(1)
-    testing = call(client, "get").json()["testing"]
-    assert "recentRuns" not in testing and "jobState" not in testing
+    assert "testing" not in call(client, "get").json()
 
 
 def test_job_state_reports_quota_and_lock(client, lab):

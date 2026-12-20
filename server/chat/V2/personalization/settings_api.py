@@ -181,13 +181,13 @@ def _state(user_id: str) -> dict:
             "revision": settings_.profile_revision,
         },
         "labEnabled": lab,
-        "testing": {
+    }
+    if lab:  # the testing switches and diagnostics exist only on a lab deployment
+        state["testing"] = {
             "showPlainResponse": settings_.show_plain_response,
             "updateEveryMessage": settings_.update_every_message,
-        },
-    }
-    if lab:
-        state["testing"].update(_lab_diagnostics(user_id))
+            **_lab_diagnostics(user_id),
+        }
     return state
 
 

@@ -53,8 +53,8 @@ class SettingsData:
     cleared_at: datetime | None = None
     last_run_at: datetime | None = None
     notice_pending: bool = False
-    show_plain_response: bool = True
-    update_every_message: bool = True
+    show_plain_response: bool = False
+    update_every_message: bool = False
     # Not stored: whether the write that returned this object changed anything.
     changed: bool = False
 

@@ -87,8 +87,7 @@ def test_state_is_lab_free_in_production():
     assert body["labEnabled"] is False
     assert "recentRuns" not in body
     assert "jobState" not in body
-    assert "jobState" not in body["testing"]
-    assert "recentRuns" not in body["testing"]
+    assert "testing" not in body  # no switch values or diagnostics for a non-lab user
 
 
 def test_the_profile_is_still_shown_in_production():
@@ -123,8 +122,9 @@ def test_lab_compare_is_ignored_in_production(monkeypatch):
     assert views._lab_compare_hidden(USER, context) is True
 
 
-def test_update_every_message_default_does_nothing_in_production():
-    assert store.get_settings(USER).update_every_message is True
+def test_update_every_message_switch_does_nothing_in_production():
+    assert store.get_settings(USER).update_every_message is False  # off by default
+    store.set_testing(USER, update_every_message=True)  # and a stored "on" is still ignored
     assert runtime.update_every_message(USER) is False
 
 

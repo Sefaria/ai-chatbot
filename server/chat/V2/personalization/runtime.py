@@ -98,7 +98,7 @@ EVERY_MESSAGE = "every_message"
 def update_every_message(user_id: str) -> bool:
     """The user's lab testing switch: run the job after every reply. A tester's own choice, so it works
     whether or not `PERSONALIZATION_LIVE_TRIGGERS` is on, but only where the testing tools are shown
-    (`gate.lab_enabled()`): elsewhere the switch, which defaults on, is invisible and must do nothing."""
+    (`gate.lab_enabled()`): elsewhere the switch is invisible and must do nothing, even if stored on."""
     try:
         return gate.lab_enabled() and bool(profile_store.get_settings(user_id).update_every_message)
     except Exception:
