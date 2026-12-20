@@ -59,6 +59,20 @@ PAGE_CONTEXT_SECTION = (
 )
 
 
+_REPLY_LANGUAGE_EXCEPTION = (
+    " The PROFILE never changes this. Only the INSTRUCTIONS or an outright request in the "
+    "conversation does, such as asking for a translation or an answer in another language."
+)
+# message script (personalization.signals.message_script) -> the note
+REPLY_LANGUAGE_NOTES = {
+    "he": "REPLY LANGUAGE: the user's latest message is in Hebrew. Reply in Hebrew."
+    + _REPLY_LANGUAGE_EXCEPTION,
+    "other": "REPLY LANGUAGE: the user's latest message is not in Hebrew. Reply in the language that "
+    "message is written in, not in Hebrew; quoted sources may stay in Hebrew."
+    + _REPLY_LANGUAGE_EXCEPTION,
+}
+
+
 def build_prompt(
     user_message: str,
     *,
@@ -68,11 +82,13 @@ def build_prompt(
     instructions_text: str | None = None,
     profile_text: str | None = None,
     ask_profile_used: bool = False,
+    message_script: str | None = None,
 ) -> tuple[str, bool]:
     """Assemble a prompt from a user message, optional system instructions, and context.
 
     Order: core_prompt → personalization chapter → user instructions → user profile → summary →
-    page context → user_message. The chapter appears only when at least one block does.
+    page context → reply language note → user_message. The chapter and the note appear only when at
+    least one block does.
     This follows Anthropic's long-context guidance: place long reference material
     (system instructions, context) first, and the query last — closest to where
     the model generates its response — to maximize instruction recall.
@@ -110,6 +126,11 @@ def build_prompt(
         summary_included = True
     if page_url:
         parts.append(PAGE_CONTEXT_SECTION.format(page_url=page_url))
+
+    # Last before the conversation: a Profile that says "You write in Hebrew" otherwise turns the
+    # answer to an English question into Hebrew.
+    if blocks and message_script in REPLY_LANGUAGE_NOTES:
+        parts.append(REPLY_LANGUAGE_NOTES[message_script])
 
     parts.append(user_message)
 
