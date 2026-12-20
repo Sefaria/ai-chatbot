@@ -46,3 +46,10 @@ def enabled_for(user_id: str) -> bool:
 def lab_enabled() -> bool:
     """Whether the lab-only controls (testing switches, run now, health) are available."""
     return os.environ.get("PERSONALIZATION_LAB_SEED") == "true" and _non_production_environment()
+
+
+def nightly_enabled() -> bool:
+    """Whether the nightly backstop runs. Off unless PERSONALIZATION_NIGHTLY_ENABLED is "true":
+    Profiles update after every answer, so the nightly run is optional. Read at each run, so the
+    switch takes effect on the next scheduled run without a deploy."""
+    return os.environ.get("PERSONALIZATION_NIGHTLY_ENABLED", "").strip().lower() == "true"

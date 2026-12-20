@@ -32,6 +32,7 @@ def env(monkeypatch, settings):
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("PERSONALIZATION_OVERRIDE_ALLOW_ALL", "true")
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", "true")
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
     settings.PERSONALIZATION_JEV_GATE = "off"
     settings.PERSONALIZATION_LIVE_TRIGGERS = True  # these tests cover the live triggers
