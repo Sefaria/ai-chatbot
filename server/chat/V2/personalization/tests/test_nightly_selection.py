@@ -236,7 +236,9 @@ def test_which_trigger_a_reply_queues(monkeypatch, settings, first_in_session, l
     store.set_testing(USER, update_every_message=switch)
     started = []
     monkeypatch.setattr(runtime, "_get_pool", lambda: pytest.fail("a job was queued"))
-    monkeypatch.setattr(runtime, "queue_job", lambda user_id, trigger: started.append(trigger))
+    monkeypatch.setattr(
+        runtime, "queue_job", lambda user_id, trigger, **kw: started.append(trigger)
+    )
     views._queue_personalization_job(
         SimpleNamespace(is_anonymous=False),
         USER,
@@ -262,7 +264,9 @@ def test_outside_a_lab_deployment_the_hidden_switch_queues_nothing(monkeypatch, 
     monkeypatch.setattr(views.personalization_gate, "enabled_for", lambda user_id: True)
     settings.PERSONALIZATION_LIVE_TRIGGERS = False
     started = []
-    monkeypatch.setattr(runtime, "queue_job", lambda user_id, trigger: started.append(trigger))
+    monkeypatch.setattr(
+        runtime, "queue_job", lambda user_id, trigger, **kw: started.append(trigger)
+    )
     for first in (True, False):
         views._queue_personalization_job(
             SimpleNamespace(is_anonymous=False),
@@ -304,3 +308,75 @@ def test_the_seed_helper_writes_prompts_the_update_reads(llm):
     assert len(prompts) == 12
     assert prompts[-1].server_timestamp < timezone.now() - timedelta(hours=1)
     assert due()
+
+
+# ---- Braintrust: one trace per night ------------------------------------------------------------
+
+
+@pytest.fixture
+def bt(monkeypatch):
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+    monkeypatch.setattr(tracing, "flush", lambda: None)
+    return fake
+
+
+def test_the_night_is_one_batch_span_with_a_span_per_run_and_a_summary(llm, bt, monkeypatch):
+    from chat.management.commands import personalization_dream
+    from chat.V2.personalization import tracing
+
+    lines = []
+    monkeypatch.setattr(
+        personalization_dream.logger, "info", lambda msg, *args: lines.append(msg % args)
+    )
+
+    add_prompt("first-user", "a question", at=ago(hours=5))
+    add_prompt("second-user", "a question", at=ago(hours=5))
+    command("personalization_dream")
+    batch = next(s for s in bt.spans if s.name == "personalization-nightly")
+    runs = [s for s in bt.spans if s.name == "personalization-job"]
+    assert batch.ended and len(runs) == 2 and all(s.ended for s in runs)
+    assert {s.metadata["user"] for s in runs} == {
+        tracing.user_hash("first-user"),
+        tracing.user_hash("second-user"),
+    }
+    for span in runs:
+        assert span.metadata["trigger"] == "nightly"
+        assert span.metadata["status"] == "no_change" and span.metadata["run_id"]
+        assert span.metadata["cost_usd"] is not None
+    summary = batch.metadata["summary"]
+    assert summary["served"] == 2 and summary["no_change"] == 2
+    assert summary["failed"] == 0 and summary["over_limit"] == 0
+    assert summary["cost_usd"] > 0
+    assert len(lines) == 2  # batch start and end, not a line per user
+    assert lines[0].startswith("personalization nightly start")
+    assert "served=2" in lines[1] and "over_limit=0" in lines[1]
+    assert "first-user" not in " ".join(lines)
+
+
+def test_the_nightly_summary_counts_over_limit_and_failed(llm, bt, monkeypatch):
+    real = profile_job.run_profile_job
+
+    def boom_for_one(user_id, trigger, **kw):
+        if user_id == "boom":
+            raise RuntimeError("store down")
+        return real(user_id, trigger, **kw)
+
+    monkeypatch.setattr(profile_job, "run_profile_job", boom_for_one)
+    add_prompt("boom", "a question", at=ago(hours=4))  # newer: its user comes first
+    add_prompt(USER, "a question", at=ago(hours=5))
+    # the pool has room for the check but the take fails: the run is refused as over the limit
+    monkeypatch.setattr(profile_job.quota, "take_quotas", lambda scope, checks: False)
+    command("personalization_dream")
+    batch = next(s for s in bt.spans if s.name == "personalization-nightly")
+    summary = batch.metadata["summary"]
+    assert summary["failed"] == 1 and summary["over_limit"] == 1 and summary["served"] == 0
+    statuses = sorted(
+        s.metadata.get("status", "") for s in bt.spans if s.name == "personalization-job"
+    )
+    assert statuses == ["error", "over_limit"]
+    assert ProfileWriterRun.objects.filter(status="over_limit").count() == 1

@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 
 from chat.models import PersonalizationSettings, ProfileWriterRun
 from chat.V2.personalization import profile_store as store
@@ -102,7 +103,9 @@ def test_first_run_applies_with_code_headings_and_support_dates():
     assert rows["reply_language"].last_supported_at == day(2)
     assert rows["commentators"].last_supported_at == day(1)  # newest among prompts 1 and 3
     settings_ = store.get_settings(USER)
-    assert settings_.profile_revision == 1 and settings_.last_run_at == NOW
+    assert (
+        settings_.profile_revision == 1 and settings_.last_run_at > NOW
+    )  # the job's own start, not `now`
     assert [s.key for s in store.get_sections(USER)] == ["reply_language", "commentators"]
 
 
@@ -134,7 +137,7 @@ def test_two_invalid_replies_keep_the_current_profile():
     assert stored()["reply_language"].body == "You want French."
     row = ProfileWriterRun.objects.get(id=result.run_id)
     assert row.failed_check == "not_json_sections"
-    assert store.get_settings(USER).last_run_at == NOW
+    assert store.get_settings(USER).last_run_at > NOW  # the job's own start, not `now`
 
 
 def test_an_empty_valid_result_removes_non_user_sections_and_leaves_no_profile():
@@ -233,7 +236,7 @@ def test_no_prompts_makes_no_call_and_still_marks_the_run():
     llm = model(reply())
     result = run(llm)
     assert (result.status, result.reason) == ("no_change", "no_prompts") and llm.calls == []
-    assert store.get_settings(USER).last_run_at == NOW
+    assert store.get_settings(USER).last_run_at > NOW  # the job's own start, not `now`
 
 
 def test_a_model_error_fails_without_marking_the_run():
@@ -249,7 +252,7 @@ def test_a_model_error_fails_without_marking_the_run():
 
 def test_a_held_lock_is_busy_and_over_quota_makes_no_call(monkeypatch):
     seed()
-    lease = quota.acquire_job_lock(USER, NOW)
+    lease = quota.acquire_job_lock(USER, timezone.now())
     assert run(model(reply())).status == "busy"
     quota.release_job_lock(USER, lease)
     monkeypatch.setenv("PERSONALIZATION_JOB_PER_HOUR", "0")
@@ -437,7 +440,9 @@ def test_only_stated_and_user_and_too_long_keeps_the_current_profile():
     assert store.get_settings(USER).profile_revision == 1
     assert stored()["commentators"].body == words(60, "rashi")
     row = ProfileWriterRun.objects.get(id=result.run_id)
-    assert row.failed_check == "too_long" and store.get_settings(USER).last_run_at == NOW
+    assert (
+        row.failed_check == "too_long" and store.get_settings(USER).last_run_at > NOW
+    )  # the job's own start, not `now`
 
 
 def test_a_not_json_reply_gets_the_return_only_json_correction():
@@ -497,3 +502,34 @@ def test_a_trim_that_would_empty_the_reply_fails_and_keeps_the_stored_profile():
     assert "reply_language" not in stored()
     assert store.get_settings(USER).profile_revision == 1
     assert ProfileWriterRun.objects.get(id=result.run_id).failed_check == "too_long"
+
+
+def test_a_job_given_an_old_now_still_holds_a_fresh_lock():
+    """The nightly passes its start time as `now`; hours later a per-message job must still see
+    the nightly job's lock as held, so the two never run for one user at once."""
+    seed()
+    hours_ago = timezone.now() - timedelta(hours=3)
+    seen = {}
+
+    def respond(system, user):
+        if "yes or no" not in system and "lease" not in seen:
+            seen["lease"] = quota.acquire_job_lock(USER, timezone.now())
+        return "no" if "yes or no" in system else good()
+
+    run_profile_job(USER, "nightly", now=hours_ago, llm=FakeLLMClient(respond))
+    assert seen["lease"] is None  # the concurrent job found the lock held, not stale
+    row = ProfileWriterRun.objects.get(user_id=USER)
+    assert row.started_at > hours_ago
+
+
+def test_a_run_refused_by_the_quota_leaves_an_over_limit_row_and_no_call(monkeypatch):
+    seed()
+    monkeypatch.setenv("PERSONALIZATION_JOB_PER_DAY", "0")
+    llm = model(reply())
+    result = run(llm)
+    assert result.status == "quota" and llm.calls == []
+    row = ProfileWriterRun.objects.get(user_id=USER)
+    assert result.run_id == row.id
+    assert row.status == "over_limit" and row.reason == "over_limit"
+    assert row.cost_usd is None and row.model == ""
+    assert store.get_settings(USER).last_run_at is None  # still due for the next run

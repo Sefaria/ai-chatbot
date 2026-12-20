@@ -15,7 +15,6 @@ This is the access-control surface of personalization, so the rules are few and 
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from datetime import timedelta
@@ -27,7 +26,7 @@ from rest_framework.response import Response
 
 from ...auth import AuthenticationError, UserTokenExpired, authenticate_request
 from ...serializers import IdentitySerializerMixin
-from . import gate, health, profile_edit, profile_job, profile_store, quota
+from . import gate, health, profile_edit, profile_job, profile_store, quota, tracing
 
 logger = logging.getLogger("chat")
 audit_logger = logging.getLogger("chat.personalization.audit")
@@ -181,20 +180,19 @@ def _state(user_id: str) -> dict:
             "revision": settings_.profile_revision,
         },
         "labEnabled": lab,
-        "testing": {
+    }
+    if lab:  # the testing switches and diagnostics exist only on a lab deployment
+        state["testing"] = {
             "showPlainResponse": settings_.show_plain_response,
             "updateEveryMessage": settings_.update_every_message,
-        },
-    }
-    if lab:
-        state["testing"].update(_lab_diagnostics(user_id))
+            **_lab_diagnostics(user_id),
+        }
     return state
 
 
 def _audit(action: str, user_id: str) -> None:
     """One line: the action and a hash of the user id. Never the text."""
-    digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
-    audit_logger.info("personalization_audit action=%s user=%s", action, digest)
+    audit_logger.info("personalization_audit action=%s user=%s", action, tracing.user_hash(user_id))
 
 
 def _take_edit_quota(user_id: str) -> bool:

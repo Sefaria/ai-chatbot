@@ -363,8 +363,8 @@ class PersonalizationSettings(models.Model):
     # The user message whose turn showed the notice, so a recovered reply can repeat it.
     notice_message_id = models.CharField(max_length=100, blank=True, default="")
     # Lab-only testing switches.
-    show_plain_response = models.BooleanField(default=True)
-    update_every_message = models.BooleanField(default=True)
+    show_plain_response = models.BooleanField(default=False)
+    update_every_message = models.BooleanField(default=False)
 
 
 class ProfileSection(models.Model):
@@ -419,7 +419,7 @@ class ProfileWriterRun(models.Model):
     input_tokens = models.IntegerField(null=True, blank=True)
     output_tokens = models.IntegerField(null=True, blank=True)
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
-    # applied | no_change | rejected | failed
+    # applied | no_change | rejected | failed | over_limit
     status = models.CharField(max_length=12)
     failed_check = models.CharField(max_length=40, blank=True, default="")
     reason = models.CharField(max_length=200, blank=True, default="")

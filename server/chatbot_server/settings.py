@@ -281,6 +281,10 @@ PERSONALIZATION_LIVE_TRIGGERS = os.environ.get("PERSONALIZATION_LIVE_TRIGGERS") 
 PERSONALIZATION_JEV_GATE = os.environ.get("PERSONALIZATION_JEV_GATE", "off")
 # Explicit timeouts in seconds for the writer's model calls and for Jev.
 PERSONALIZATION_MODEL_TIMEOUT = 20
+# One Profile job's budget for all its model calls, and the retries of a transient API error
+# (429, 5xx, timeout) per call. The budget stays under the job lock's stale time (300 s).
+PERSONALIZATION_JOB_DEADLINE = 120
+PERSONALIZATION_MODEL_RETRIES = 2
 PERSONALIZATION_JEV_TIMEOUT = 5
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)

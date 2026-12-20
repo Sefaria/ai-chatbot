@@ -28,8 +28,22 @@ beta, and when `ENVIRONMENT` is unset, whatever the other flags say.
 | `ENVIRONMENT` | unset | `prod` | Deployment name. Unset or a production value refuses the lab controls. |
 
 Profile jobs are capped by `PERSONALIZATION_JOB_PER_HOUR` (10 per user, `quota.py`) and
-`PERSONALIZATION_JOB_PER_DAY` (300 for the whole site; a run over the cap ends `over_limit`). With
-`PERSONALIZATION_EVERY_MESSAGE` on for all users, raise the daily cap first.
+`PERSONALIZATION_JOB_PER_DAY` (300 for the whole site). A run over a cap makes no model call and
+leaves a run row with status `over_limit`. With `PERSONALIZATION_EVERY_MESSAGE` on for all users,
+raise the daily cap first.
+
+One job's model calls (update, correction retry, never-store checks) share one deadline
+(`PERSONALIZATION_JOB_DEADLINE`, 120 s, under the lock's 300 s stale time). Only transient API errors
+(429, 5xx, timeouts) are retried, at most `PERSONALIZATION_MODEL_RETRIES` (2) times with backoff; the
+SDK's own retries are off. The run row's cost and tokens cover every call, the checks included.
+
+The lab testing switches (`show_plain_response`, `update_every_message`) default off, and the settings
+API returns them only on a lab deployment.
+
+Tracing (`tracing.py`): a job span carries the trigger, a hash of the user id, the run id, status
+and cost. A turn's trace carries `profile_sections` (core slot keys, `dynamic` for the rest),
+`profile_chars`, `instructions_present` and `profile_last_update` (the user's newest run status and
+cost), and gets `profile_update` when the job it triggered finishes. No Profile text, outside the lab.
 
 Both switches are read at call time. A chat turn never fails or waits for any of this: queueing is
 asynchronous and a failure gives an unpersonalized answer.
@@ -59,3 +73,6 @@ user so a full pool costs no model call. It stops when the pool is empty or afte
 `exception` and the night goes on. The last line gives `due`, `unserved` (due users not run, plus
 candidates not reached, which may not be due) and `not_screened`. The command exits non-zero only
 when every attempted user failed. `--dry-run` prints the same counts and runs no model.
+In Braintrust a night is one `personalization-nightly` span with a `personalization-job` span per run
+and a summary (served, applied, no change, rejected, failed, over limit, busy, unserved, cost); the
+log has one line at the start and one at the end.

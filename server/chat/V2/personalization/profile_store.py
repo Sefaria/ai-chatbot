@@ -53,8 +53,8 @@ class SettingsData:
     cleared_at: datetime | None = None
     last_run_at: datetime | None = None
     notice_pending: bool = False
-    show_plain_response: bool = True
-    update_every_message: bool = True
+    show_plain_response: bool = False
+    update_every_message: bool = False
     # Not stored: whether the write that returned this object changed anything.
     changed: bool = False
 
@@ -383,6 +383,20 @@ def record_run(**fields) -> int:
 
 
 _RUN_TEXT_FIELDS = ("extraction", "profile_before", "profile_after")
+
+
+def last_run(user_id: str) -> dict | None:
+    """The user's newest Profile run as status and cost (codes and numbers only), or None."""
+    row = (
+        ProfileWriterRun.objects.filter(user_id=user_id)
+        .order_by("-started_at", "-id")
+        .values("status", "cost_usd")
+        .first()
+    )
+    if row is None:
+        return None
+    cost = row["cost_usd"]
+    return {"status": row["status"], "cost_usd": float(cost) if cost is not None else None}
 
 
 def record_run_guarded(*, expected_revision: int | None = None, **fields) -> int:
