@@ -122,20 +122,24 @@ def run_profile_job(
     llm: LLMClient | None = None,
     jev: JevClient | None = None,
 ) -> RunResult:
+    """`now` picks the quota windows and the input's date (the nightly passes its start time, so
+    one night counts against one day). The lock, the run row and `last_run_at` use this job's own
+    start time: a lock stamped with an older `now` would look stale to a concurrent job at once."""
     if not get_settings(user_id).profile_enabled:
         return RunResult("no_change", PROFILE_OFF)  # before any read, model or Jev call; no row
     now = now or timezone.now()
-    lease = quota.acquire_job_lock(user_id, now)
+    started = timezone.now()
+    lease = quota.acquire_job_lock(user_id, started)
     if not lease:
         return RunResult("busy", "job_running")
     try:
-        return _run(user_id, trigger, now, llm or AnthropicLLMClient(), jev)
+        return _run(user_id, trigger, now, started, llm or AnthropicLLMClient(), jev)
     finally:
         quota.release_job_lock(user_id, lease)
 
 
-def _run(user_id, trigger, now, llm, jev) -> RunResult:
-    ctx = _Ctx(user_id, trigger, now, get_settings(user_id).profile_revision)
+def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
+    ctx = _Ctx(user_id, trigger, started, get_settings(user_id).profile_revision)
     try:
         return _steps(ctx, now, llm, jev)
     except _Fail as fail:
