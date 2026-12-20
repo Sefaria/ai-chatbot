@@ -201,9 +201,6 @@ TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation
 PERSONALIZATION_PROMPT_SLUG_ANSWER = os.environ.get(
     "PERSONALIZATION_PROMPT_SLUG_ANSWER", "la-p13n-personalization-answer"
 )
-PERSONALIZATION_PROMPT_SLUG_PROFILE_USED = os.environ.get(
-    "PERSONALIZATION_PROMPT_SLUG_PROFILE_USED", "la-p13n-personalization-profile-used"
-)
 PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE = os.environ.get(
     "PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE", "la-p13n-profile-update"
 )
@@ -272,20 +269,15 @@ PERSONALIZATION_ENABLED = os.environ.get("PERSONALIZATION_ENABLED") == "true"
 # A request-level override works only on a non-production ENVIRONMENT (the lab path).
 PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENABLED") == "true"
 # Queue the Profile job after every successful personalized-eligible reply, for every signed-in
-# user, in any environment. Independent of PERSONALIZATION_LIVE_TRIGGERS and of the lab switch.
+# user, in any environment. Independent of the lab switch. Off: the Profile is built only by the
+# nightly `personalization_dream` and Run Now.
 PERSONALIZATION_EVERY_MESSAGE = os.environ.get("PERSONALIZATION_EVERY_MESSAGE") == "true"
-# The POC's live triggers (first message of a chat, every message, idle sweep). Off: the Profile is
-# built only by the nightly `personalization_dream` and Run Now.
-PERSONALIZATION_LIVE_TRIGGERS = os.environ.get("PERSONALIZATION_LIVE_TRIGGERS") == "true"
-# The Jev relevance gate in front of the writer: off | shadow | on.
-PERSONALIZATION_JEV_GATE = os.environ.get("PERSONALIZATION_JEV_GATE", "off")
-# Explicit timeouts in seconds for the writer's model calls and for Jev.
+# Explicit timeout in seconds for the writer's model calls.
 PERSONALIZATION_MODEL_TIMEOUT = 20
 # One Profile job's budget for all its model calls, and the retries of a transient API error
 # (429, 5xx, timeout) per call. The budget stays under the job lock's stale time (300 s).
 PERSONALIZATION_JOB_DEADLINE = 120
 PERSONALIZATION_MODEL_RETRIES = 2
-PERSONALIZATION_JEV_TIMEOUT = 5
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
 APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)

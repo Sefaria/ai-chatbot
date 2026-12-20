@@ -3,7 +3,7 @@
 One function, `run_profile_job`, serves every trigger. Rules kept in code:
 
 - one job at a time per user (the lock); a busy lock skips the run, the next trigger picks it up
-- the rule-based sensitive screen and the Jev sensitive gate run before anything reaches the model
+- the rule-based sensitive screen runs before anything reaches the model
 - the model's JSON is validated (`update_io`); an invalid reply is retried once with a correction,
   then the current Profile is kept unchanged. A Profile still over the word limit after that is
   trimmed in code (whole inferred sections only); one that still does not fit keeps the current one
@@ -11,7 +11,7 @@ One function, `run_profile_job`, serves every trigger. Rules kept in code:
   `inferred`, and a stored `user` section survives without prompt support
 - the never-store check runs per section and drops only the offending sections
 - a new revision is saved only when the sections changed; `last_run_at` is set on every completed run
-- model and Jev calls happen outside any database transaction
+- model calls happen outside any database transaction
 - a run row holds no free text derived from the user: `extraction` is a counts-and-codes summary
   (`_summary`), `profile_after` is stored only for an applied run (it then equals the stored
   Profile), and `reason` and `failed_check` are fixed codes
@@ -29,12 +29,9 @@ from django.utils import timezone
 
 from chat.V2.prompts.chapters import chapter_source, load_chapter
 
-from . import jev_questions as q
 from . import quota
 from .checks import MAX_WORDS, check_profile, normalize_heading, word_count
 from .core_slots import CORE_KEYS
-from .jev import JevClient
-from .jev_gate import ask_gate
 from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
 from .profile_store import (
     PromptRow,
@@ -89,7 +86,6 @@ class _Ctx:
     base_revision: int
     prompts: list[PromptRow] = field(default_factory=list)
     # What the run row may keep about the run: counts and codes, never text (see `_summary`).
-    gate: dict | None = None
     sections: list[dict] = field(default_factory=list)
     profile_before: str = ""
     usage: Usage = field(default_factory=Usage)
@@ -105,32 +101,30 @@ def run_profile_job(
     user_id: str,
     trigger: str,
     *,
-    window: str | None = None,  # accepted and ignored for one release: there is one path now
     now: datetime | None = None,
     llm: LLMClient | None = None,
-    jev: JevClient | None = None,
 ) -> RunResult:
     """`now` picks the quota windows and the input's date (the nightly passes its start time, so
     one night counts against one day). The lock, the run row and `last_run_at` use this job's own
     start time: a lock stamped with an older `now` would look stale to a concurrent job at once."""
     if not get_settings(user_id).profile_enabled:
-        return RunResult("no_change", PROFILE_OFF)  # before any read, model or Jev call; no row
+        return RunResult("no_change", PROFILE_OFF)  # before any read or model call; no row
     now = now or timezone.now()
     started = timezone.now()
     lease = quota.acquire_job_lock(user_id, started)
     if not lease:
         return RunResult("busy", "job_running")
     try:
-        return _run(user_id, trigger, now, started, llm or AnthropicLLMClient(), jev)
+        return _run(user_id, trigger, now, started, llm or AnthropicLLMClient())
     finally:
         quota.release_job_lock(user_id, lease)
 
 
-def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
+def _run(user_id, trigger, now, started, llm) -> RunResult:
     ctx = _Ctx(user_id, trigger, started, get_settings(user_id).profile_revision)
     llm = MeteredLLMClient(_bounded(llm), ctx.usage)
     try:
-        return _steps(ctx, now, llm, jev)
+        return _steps(ctx, now, llm)
     except _Fail as fail:
         if fail.status == "quota":
             # No model call was made. The row makes an over-limit day visible in the database.
@@ -143,12 +137,10 @@ def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
         return _finish(ctx, "failed", f"error:{type(exc).__name__}")
 
 
-def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> RunResult:
+def _steps(ctx: _Ctx, now: datetime, llm: LLMClient) -> RunResult:
     existing = get_sections(ctx.user_id)
     ctx.profile_before = render_profile(existing)
-    text, prompts = build_update_input(
-        ctx.user_id, now, screen=lambda rows: _jev_screen(ctx, rows, jev)
-    )
+    text, prompts = build_update_input(ctx.user_id, now)
     ctx.prompts = prompts
     if not prompts:
         return _finish(ctx, "no_change", NO_PROMPTS)
@@ -189,20 +181,6 @@ def _steps(ctx: _Ctx, now: datetime, llm: LLMClient, jev: JevClient | None) -> R
     ):
         raise _Fail("failed", REVISION_MOVED)
     return _finish(ctx, "applied", reason, failed, profile_after=render_profile(final))
-
-
-def _jev_screen(ctx: _Ctx, rows: list[PromptRow], jev: JevClient | None) -> list[PromptRow]:
-    """Drop the prompts Jev's gate calls sensitive, a chunk at a time. Relevance and slots are not
-    used: the update prompt decides what the prompts support."""
-    dropped: set[int] = set()
-    step = q.MAX_PROMPTS_PER_RUN
-    for start in range(0, len(rows), step):
-        gate = ask_gate(
-            [p.text for p in rows[start : start + step]], settings.PERSONALIZATION_JEV_GATE, jev
-        )
-        ctx.gate = {"source": gate.source, "scores": gate.scores}
-        dropped |= {start + i for i in gate.sensitive}
-    return [p for i, p in enumerate(rows) if i not in dropped]
 
 
 def _take_quota(user_id: str, trigger: str, now: datetime) -> None:
@@ -388,23 +366,11 @@ def _section_summary(key, origin: str, support: int) -> dict:
     }
 
 
-def _number(value):
-    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
-
-
 def _summary(ctx: _Ctx) -> str:
     """What every run row keeps of the run, on every exit path: how many prompts reached the model,
-    the Jev gate's source and scores, and the returned sections as slot key (or "dynamic"), origin
-    and support count. No notes, headings or model prose."""
-    gate = (
-        {
-            "source": str(ctx.gate.get("source")),
-            "scores": {str(k): _number(v) for k, v in (ctx.gate.get("scores") or {}).items()},
-        }
-        if ctx.gate
-        else None
-    )
-    return json.dumps({"prompts_read": len(ctx.prompts), "gate": gate, "sections": ctx.sections})
+    and the returned sections as slot key (or "dynamic"), origin and support count. No notes,
+    headings or model prose."""
+    return json.dumps({"prompts_read": len(ctx.prompts), "sections": ctx.sections})
 
 
 def _finish(

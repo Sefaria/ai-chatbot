@@ -1,4 +1,4 @@
-"""Tolerant parsing of model output, and the quote normalization used for evidence checks."""
+"""Tolerant parsing of model output, and text cleaning for prompt blocks."""
 
 from __future__ import annotations
 
@@ -72,72 +72,3 @@ def parse_json_object(text: str, diagnostics: Counter | None = None) -> dict | N
                 diagnostics["reply_repaired"] += 1
             return parsed
     return None
-
-
-_QUOTE_MAP = str.maketrans({"״": '"', "׳": "'", "“": '"', "”": '"', "‘": "'", "’": "'"})
-
-
-def normalize_quote(text: str) -> str:
-    """NFC, straight quotes, collapsed whitespace: what both sides of a quote check go through."""
-    return " ".join(unicodedata.normalize("NFC", text).translate(_QUOTE_MAP).split())
-
-
-def locate_quote(quote: str, text: str) -> str | None:
-    """The learner's original substring of `text` that matches `quote` after normalization.
-
-    Returns None when the quote is empty or does not occur. The returned substring is taken from
-    the NFC form of `text`, so a quote with different quote marks or spacing is stored as the
-    learner wrote it.
-    """
-    wanted = normalize_quote(quote)
-    if not wanted:
-        return None
-    source = unicodedata.normalize("NFC", text)
-    chars: list[str] = []
-    origin: list[int] = []  # index in `source` of each normalized char
-    for i, ch in enumerate(source):
-        if ch.isspace():
-            if chars and chars[-1] != " ":
-                chars.append(" ")
-                origin.append(i)
-            continue
-        chars.append(ch.translate(_QUOTE_MAP))
-        origin.append(i)
-    haystack = "".join(chars)
-    at = haystack.find(wanted)
-    if at < 0:
-        return None
-    return source[origin[at] : origin[at + len(wanted) - 1] + 1]
-
-
-def validate_envelope(
-    reply: object,
-    required: dict[str, type],
-    optional: dict[str, type] | None = None,
-    *,
-    allow_extra: bool = False,
-) -> dict | None:
-    """The reply when it is a dict with every required key of the right type, else None.
-
-    `optional` keys may be absent but must have the right type when present. Unknown keys fail
-    unless `allow_extra`. A bool is never accepted for `int` or `float`, and `{}` fails whenever
-    something is required.
-    """
-    if not isinstance(reply, dict):
-        return None
-    allowed = {**(optional or {}), **required}
-
-    def fits(value: object, kind: type) -> bool:
-        if kind is object:
-            return True
-        if kind is bool:
-            return isinstance(value, bool)
-        return isinstance(value, kind) and not isinstance(value, bool)
-
-    if any(key not in reply or not fits(reply[key], kind) for key, kind in required.items()):
-        return None
-    if any(key in reply and not fits(reply[key], kind) for key, kind in (optional or {}).items()):
-        return None
-    if not allow_extra and set(reply) - set(allowed):
-        return None
-    return reply

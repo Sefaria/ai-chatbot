@@ -236,7 +236,6 @@ def _build_response_payload(
     recovered: bool = False,
     narration_messages: list | None = None,
     personalization_notice: bool = False,
-    profile_used: str | None = None,
 ) -> dict:
     payload = {
         "messageId": response_message.message_id,
@@ -253,19 +252,15 @@ def _build_response_payload(
     }
     if personalization_notice:
         payload["personalizationNotice"] = True
-    if profile_used:
-        payload["profileUsed"] = profile_used
     return payload
 
 
-def _personalization_record(*, notice: bool, profile_used: str | None) -> dict | None:
+def _personalization_record(*, notice: bool) -> dict | None:
     """What the assistant message keeps of the turn's personalization, so history and recover show
-    it again: the notice flag and the profile-used line, each only when the turn had it."""
+    it again: the notice flag, only when the turn showed it."""
     record = {}
     if notice:
         record["notice"] = True
-    if profile_used:
-        record["profileUsed"] = profile_used
     return record or None
 
 
@@ -304,15 +299,13 @@ def _queue_personalization_job(
     user_id: str,
     *,
     plain: bool,
-    first_in_session: bool,
     response_message,
     trace_id: str | None = None,
 ) -> None:
-    """After a saved, successful reply on a personalized-eligible turn, queue at most one Profile
-    job: `every_message` when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's
-    testing switch is on (a tester's own choice, lab only), else `new_chat` for the first message of
-    a new session, only when `PERSONALIZATION_LIVE_TRIGGERS` is on (default off: the nightly update
-    and Run Now build the Profile). Never raises and never waits."""
+    """After a saved, successful reply on a personalized-eligible turn, queue the `every_message`
+    Profile job when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's testing
+    switch is on (a tester's own choice, lab only). Otherwise the nightly update and Run Now build
+    the Profile. Never raises and never waits."""
     try:
         if (
             plain
@@ -321,15 +314,14 @@ def _queue_personalization_job(
             or not personalization_gate.enabled_for(user_id)
         ):
             return
-        if settings.PERSONALIZATION_EVERY_MESSAGE or personalization_runtime.update_every_message(
-            user_id
+        if not (
+            settings.PERSONALIZATION_EVERY_MESSAGE
+            or personalization_runtime.update_every_message(user_id)
         ):
-            trigger = personalization_runtime.EVERY_MESSAGE
-        elif first_in_session and settings.PERSONALIZATION_LIVE_TRIGGERS:
-            trigger = "new_chat"
-        else:
             return
-        personalization_runtime.queue_job(user_id, trigger, trace_id=trace_id)
+        personalization_runtime.queue_job(
+            user_id, personalization_runtime.EVERY_MESSAGE, trace_id=trace_id
+        )
     except Exception:
         logger.warning("Could not queue the personalization job", exc_info=True)
 
@@ -571,11 +563,6 @@ def chat_stream_v2(request):
         locale=context.get("locale", ""),
         client_version=context.get("clientVersion", ""),
     )
-    first_in_session = not (
-        ChatMessage.objects.filter(session_id=data["sessionId"], role=ChatMessage.Role.USER)
-        .exclude(pk=user_message.pk)
-        .exists()
-    )
     if appetizer_metrics.get("appetizer_data"):
         user_message.appetizer_data = appetizer_metrics["appetizer_data"]
         user_message.save(update_fields=["appetizer_data"])
@@ -602,7 +589,6 @@ def chat_stream_v2(request):
         profile_text=personalization.profile_text,
         instructions_text=personalization.instructions_text,
         personalization_meta=personalization.meta or None,
-        ask_profile_used=personalization.ask_profile_used,
     )
 
     def generate_sse():
@@ -929,9 +915,7 @@ def chat_stream_v2(request):
                     agent_response=agent_response,
                     latency_ms=latency_ms,
                     model_name=agent_response.model or "unknown",
-                    personalization=_personalization_record(
-                        notice=personalization.notice, profile_used=agent_response.profile_used
-                    ),
+                    personalization=_personalization_record(notice=personalization.notice),
                 )
                 response_message = logging_result.response_message
                 if free_answer and response_message.status == ChatMessage.Status.SUCCESS:
@@ -986,7 +970,6 @@ def chat_stream_v2(request):
                 actor,
                 actor.user_id,
                 plain=context.get("personalizationMode") == "off",
-                first_in_session=first_in_session,
                 response_message=response_message,
                 trace_id=agent_response.trace_id,
             )
@@ -999,7 +982,6 @@ def chat_stream_v2(request):
                 stats=logging_result.stats,
                 narration_messages=logging_result.narration_messages,
                 personalization_notice=personalization.notice,
-                profile_used=agent_response.profile_used,
             )
             final_data.update(_anon_payload_fields(actor))
 
@@ -1172,10 +1154,10 @@ def chat_recover_v2(request):
         if user_message.turn_id
         else []
     )
-    # The notice and the line the answer was shown with come back on the lab only, like history.
-    stored_notice, stored_line = False, None
+    # The notice the answer was shown with comes back on the lab only, like history.
+    stored_notice = False
     if personalization_gate.lab_enabled():
-        stored_notice, stored_line = response_message.personalization_shown()
+        stored_notice = response_message.personalization_shown()
         # An answer saved before the message kept it: the settings row still knows the notice turn.
         stored_notice = stored_notice or personalization_runtime.notice_for_message(
             user_message.user_id, user_message.message_id
@@ -1188,7 +1170,6 @@ def chat_recover_v2(request):
         recovered=True,
         narration_messages=narration_messages,
         personalization_notice=stored_notice,
-        profile_used=stored_line,
     )
     payload.update(_anon_payload_fields(actor))
     recovery_status = (

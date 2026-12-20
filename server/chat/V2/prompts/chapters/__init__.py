@@ -18,7 +18,6 @@ _BACKOFF_SECONDS = 60.0
 # chapter name -> the settings attribute holding its Braintrust slug (empty = bundled)
 _SLUG_SETTINGS = {
     "personalization_answer": "PERSONALIZATION_PROMPT_SLUG_ANSWER",
-    "personalization_profile_used": "PERSONALIZATION_PROMPT_SLUG_PROFILE_USED",
     "profile_update": "PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE",
     "profile_alter": "PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER",
 }

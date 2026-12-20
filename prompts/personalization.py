@@ -47,12 +47,6 @@ PROMPTS = [
         "Answering-time personalization guidance",
     ),
     (
-        "personalization_profile_used",
-        "la-p13n-personalization-profile-used",
-        "LA Personalization Profile Used",
-        "Profile-used notice guidance for personalized answers",
-    ),
-    (
         "profile_update",
         "la-p13n-profile-update",
         "LA Profile Update",

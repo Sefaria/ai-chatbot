@@ -41,7 +41,6 @@ def build_turn_prompt(
         page_url=context.page_url,
         instructions_text=context.instructions_text,
         profile_text=context.profile_text,
-        ask_profile_used=context.ask_profile_used,
         message_script=message_script(latest) if latest else None,
     )
     return PromptBuildResult(

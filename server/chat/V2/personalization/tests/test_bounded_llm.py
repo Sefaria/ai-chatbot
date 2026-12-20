@@ -127,7 +127,6 @@ def test_metered_client_sums_every_call():
 
 @pytest.mark.django_db
 def test_the_job_turns_sdk_retries_off_and_bounds_its_own(settings, monkeypatch):
-    settings.PERSONALIZATION_JEV_GATE = "off"
     monkeypatch.setattr("time.sleep", lambda _: None)
     seed()
     inner = model(good())
@@ -153,7 +152,6 @@ def test_the_job_turns_sdk_retries_off_and_bounds_its_own(settings, monkeypatch)
 
 @pytest.mark.django_db
 def test_an_invalid_reply_is_corrected_once_and_never_retried_as_transient(settings):
-    settings.PERSONALIZATION_JEV_GATE = "off"
     seed()
     llm = model("not json")
     result = run(llm)
@@ -163,7 +161,6 @@ def test_an_invalid_reply_is_corrected_once_and_never_retried_as_transient(setti
 
 @pytest.mark.django_db
 def test_the_run_cost_includes_the_never_store_checks(settings):
-    settings.PERSONALIZATION_JEV_GATE = "off"
     seed()
     llm = model(good())
     result = run(llm)

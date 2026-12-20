@@ -440,7 +440,6 @@ def test_run_now_runs_the_real_update(client, lab, monkeypatch):
         return "no"
 
     monkeypatch.setattr(profile_job, "AnthropicLLMClient", lambda: FakeLLMClient(respond))
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
     r = call(client, "run_now", kind="session")
     assert r.status_code == 200 and r.json()["run"]["status"] == "applied"
     assert r.json()["profile"]["sections"][0]["body"] == "You like short answers."

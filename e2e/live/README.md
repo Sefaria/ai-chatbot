@@ -13,7 +13,10 @@ that fails and passes on a later rerun is "FAILED, THEN RECOVERED" in the report
 - Two existing users with the Library Assistant setting on (sign-up has a reCAPTCHA, so the script cannot create them).
   Step 1 expects user 1 to be fresh ("Last updated: Never"); step 14 expects user 2 to have an empty Profile and Instructions.
 - The cauldron may be scaled down; the script waits up to 5 minutes for "Environment is starting up".
-- The preview chatbot server runs with personalization on for signed-in users, the Jev gate on, and the 5-minute sweep.
+- The preview chatbot server runs with personalization on for signed-in users and `PERSONALIZATION_EVERY_MESSAGE=true`.
+  The Jev gate, the idle sweep and the `new_chat` trigger were removed from the server, so step 11 now compares run
+  statuses only and steps 16a/16b see the every-message job instead of the sweep. The suite gets its full rework with
+  the lab controls.
 
 ## Run
 
@@ -47,8 +50,8 @@ results file for a clean verdict.
 
 ## Notes learned from running it
 
-- Opening the chat page in a new chat session can itself start a Profile job for the earlier session (the `new_chat`
-  trigger), so a Profile can appear without pressing Run now. Do not open extra chats against user 1 before step 3.
+- With `PERSONALIZATION_EVERY_MESSAGE` on, every reply starts a Profile job, so a Profile can appear without pressing
+  Run now. Do not chat as user 1 before step 3.
 - The first page load of a fresh session with `?chatbot_version=9298` in the URL leaves the Settings panel pointing at the
   default chatbot host (it shows "Personalization is not available here."); the script opens `/about?chatbot_version=...`
   once, then goes to Settings.

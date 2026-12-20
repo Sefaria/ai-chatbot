@@ -25,9 +25,6 @@ class MessageContextSerializer(serializers.Serializer):
     # Personalization overrides: honoured only by the server-side gate; lenient here so a
     # refused request is ignored rather than rejected.
     personalizationMode = serializers.CharField(max_length=40, required=False)
-    personalizationInjection = serializers.CharField(max_length=40, required=False)
-    personalizationProfile = serializers.DictField(required=False)
-    personalizationSubject = serializers.CharField(max_length=100, required=False)
     # Lab compare's plain arm: the server hides its session only on a lab deployment.
     labCompare = serializers.BooleanField(required=False, default=False)
 
@@ -231,16 +228,11 @@ class HistoryMessageSerializer(serializers.ModelSerializer):
         return obj.response_message.message_id if obj.response_message else None
 
     def to_representation(self, instance):
-        # The personalization notice and the profile-used line an answer was shown with, under the
-        # same keys as the live answer's payload, each only when the answer had it; lab only.
+        # The personalization notice an answer was shown with, under the same key as the live
+        # answer's payload, only when the answer had it; lab only.
         data = super().to_representation(instance)
-        if not personalization_gate.lab_enabled():
-            return data
-        notice, line = instance.personalization_shown()
-        if notice:
+        if personalization_gate.lab_enabled() and instance.personalization_shown():
             data["personalizationNotice"] = True
-        if line:
-            data["profileUsed"] = line
         return data
 
 

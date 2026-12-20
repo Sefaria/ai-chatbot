@@ -1,4 +1,4 @@
-"""Triggers: the session-end sweep, the dream command's selection, job health. Fake model only; the commands go through `call_command`."""
+"""Triggers: the after-reply trigger, the dream command's selection, job health. Fake model only; the commands go through `call_command`."""
 
 import io
 import json
@@ -18,7 +18,7 @@ from chat.models import ChatMessage, ProfileWriterRun
 from chat.tests.test_streaming_integration import create_test_token
 from chat.V2 import views
 from chat.V2.agent import AgentResponse
-from chat.V2.personalization import health, profile_job, quota, runtime
+from chat.V2.personalization import health, profile_job, runtime
 from chat.V2.personalization import profile_store as store
 from chat.V2.personalization.llm import FakeLLMClient
 
@@ -29,13 +29,10 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch, settings):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("PERSONALIZATION_OVERRIDE_ALLOW_ALL", "true")
     monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", "true")
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
-    settings.PERSONALIZATION_JEV_GATE = "off"
-    settings.PERSONALIZATION_LIVE_TRIGGERS = True  # these tests cover the live triggers
     monkeypatch.setenv("PERSONALIZATION_LAB_SEED", "true")  # the every-message switch is a lab tool
 
 
@@ -77,61 +74,6 @@ def command(name, *args):
     out = io.StringIO()
     call_command(name, *args, stdout=out)
     return out.getvalue()
-
-
-def runs(window="session"):
-    return ProfileWriterRun.objects.filter(window=window).count()
-
-
-# ---- sweep -------------------------------------------------------------------------------------
-
-
-def test_sweep_runs_users_idle_for_31_minutes_and_not_29(llm):
-    say("idle-user", "a question", 31)
-    say("busy-user", "a question", 29)
-    command("personalization_sweep")
-    assert runs() == 1
-    assert ProfileWriterRun.objects.get().user_id == "idle-user"
-    assert store.get_sections("idle-user") and not store.get_sections("busy-user")
-
-
-def test_the_newest_prompt_decides_not_the_oldest(llm):
-    say("u", "an old question", 90)
-    say("u", "a fresh question", 5)
-    command("personalization_sweep")
-    assert runs() == 0
-
-
-def test_sweep_dry_run_runs_nothing(llm):
-    say("u", "a question", 40)
-    assert "1 user(s) due" in command("personalization_sweep", "--dry-run")
-    assert runs() == 0 and llm.calls == []
-
-
-def test_sweep_skips_anonymous_ids_and_a_gate_that_is_off(llm, settings):
-    say("anon:abc", "a question", 40)
-    command("personalization_sweep")
-    assert runs() == 0
-    say("u", "a question", 40)
-    settings.PERSONALIZATION_OVERRIDE_ENABLED = False
-    command("personalization_sweep")
-    assert runs() == 0
-
-
-def test_sweep_ignores_hidden_sessions(llm):
-    from chat.models import ChatSession
-
-    say("u", "a hidden question", 40, session="hid")
-    ChatSession.objects.create(session_id="hid", user_id="u", is_deleted=True)
-    command("personalization_sweep")
-    assert runs() == 0
-
-
-def test_sweep_skips_a_user_who_is_already_running(llm):
-    say("u", "a question", 40)
-    assert quota.acquire_job_lock("u", timezone.now())
-    command("personalization_sweep")
-    assert runs() == 0
 
 
 # ---- dream command -----------------------------------------------------------------------------
@@ -227,17 +169,6 @@ def send(session, message, *, user=USER, context=None):
     return b"".join(response.streaming_content).decode()
 
 
-def test_the_first_message_of_a_new_session_queues_one_job_and_later_ones_none(queued):
-    store.set_testing(USER, update_every_message=False)
-    send("sess-1", "m1")
-    assert queued == [(USER, "new_chat")]
-    send("sess-1", "m2")
-    send("sess-1", "m3")
-    assert queued == [(USER, "new_chat")]
-    send("sess-2", "m4")
-    assert queued == [(USER, "new_chat"), (USER, "new_chat")]
-
-
 def test_every_message_switch_queues_one_job_per_reply(queued):
     store.set_testing(USER, update_every_message=True)
     send("sess-1", "m1")
@@ -264,7 +195,6 @@ def test_an_anonymous_user_queues_nothing(queued):
             SimpleNamespace(is_anonymous=True),
             "anon:abc",
             plain=False,
-            first_in_session=True,
             response_message=SimpleNamespace(status=ChatMessage.Status.SUCCESS),
         )
         is None
@@ -278,7 +208,6 @@ def test_a_refused_or_failed_turn_queues_nothing(queued):
             SimpleNamespace(is_anonymous=False),
             USER,
             plain=False,
-            first_in_session=True,
             response_message=SimpleNamespace(status=status),
         )
     assert queued == []
@@ -374,10 +303,10 @@ def test_different_triggers_are_not_coalesced(blocked_job):
     runtime.queue_job("u-kinds", "running")
     assert started.wait(5)
     runtime.queue_job("u-kinds", "every_message")
-    runtime.queue_job("u-kinds", "new_chat")
+    runtime.queue_job("u-kinds", "run_now")
     release.set()
     assert runtime.wait_for_idle()
-    assert seen == ["running", "every_message", "new_chat"]
+    assert seen == ["running", "every_message", "run_now"]
 
 
 def test_coalescing_keeps_the_pending_count_right(blocked_job):
