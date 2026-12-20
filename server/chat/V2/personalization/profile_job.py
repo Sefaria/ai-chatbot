@@ -70,6 +70,7 @@ TRIMMED_TO_FIT = "trimmed_to_fit"
 VALIDATION_FAILED_KEPT_CURRENT = "validation_failed_kept_current"
 NEVER_STORE_REJECTED = "never_store_rejected"
 NO_PROMPTS = "no_prompts"
+OVER_LIMIT = "over_limit"  # the row status of a run refused by a quota (RunResult says "quota")
 
 
 @dataclass
@@ -77,6 +78,7 @@ class RunResult:
     status: str  # applied | no_change | rejected | failed | busy | quota
     reason: str | None = None
     run_id: int | None = None
+    cost_usd: float | None = None  # every model call of the run, never-store checks included
 
 
 @dataclass
@@ -144,7 +146,10 @@ def _run(user_id, trigger, now, started, llm, jev) -> RunResult:
         return _steps(ctx, now, llm, jev)
     except _Fail as fail:
         if fail.status == "quota":
-            return RunResult("quota", fail.reason)
+            # No model call was made. The row makes an over-limit day visible in the database.
+            logger.info("profile job over the limit (trigger=%s)", ctx.trigger)
+            row = _finish(ctx, OVER_LIMIT, fail.reason)
+            return RunResult("quota", fail.reason, row.run_id, row.cost_usd)
         return _finish(ctx, fail.status, fail.reason, fail.failed_check)
     except Exception as exc:  # a model or store error: the run fails, the Profile stays
         logger.warning("profile job failed: %s", type(exc).__name__)
@@ -409,6 +414,7 @@ def _finish(
 ) -> RunResult:
     if status in ("applied", "no_change") or reason == VALIDATION_FAILED_KEPT_CURRENT:
         mark_run(ctx.user_id, ctx.started_at)  # a completed run, even one that kept the Profile
+    cost = round(ctx.usage.cost_usd, 6) if ctx.usage.input_tokens else None
     run_id = record_run_guarded(
         expected_revision=ctx.base_revision + 1 if status == "applied" else ctx.base_revision,
         user_id=ctx.user_id,
@@ -425,9 +431,9 @@ def _finish(
         model=ctx.usage.model,
         input_tokens=ctx.usage.input_tokens or None,
         output_tokens=ctx.usage.output_tokens or None,
-        cost_usd=round(ctx.usage.cost_usd, 6) if ctx.usage.input_tokens else None,
+        cost_usd=cost,
         status=status,
         failed_check=failed_check[:40],
         reason=(reason or "")[:200],
     )
-    return RunResult(status, reason, run_id)
+    return RunResult(status, reason, run_id, cost)

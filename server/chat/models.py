@@ -419,7 +419,7 @@ class ProfileWriterRun(models.Model):
     input_tokens = models.IntegerField(null=True, blank=True)
     output_tokens = models.IntegerField(null=True, blank=True)
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
-    # applied | no_change | rejected | failed
+    # applied | no_change | rejected | failed | over_limit
     status = models.CharField(max_length=12)
     failed_check = models.CharField(max_length=40, blank=True, default="")
     reason = models.CharField(max_length=200, blank=True, default="")

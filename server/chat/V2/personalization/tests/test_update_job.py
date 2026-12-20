@@ -520,3 +520,16 @@ def test_a_job_given_an_old_now_still_holds_a_fresh_lock():
     assert seen["lease"] is None  # the concurrent job found the lock held, not stale
     row = ProfileWriterRun.objects.get(user_id=USER)
     assert row.started_at > hours_ago
+
+
+def test_a_run_refused_by_the_quota_leaves_an_over_limit_row_and_no_call(monkeypatch):
+    seed()
+    monkeypatch.setenv("PERSONALIZATION_JOB_PER_DAY", "0")
+    llm = model(reply())
+    result = run(llm)
+    assert result.status == "quota" and llm.calls == []
+    row = ProfileWriterRun.objects.get(user_id=USER)
+    assert result.run_id == row.id
+    assert row.status == "over_limit" and row.reason == "over_limit"
+    assert row.cost_usd is None and row.model == ""
+    assert store.get_settings(USER).last_run_at is None  # still due for the next run
