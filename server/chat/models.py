@@ -331,11 +331,6 @@ class ChatMessage(models.Model):
         return f"turn_{uuid.uuid4().hex[:16]}"
 
 
-def new_proposal_id() -> str:
-    """Kept only because an applied migration (0016) refers to it."""
-    return uuid.uuid4().hex
-
-
 class PersonalizationSettings(models.Model):
     """One row per signed-in user: Instructions, the Profile switches and the writer's watermark."""
 
