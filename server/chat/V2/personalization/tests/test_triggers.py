@@ -180,7 +180,7 @@ def queued_calls(monkeypatch):
     """Replace the pool with a recorder, and stub the model and the services around the stream."""
     calls = []
     monkeypatch.setattr(
-        runtime, "queue_job", lambda user_id, trigger: calls.append((user_id, trigger))
+        runtime, "queue_job", lambda user_id, trigger, **kw: calls.append((user_id, trigger))
     )
     executors = []
 
@@ -284,7 +284,7 @@ def test_a_refused_or_failed_turn_queues_nothing(queued):
 
 
 def test_a_queueing_error_does_not_break_the_reply(queued, monkeypatch):
-    def boom(user_id, trigger):
+    def boom(user_id, trigger, **kw):
         raise RuntimeError("pool is gone")
 
     monkeypatch.setattr(runtime, "queue_job", boom)
@@ -403,3 +403,70 @@ def test_another_user_is_not_coalesced_with(blocked_job):
     release.set()
     assert runtime.wait_for_idle()
     assert sorted(seen) == ["every_message", "every_message", "running"]
+
+
+# ---- tracing: the job span and the turn that triggered it ---------------------------------------
+
+
+def test_a_job_span_carries_the_hashed_user_status_and_cost_and_the_turn_gets_the_result(
+    monkeypatch,
+):
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+    monkeypatch.setattr(
+        profile_job,
+        "run_profile_job",
+        lambda user_id, trigger: profile_job.RunResult("applied", None, 7, 0.0123),
+    )
+    runtime.queue_job("traced-user", "every_message", trace_id="turn-trace-1")
+    assert runtime.wait_for_idle()
+    [span] = fake.spans
+    assert span.name == "personalization-job" and span.ended
+    assert span.metadata["trigger"] == "every_message"
+    assert span.metadata["user"] == tracing.user_hash("traced-user") != "traced-user"
+    assert span.metadata["status"] == "applied" and span.metadata["cost_usd"] == 0.0123
+    assert fake.updates == [
+        {
+            "id": "turn-trace-1",
+            "metadata": {
+                "profile_update": {
+                    "run_id": 7,
+                    "status": "applied",
+                    "reason": None,
+                    "cost_usd": 0.0123,
+                }
+            },
+        }
+    ]
+
+
+def test_an_over_limit_job_is_traced_as_over_limit(monkeypatch):
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+    monkeypatch.setattr(
+        profile_job,
+        "run_profile_job",
+        lambda user_id, trigger: profile_job.RunResult("quota", "over_limit", 3),
+    )
+    runtime.queue_job("u-limit", "every_message")
+    assert runtime.wait_for_idle()
+    assert fake.spans[0].metadata["status"] == "over_limit"
+    assert fake.updates == []  # no turn trace to update
+
+
+def test_the_reply_passes_its_trace_id_to_the_job(queued, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        runtime, "queue_job", lambda user_id, trigger, **kw: seen.append((trigger, kw))
+    )
+    store.set_testing(USER, update_every_message=True)
+    send("sess-1", "m1")
+    assert seen == [("every_message", {"trace_id": "trace_1"})]

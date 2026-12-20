@@ -300,7 +300,13 @@ def _build_appetizer_payload(result) -> dict:
 
 
 def _queue_personalization_job(
-    actor, user_id: str, *, plain: bool, first_in_session: bool, response_message
+    actor,
+    user_id: str,
+    *,
+    plain: bool,
+    first_in_session: bool,
+    response_message,
+    trace_id: str | None = None,
 ) -> None:
     """After a saved, successful reply on a personalized-eligible turn, queue at most one Profile
     job: `every_message` when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's
@@ -323,7 +329,7 @@ def _queue_personalization_job(
             trigger = "new_chat"
         else:
             return
-        personalization_runtime.queue_job(user_id, trigger)
+        personalization_runtime.queue_job(user_id, trigger, trace_id=trace_id)
     except Exception:
         logger.warning("Could not queue the personalization job", exc_info=True)
 
@@ -982,6 +988,7 @@ def chat_stream_v2(request):
                 plain=context.get("personalizationMode") == "off",
                 first_in_session=first_in_session,
                 response_message=response_message,
+                trace_id=agent_response.trace_id,
             )
 
             final_data = _build_response_payload(
