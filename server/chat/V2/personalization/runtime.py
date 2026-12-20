@@ -9,8 +9,6 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from django.conf import settings
-
 from ..prompts import chapters
 from . import gate, profile_store, tracing
 from .core_slots import CORE_KEYS
@@ -102,9 +100,9 @@ EVERY_MESSAGE = "every_message"
 
 
 def update_every_message(user_id: str) -> bool:
-    """The user's lab testing switch: run the job after every reply. A tester's own choice, so it works
-    whether or not `PERSONALIZATION_LIVE_TRIGGERS` is on, but only where the testing tools are shown
-    (`gate.lab_enabled()`): elsewhere the switch is invisible and must do nothing, even if stored on."""
+    """The user's lab testing switch: run the job after every reply. A tester's own choice, but it
+    works only where the testing tools are shown (`gate.lab_enabled()`): elsewhere the switch is
+    invisible and must do nothing, even if stored on."""
     try:
         return gate.lab_enabled() and bool(profile_store.get_settings(user_id).update_every_message)
     except Exception:
@@ -173,14 +171,11 @@ def _drain(user_id: str) -> None:
 
 def queue_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
     """Queue a Profile job on a small background pool (2 workers). One user's jobs run one at a
-    time, in the order queued. Never blocks the reply and never raises. While
-    `PERSONALIZATION_LIVE_TRIGGERS` is off, only `every_message` (the tester's switch, or `PERSONALIZATION_EVERY_MESSAGE`) is queued.
+    time, in the order queued. Never blocks the reply and never raises.
     A job reads all of the user's prompts, so a trigger already waiting for this user (not the one
     running) absorbs the new one: one more run still follows the running one. `trace_id`, the
     turn that triggered the job, gets the run's status and cost (`profile_update`)."""
     global _pending
-    if not settings.PERSONALIZATION_LIVE_TRIGGERS and trigger != EVERY_MESSAGE:
-        return
     try:
         if not profile_store.get_settings(user_id).profile_enabled:
             return  # the job would do nothing: one cheap read saves the queue slot

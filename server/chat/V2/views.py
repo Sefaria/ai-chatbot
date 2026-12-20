@@ -299,15 +299,13 @@ def _queue_personalization_job(
     user_id: str,
     *,
     plain: bool,
-    first_in_session: bool,
     response_message,
     trace_id: str | None = None,
 ) -> None:
-    """After a saved, successful reply on a personalized-eligible turn, queue at most one Profile
-    job: `every_message` when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's
-    testing switch is on (a tester's own choice, lab only), else `new_chat` for the first message of
-    a new session, only when `PERSONALIZATION_LIVE_TRIGGERS` is on (default off: the nightly update
-    and Run Now build the Profile). Never raises and never waits."""
+    """After a saved, successful reply on a personalized-eligible turn, queue the `every_message`
+    Profile job when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's testing
+    switch is on (a tester's own choice, lab only). Otherwise the nightly update and Run Now build
+    the Profile. Never raises and never waits."""
     try:
         if (
             plain
@@ -316,15 +314,14 @@ def _queue_personalization_job(
             or not personalization_gate.enabled_for(user_id)
         ):
             return
-        if settings.PERSONALIZATION_EVERY_MESSAGE or personalization_runtime.update_every_message(
-            user_id
+        if not (
+            settings.PERSONALIZATION_EVERY_MESSAGE
+            or personalization_runtime.update_every_message(user_id)
         ):
-            trigger = personalization_runtime.EVERY_MESSAGE
-        elif first_in_session and settings.PERSONALIZATION_LIVE_TRIGGERS:
-            trigger = "new_chat"
-        else:
             return
-        personalization_runtime.queue_job(user_id, trigger, trace_id=trace_id)
+        personalization_runtime.queue_job(
+            user_id, personalization_runtime.EVERY_MESSAGE, trace_id=trace_id
+        )
     except Exception:
         logger.warning("Could not queue the personalization job", exc_info=True)
 
@@ -565,11 +562,6 @@ def chat_stream_v2(request):
         page_url=page_url,
         locale=context.get("locale", ""),
         client_version=context.get("clientVersion", ""),
-    )
-    first_in_session = not (
-        ChatMessage.objects.filter(session_id=data["sessionId"], role=ChatMessage.Role.USER)
-        .exclude(pk=user_message.pk)
-        .exists()
     )
     if appetizer_metrics.get("appetizer_data"):
         user_message.appetizer_data = appetizer_metrics["appetizer_data"]
@@ -978,7 +970,6 @@ def chat_stream_v2(request):
                 actor,
                 actor.user_id,
                 plain=context.get("personalizationMode") == "off",
-                first_in_session=first_in_session,
                 response_message=response_message,
                 trace_id=agent_response.trace_id,
             )

@@ -1,4 +1,4 @@
-"""Review fixes: lock lease and per-user time, Profile switch off. Fake model and Jev, made-up text only."""
+"""Review fixes: lock lease and per-user time, Profile switch off. Fake model, made-up text only."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -20,13 +20,6 @@ pytestmark = pytest.mark.django_db
 USER = "user-rf"
 T0 = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
-
-
-@pytest.fixture(autouse=True)
-def env(monkeypatch, settings):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
-    settings.PERSONALIZATION_JEV_GATE = "off"
-    settings.PERSONALIZATION_LIVE_TRIGGERS = True
 
 
 def sec(heading, body, *, key=None, origin="inferred", at=None):
@@ -78,9 +71,10 @@ def test_a_worker_whose_lock_was_taken_over_cannot_release_the_new_holders_lock(
     assert quota.acquire_job_lock(USER, t0 + timedelta(seconds=quota.LOCK_STALE_SECONDS + 30))
 
 
-def test_the_commands_take_the_time_per_user(monkeypatch, settings):
+def test_the_nightly_command_takes_the_time_per_user(monkeypatch, settings):
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("PERSONALIZATION_OVERRIDE_ALLOW_ALL", "true")
+    monkeypatch.setenv("PERSONALIZATION_NIGHTLY_ENABLED", "true")
     settings.PERSONALIZATION_OVERRIDE_ENABLED = True
     from django.core.management import call_command
 
@@ -102,8 +96,8 @@ def test_the_commands_take_the_time_per_user(monkeypatch, settings):
         "AnthropicLLMClient",
         lambda: FakeLLMClient(lambda s, u: json.dumps({"sections": []})),
     )
-    call_command("personalization_sweep")
-    assert [u for u, _ in seen] == ["a", "b"]
+    call_command("personalization_dream")
+    assert sorted(u for u, _ in seen) == ["a", "b"]
     assert seen[1][1] - seen[0][1] >= timedelta(seconds=400)
 
 
@@ -141,8 +135,8 @@ def test_nothing_is_queued_for_a_user_with_the_profile_off(monkeypatch):
     seen = []
     monkeypatch.setattr(profile_job, "run_profile_job", lambda u, t: seen.append((u, t)))
     switch_off()
-    runtime.queue_job(USER, "new_chat")
+    runtime.queue_job(USER, "every_message")
     assert runtime.wait_for_idle() and seen == []
     store.set_enabled(USER, "profile", True)
-    runtime.queue_job(USER, "new_chat")
-    assert runtime.wait_for_idle() and seen == [(USER, "new_chat")]
+    runtime.queue_job(USER, "every_message")
+    assert runtime.wait_for_idle() and seen == [(USER, "every_message")]
