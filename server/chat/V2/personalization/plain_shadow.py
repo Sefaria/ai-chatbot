@@ -101,7 +101,7 @@ def sampled(key: str, rate: float) -> bool:
     return bucket < rate
 
 
-def plain_context(context, pair_trace_id: str):
+def plain_context(context: MessageContext, pair_trace_id: str) -> MessageContext:
     """The turn's context without personalization, read-only, with the shadow's trace metadata."""
     meta = dict(_PLAIN_META)
     meta.update({"plain_shadow": True, "pair_trace_id": pair_trace_id})
@@ -171,12 +171,15 @@ def schedule(request: ShadowRequest) -> str | None:
             attach_to_turn(request.pair_trace_id, {"status": NOT_SAMPLED})
             return NOT_SAMPLED
         pool, slots = _get_pool()
+        with _idle:
+            _pending += (
+                1  # before the slot, so wait_for_idle never sees a run about to start as idle
+            )
         if not slots.acquire(blocking=False):
+            _done()
             attach_to_turn(request.pair_trace_id, {"status": DROPPED})
             logger.info("Plain shadow dropped: the queue is full")
             return DROPPED
-        with _idle:
-            _pending += 1
         try:
             pool.submit(_run, request, slots)
         except Exception:
@@ -195,7 +198,7 @@ def _close_connections() -> None:
 
         connections.close_all()
     except Exception:
-        logger.debug("Could not close database connections", exc_info=True)
+        logger.warning("Could not close database connections", exc_info=True)
 
 
 def _run(request: ShadowRequest, slots: threading.BoundedSemaphore) -> None:
@@ -255,6 +258,7 @@ def run_shadow(request: ShadowRequest) -> dict:
         accumulator = init_cost_accumulator()  # guardrail and router costs of this run
         timeout = config.get().plain_shadow_timeout
         agent = _agent()
+        started = time.monotonic()  # the timeout covers the agent run, not the quota check
         try:
             # Cancelling the run leaves the SDK client's `async with`, which stops its subprocess
             # (the same path as a user's Stop).
@@ -291,8 +295,9 @@ def _ms(started: float) -> int:
 
 
 def _log_cost_on_shadow(trace_id: str | None, cost: float) -> None:
-    """The run's whole cost (agent, guardrail, router) as a metric on the shadow's root span, so
-    `sum(metrics.plain_shadow_cost_usd)` per day is the shadow spend."""
+    """A completed run's whole cost (agent, guardrail, router) as a metric on the shadow's root
+    span. The daily spend query in the README sums `estimated_cost()` over shadow traces instead, so
+    timed-out and failed runs count too."""
     if not trace_id:
         return
     bt_logger = tracing.get_logger()
