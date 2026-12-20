@@ -423,20 +423,6 @@ def _watermarks():
     )[:1]
 
 
-def users_with_new_prompts() -> list[str]:
-    """Users with at least one user prompt after their watermark (cheap; the caller screens)."""
-    rows = (
-        ChatMessage.objects.filter(role=ChatMessage.Role.USER)
-        .exclude(user_id="")
-        .annotate(mark=Subquery(_watermarks()))
-        .filter(Q(mark__isnull=True) | Q(server_timestamp__gt=F("mark")))
-        .order_by()
-        .values_list("user_id", flat=True)
-        .distinct()
-    )
-    return sorted(set(rows))
-
-
 def users_active_since(since: datetime) -> list[str]:
     """Users with a user prompt after `since`."""
     rows = (
