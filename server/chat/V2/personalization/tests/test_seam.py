@@ -91,4 +91,3 @@ def test_the_gate_is_off_by_default():
     from django.conf import settings
 
     assert settings.PERSONALIZATION_OVERRIDE_ENABLED is False
-    assert settings.PERSONALIZATION_JEV_GATE == "off"

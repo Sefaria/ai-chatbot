@@ -1,6 +1,6 @@
 """A run row holds no free text derived from the user, on every exit path. Each test drives one
 path with distinctive made-up markers (English and Hebrew) in prompts, headings, bodies and edit
-requests, then reads every run row back. Fake model and fake Jev only."""
+requests, then reads every run row back. Fake model only."""
 
 import json
 
@@ -23,12 +23,6 @@ EN = "Teaneck-MARKER"
 HE = "גר בחיפה-סימן"
 BAD = [EN, HE]
 EDIT = load_chapter("profile_alter")
-
-
-@pytest.fixture(autouse=True)
-def env(monkeypatch, settings):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
-    settings.PERSONALIZATION_JEV_GATE = "off"
 
 
 def marked_prompts():
@@ -71,7 +65,7 @@ def test_applied():
     ProfileWriterRun.objects.filter(pk=row.pk).update(profile_after="", profile_before="")
     assert_run_rows_hold_no_user_text(USER, BAD)
     summary = json.loads(row.extraction)
-    assert summary["prompts_read"] == 2 and set(summary) == {"prompts_read", "gate", "sections"}
+    assert summary["prompts_read"] == 2 and set(summary) == {"prompts_read", "sections"}
 
 
 def test_no_change():
@@ -132,20 +126,11 @@ def test_revision_moved():
     assert_run_rows_hold_no_user_text(USER, BAD)
 
 
-def test_the_summary_holds_counts_slot_keys_and_the_word_dynamic_only(settings):
-    from chat.V2.personalization.jev import FakeJevClient, JevAnswer
-
-    settings.PERSONALIZATION_JEV_GATE = "on"
+def test_the_summary_holds_counts_slot_keys_and_the_word_dynamic_only():
     marked_prompts()
-    jev = FakeJevClient(
-        lambda state, qs: {
-            k: JevAnswer("noul", noul=0.1 if k.startswith("sensitive") else 0.9) for k in qs
-        }
-    )
-    run(model(marked_reply()), jev=jev)
+    run(model(marked_reply()))
     summary = json.loads(only_row().extraction)
-    assert summary["prompts_read"] == 2
-    assert summary["gate"]["source"] == "jev" and isinstance(summary["gate"]["scores"], dict)
+    assert summary["prompts_read"] == 2 and "gate" not in summary
     assert summary["sections"] == [
         {"key": "answer_style", "origin": "stated", "support": 1},
         {"key": "dynamic", "origin": "inferred", "support": 2},

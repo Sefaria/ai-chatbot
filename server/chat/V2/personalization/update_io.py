@@ -7,10 +7,8 @@ model's JSON against the code rules. The job wires them together.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import datetime
 
-from . import jev_questions as q
 from .checks import MAX_DYNAMIC, MAX_WORDS, normalize_heading
 from .core_slots import CORE_HEADINGS, CORE_KEYS
 from .parsing import clean_text, parse_json_object
@@ -18,6 +16,7 @@ from .profile_store import PromptRow, get_sections, get_settings, unprocessed_us
 from .signals import is_sensitive, session_language
 
 MAX_PROMPTS = 150
+MAX_PROMPT_CHARS = 1000  # per prompt, in the update input
 ORIGINS = ("stated", "inferred", "user")
 NEEDS_SUPPORT = ("stated", "inferred")
 
@@ -93,22 +92,18 @@ def _update_prompts(user_id: str) -> list[PromptRow]:
     for p in unprocessed_user_prompts(user_id, None):
         if is_sensitive(p.text):
             continue
-        text = clean_text(p.text)[: q.MAX_PROMPT_CHARS]
+        text = clean_text(p.text)[:MAX_PROMPT_CHARS]
         if text:
             out.append(PromptRow(p.message_id, p.session_id, text, p.server_timestamp))
     last_at = {p.text: i for i, p in enumerate(out)}
     return [p for i, p in enumerate(out) if last_at[p.text] == i][-MAX_PROMPTS:]
 
 
-def build_update_input(
-    user_id: str, now: datetime, screen: Callable[[list[PromptRow]], list[PromptRow]] | None = None
-) -> tuple[str, list[PromptRow]]:
-    """`screen` (the job's Jev sensitive gate) drops prompts before they are numbered."""
+def build_update_input(user_id: str, now: datetime) -> tuple[str, list[PromptRow]]:
+    """The model input and the numbered prompt list it was built from."""
     settings = get_settings(user_id)
     sections = get_sections(user_id)
     prompts = _update_prompts(user_id)
-    if screen is not None:
-        prompts = screen(prompts)
     current = (
         "\n\n".join(
             f"[{s.key or 'dynamic'}] {s.heading} ({s.origin}, last supported "

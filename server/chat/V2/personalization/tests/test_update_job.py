@@ -1,4 +1,4 @@
-"""The single-call Profile job end to end with a fake model and a fake Jev. Made-up text only."""
+"""The single-call Profile job end to end with a fake model. Made-up text only."""
 
 import json
 from datetime import timedelta
@@ -10,7 +10,6 @@ from django.utils import timezone
 from chat.models import PersonalizationSettings, ProfileWriterRun
 from chat.V2.personalization import profile_store as store
 from chat.V2.personalization import quota
-from chat.V2.personalization.jev import FakeJevClient, JevAnswer
 from chat.V2.personalization.llm import FakeLLMClient
 from chat.V2.personalization.profile_job import run_profile_job
 
@@ -20,11 +19,6 @@ from .test_profile_store import NOW, add_prompt, section
 pytestmark = pytest.mark.django_db
 
 USER = "upd-job-user"
-
-
-@pytest.fixture(autouse=True)
-def env(settings):
-    settings.PERSONALIZATION_JEV_GATE = "off"
 
 
 def day(n):
@@ -78,8 +72,8 @@ def put(*sections):
     )
 
 
-def run(llm, jev=None, **kw):
-    return run_profile_job(USER, "run_now", now=NOW, llm=llm, jev=jev, **kw)
+def run(llm, **kw):
+    return run_profile_job(USER, "run_now", now=NOW, llm=llm, **kw)
 
 
 def stored():
@@ -275,21 +269,6 @@ def test_the_nightly_pool_has_its_own_limit(monkeypatch):
     llm = model(reply())
     assert run_profile_job(USER, "nightly", now=NOW, llm=llm).status == "quota"
     assert llm.calls == []
-
-
-def test_jev_sensitive_prompts_are_dropped_before_numbering(settings, monkeypatch):
-    settings.PERSONALIZATION_JEV_GATE = "on"
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key-not-real")
-    seed()
-    jev = FakeJevClient(
-        lambda state, qs: {
-            k: JevAnswer("noul", noul=0.95 if k == "sensitive_1" else 0.1) for k in qs
-        }
-    )
-    llm = model(reply())
-    run(llm, jev=jev)
-    user = llm.calls[0]["user"]
-    assert "answer in Hebrew" not in user and "[P2] " in user and "[P3]" not in user
 
 
 def test_the_run_row_holds_counts_and_codes_only():
