@@ -22,12 +22,57 @@ ORIGINS = ("stated", "inferred", "user")
 NEEDS_SUPPORT = ("stated", "inferred")
 
 
-class UpdateOutputError(Exception):
-    """The model's output broke a rule; `reason` is a fixed code."""
+RETRY_WORDS = 120  # the shorter target a too-long reply is asked for, under MAX_WORDS
+MAX_PREVIOUS_CHARS = 3000  # the model's last reply, as far as it goes into the retry
 
-    def __init__(self, reason: str):
+# One fixed sentence per reason code raised in validate_update_output (a test keeps them in step).
+REASON_TEXT = {
+    "not_json_sections": "it was not a JSON object with a sections list.",
+    "bad_section": "a section was not a JSON object.",
+    "bad_key": "a section had a key that is not an allowed core slot.",
+    "bad_body": "a section had no body text.",
+    "bad_heading": "a dynamic section had no heading.",
+    "duplicate_key": "two sections used the same core slot.",
+    "duplicate_heading": "two sections had the same heading.",
+    "bad_origin": "a section had an origin other than stated, inferred or user.",
+    "bad_support": "a section had a support number that is not a prompt number in the list.",
+    "missing_support": "a stated or inferred section had no support numbers.",
+    "too_many_dynamic": "there were more than four dynamic sections.",
+    "too_long": "",  # built from the word count, see correction_block
+}
+
+
+class UpdateOutputError(Exception):
+    """The model's output broke a rule; `reason` is a fixed code. A too-long reply also carries
+    its word count and its parsed sections, so the job can trim them."""
+
+    def __init__(self, reason: str, *, words: int = 0, sections: list[dict] | None = None):
         super().__init__(reason)
         self.reason = reason
+        self.words = words
+        self.sections = sections or []
+
+
+def correction_block(error: UpdateOutputError, raw: str) -> str:
+    """The text appended to the user message on the retry: the reason in plain words, the numbers
+    from code, and the model's own previous reply (cleaned and cut) to shorten rather than redo."""
+    if error.reason == "too_long":
+        reason = (
+            f"it had {error.words} words, and the limit is under {MAX_WORDS}. "
+            f"Shorten it to at most {RETRY_WORDS} words by tightening the wording and dropping "
+            "the weakest inferred sections first. Never drop a user section."
+        )
+    elif error.reason == "not_json_sections":
+        reason = REASON_TEXT[error.reason] + " Return only the JSON object, nothing else."
+    else:
+        reason = REASON_TEXT.get(error.reason) or "it broke a format rule."
+    previous = clean_text(raw if isinstance(raw, str) else "")[:MAX_PREVIOUS_CHARS]
+    return (
+        "<correction>\n"
+        f"Your previous reply was rejected: {reason}\n"
+        f"<previous_reply>\n{previous}\n</previous_reply>\n"
+        "</correction>"
+    )
 
 
 def core_heading(key: str) -> str:
@@ -154,5 +199,5 @@ def validate_update_output(raw: str, n_prompts: int) -> list[dict]:
     if dynamic > MAX_DYNAMIC:
         raise UpdateOutputError("too_many_dynamic")
     if words >= MAX_WORDS:
-        raise UpdateOutputError("too_long")
+        raise UpdateOutputError("too_long", words=words, sections=sections)
     return sections

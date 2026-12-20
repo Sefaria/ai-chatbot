@@ -45,6 +45,7 @@ RUN_REASON_CODES = frozenset(
         profile_job.PROFILE_OFF,
         profile_job.VALID_EMPTY,
         profile_job.RETRY_SUCCEEDED,
+        profile_job.TRIMMED_TO_FIT,
         profile_job.VALIDATION_FAILED_KEPT_CURRENT,
         profile_job.NEVER_STORE_REJECTED,
         profile_job.NO_PROMPTS,
