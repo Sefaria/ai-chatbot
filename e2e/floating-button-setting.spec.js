@@ -114,6 +114,6 @@ test('the menu item and the switch reach analytics under their labels', async ({
   const clicks = await assistant.trackedClicks();
   expect(clicks).toEqual(expect.arrayContaining(switchLabels));
   await assistant.closeFloatingButtonSetting();
-  await assistant.openMenu();
-  expect(clicks).toContain(await assistant.floatingButtonMenuItem('hide').getAttribute('aria-label'));
+  // The menu item has a fixed English label (personalization analytics spec, Dec 2026); the switch keeps its own.
+  expect(clicks).toContain('hide_ask_button_menu_item');
 });

@@ -433,6 +433,14 @@
     mutations.observe(el, { childList: true });
     return () => { observer.disconnect(); mutations.disconnect(); };
   });
+  // Analytics: assistant_element_shown when the toast is on screen in an open panel, once per chat (sessionId). The
+  // toast sits outside the message list the automatic element-shown tracking watches, so it is sent from here.
+  const toastShownInChats = new Set();
+  $effect(() => {
+    if (!showPersonalizationToast || !isOpen || toastShownInChats.has(sessionId)) return;
+    toastShownInChats.add(sessionId);
+    track('assistant_element_shown', { feature_name: 'personalization_toast_shown' });
+  });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function dismissPersonalizationToast({ focusInput = true } = {}) {
     personalizationToastDismissed = true;
@@ -2702,7 +2710,7 @@
           </HeaderButton>
           {/if}
           <div class="menu-container" bind:this={menuContainer}>
-            <HeaderButton className="menu-btn" onClick={toggleMenu} title={$_('assistant.header.moreOptions')} aria-expanded={showMenu}>
+            <HeaderButton className="menu-btn" onClick={toggleMenu} title={$_('assistant.header.moreOptions')} aria-expanded={showMenu} data-feature-name="menu_button">
               <img src="{staticIconsBaseUrl}/ellipsis-vertical.svg" alt="" width="18" height="18" />
             </HeaderButton>
             {#if showMenu}
@@ -2733,7 +2741,7 @@
                 </button>
                 {#if isLoggedIn}
                   <!-- Personalization opens the Personalized answers section of the Library Assistant tab. -->
-                  <a class="menu-item" aria-label={$_('assistant.menu.personalization.aria')} href={settingsHref('personalization')} role="menuitem" onclick={closeMenu}>
+                  <a class="menu-item" aria-label={$_('assistant.menu.personalization.aria')} href={settingsHref('personalization', 'personalization_menu_item')} role="menuitem" onclick={closeMenu} data-feature-name="personalization_menu_item">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M2 21a8 8 0 0 1 10.821-7.487"></path>
                       <path d="M21.378 16.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"></path>
@@ -2742,22 +2750,22 @@
                     {$_('assistant.menu.personalization')}
                   </a>
                 {/if}
-                <button class="menu-item" aria-label={$_('assistant.menu.floating_button_aria')} onclick={() => { showFloatingButtonModal = true; closeMenu(); }} role="menuitem">
+                <button class="menu-item" aria-label={$_('assistant.menu.floating_button_aria')} onclick={() => { showFloatingButtonModal = true; closeMenu(); }} role="menuitem" data-feature-name={launcherHidden ? 'show_ask_button_menu_item' : 'hide_ask_button_menu_item'}>
                   <img src="{staticIconsBaseUrl}/{launcherHidden ? 'eye' : 'eye-off'}.svg" alt="" width="18" height="18" />
                   {$_(launcherHidden ? 'assistant.menu.show_floating_button' : 'assistant.menu.hide_floating_button')}
                 </button>
                 {#if isLoggedIn}
                   <!-- Disable opens the top of the Library Assistant tab, at the on/off switch. -->
-                  <a class="menu-item" aria-label={$_('assistant.menu.optOut.aria')} href={settingsHref('')} role="menuitem" onclick={closeMenu}>
+                  <a class="menu-item" aria-label={$_('assistant.menu.optOut.aria')} href={settingsHref('', 'disable_assistant_menu_item')} role="menuitem" onclick={closeMenu} data-feature-name="disable_assistant_menu_item">
                     <img src="{staticIconsBaseUrl}/toggle-right.svg" alt="" width="16" height="16" />
                     {$_('assistant.menu.optout')}
                   </a>
                 {/if}
-                <a class="menu-item" aria-label={$_('assistant.menu.feedback')} href={$_('assistant.menu.feedbackURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu}>
+                <a class="menu-item" aria-label={$_('assistant.menu.feedback')} href={$_('assistant.menu.feedbackURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu} data-feature-name="feedback_menu_item">
                   <img src="{staticIconsBaseUrl}/message-square.svg" alt="" width="18" height="18" />
                   {$_('assistant.menu.feedback')}
                 </a>
-<a class="menu-item" aria-label={$_('assistant.menu.help.aria')} href={$_('assistant.menu.helpURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu}>
+<a class="menu-item" aria-label={$_('assistant.menu.help.aria')} href={$_('assistant.menu.helpURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu} data-feature-name="help_menu_item">
                   <img src="{staticIconsBaseUrl}/info.svg" alt="" width="16" height="16" />
                   {$_('assistant.menu.help')}
                 </a>
@@ -3188,9 +3196,9 @@
               onintrostart={() => { toastLeaving = false; }} onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
               transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
               <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
-              <a class="p13n-toast-action" href={settingsHref('personalization')} aria-label={$_('assistant.personalization.toast.manage.aria')}
+              <a class="p13n-toast-action" href={settingsHref('personalization', 'personalization_toast')} aria-label={$_('assistant.personalization.toast.manage.aria')} data-feature-name="personalization_toast_manage"
                 onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.manage.link')}</a>
-              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')}
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')} data-feature-name="personalization_toast_dismiss"
                 onclick={() => dismissPersonalizationToast()}>
                 <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
               </button>
