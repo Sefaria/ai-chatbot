@@ -25,6 +25,11 @@ urlpatterns = [
         personalization_settings_api.personalization_settings,
         name="personalization_settings",
     ),
+    path(
+        "v2/personalization/delete",
+        personalization_settings_api.personalization_delete,
+        name="personalization_delete",
+    ),
     # Shared endpoints
     path("history/conversations", views.conversation_list, name="conversation_list"),
     path(

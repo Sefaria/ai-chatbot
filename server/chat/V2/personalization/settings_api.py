@@ -25,7 +25,9 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from ...auth import AuthenticationError, UserTokenExpired, authenticate_request
+from ...auth.auth_service import usable_token_secret
 from ...serializers import IdentitySerializerMixin
+from ...user_token_service import UserTokenError, decrypt_chatbot_user_identity
 from . import config, gate, health, profile_edit, profile_job, profile_store, quota, tracing
 
 logger = logging.getLogger("chat")
@@ -314,3 +316,45 @@ def personalization_settings(request):
         return _not_found()
 
     return _handle(action, actor.user_id, data)
+
+
+# The `aud` claim of the token Sefaria mints, server to server, when an account is deleted. A chat
+# token (no `aud`) is refused here, and this token is refused by every other endpoint.
+ACCOUNT_DELETE_AUDIENCE = "la-account-delete"
+
+
+@api_view(["POST"])
+def personalization_delete(request):
+    """`POST /api/v2/personalization/delete` with `{"userId": <token>}`: Sefaria deleted this
+    account, so delete the user's personalization data (`profile_store.delete_user_data`).
+
+    Not behind the gate: data written while personalization was on is deleted after it is turned
+    off. The only id is the one in the token, which must carry `ACCOUNT_DELETE_AUDIENCE`; Sefaria
+    mints it with the shared secret for the account being deleted. Idempotent: a repeat returns 200.
+    The raw Sefaria id the token carries is cleared too (rows from before ids were hashed)."""
+    data = request.data
+    token = data.get("userId") if isinstance(data, dict) else None
+    if not isinstance(token, str) or not token:
+        return _bad_request()
+    secret = usable_token_secret()
+    if not secret:
+        logger.error("personalization_delete refused: CHATBOT_USER_TOKEN_SECRET is not usable")
+        return _respond({"error": "unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
+    try:
+        identity = decrypt_chatbot_user_identity(token, secret, audience=ACCOUNT_DELETE_AUDIENCE)
+    except UserTokenError:  # expired included: a retry mints a new token
+        return _respond({"error": "invalid_userId"}, status.HTTP_401_UNAUTHORIZED)
+
+    user_ids = [identity.user_id]
+    if identity.sefaria_user_id and identity.sefaria_user_id not in user_ids:
+        user_ids.append(identity.sefaria_user_id)
+    totals: dict[str, int] = {}
+    for user_id in user_ids:
+        for name, count in profile_store.delete_user_data(user_id).items():
+            totals[name] = totals.get(name, 0) + count
+    audit_logger.info(
+        "personalization_audit action=account_delete user=%s %s",
+        tracing.user_hash(identity.user_id),
+        " ".join(f"{name}={count}" for name, count in sorted(totals.items())),
+    )
+    return _respond({"deleted": True})
