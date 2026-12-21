@@ -17,7 +17,7 @@ from django.utils import timezone
 from chat.models import ProfileSection
 from chat.V2.prompts.chapters import chapter_source, load_chapter
 
-from . import config
+from . import config, tracing
 from .checks import check_profile, never_store_text, normalize_heading
 from .core_slots import CORE_HEADINGS, CORE_KEYS
 from .llm import AnthropicLLMClient, BoundedLLMClient, LLMClient, MeteredLLMClient, Usage
@@ -146,6 +146,7 @@ def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple
         return _refuse("empty")
     if never_store_text(text):
         return _refuse("never_store")
+    rec["request"] = text  # kept for the edit trace only once the never-store check passed
 
     # No retries inside the SDK (they would multiply the timeout); the deadline covers the whole edit.
     base = llm or AnthropicLLMClient()
@@ -181,6 +182,7 @@ def _attempt(user_id, text, llm, rec, current, cfg) -> tuple[str, str]:
             timeout=cfg.model_timeout,
         )
         raw = result.text
+        rec["model_reply"] = raw
     except Exception as exc:  # a model error: nothing changes
         logger.warning("profile edit failed: %s", type(exc).__name__)
         return _refuse("bad_reply")
@@ -228,6 +230,7 @@ def edit_profile(user_id: str, request: str, *, llm: LLMClient | None = None) ->
         status, reason = _edit(user_id, request, llm, rec)
     except Exception as exc:
         _record(user_id, started, rec, "failed", f"error:{type(exc).__name__}")
+        tracing.log_edit(user_id, rec, "failed", f"error:{type(exc).__name__}", "")
         raise
     if status == "applied":
         run_status = "applied"
@@ -235,7 +238,9 @@ def edit_profile(user_id: str, request: str, *, llm: LLMClient | None = None) ->
         run_status = "failed"
     else:
         run_status = "rejected"
-    _record(user_id, started, rec, run_status, _reason_code(status, reason, rec))
+    code = _reason_code(status, reason, rec)
+    _record(user_id, started, rec, run_status, code)
+    tracing.log_edit(user_id, rec, run_status, code, reason)
     return status, reason
 
 
