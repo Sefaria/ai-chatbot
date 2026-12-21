@@ -275,6 +275,10 @@ PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENAB
 # user, in any environment. Independent of the lab switch. Off: the Profile is built only by the
 # nightly `personalization_dream` and Run Now.
 PERSONALIZATION_EVERY_MESSAGE = os.environ.get("PERSONALIZATION_EVERY_MESSAGE") == "true"
+# Record the Profile and Instructions text a turn injected in its trace metadata
+# (`profile_injected`, `instructions_injected`), in any environment. Off (default): only the lab
+# path records it, and production traces carry codes and numbers only.
+PERSONALIZATION_TRACE_INJECTED = os.environ.get("PERSONALIZATION_TRACE_INJECTED") == "true"
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
 APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)

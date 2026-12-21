@@ -171,3 +171,12 @@ def test_every_message_switch_does_not_pass_the_plain_arm(queued, settings):
     settings.PERSONALIZATION_EVERY_MESSAGE = True
     send("sess-1", "m1", context={"personalizationMode": "off"})
     assert queued == []
+
+
+def test_the_trace_opt_in_records_the_injected_text_in_production(settings):
+    settings.PERSONALIZATION_TRACE_INJECTED = True
+    add_profile()
+    store.set_instructions(USER, "Answer briefly.")
+    meta = runtime.context_for_request(USER, plain=False).meta
+    assert meta["instructions_injected"] == "Answer briefly."
+    assert "English." in meta["profile_injected"]

@@ -9,6 +9,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from django.conf import settings
+
 from ..prompts import chapters
 from . import config, gate, profile_store, tracing
 from .core_slots import CORE_KEYS
@@ -85,7 +87,7 @@ def context_for_request(
             "profile_last_update": profile_store.last_run(user_id),
         }
         meta["prompt_versions"] = {CHAPTER: chapters.chapter_source(CHAPTER)}
-        if gate.lab_enabled():
+        if gate.lab_enabled() or getattr(settings, "PERSONALIZATION_TRACE_INJECTED", False):
             meta["profile_injected"] = profile
             meta["instructions_injected"] = instructions
         return PersonalizationContext(
