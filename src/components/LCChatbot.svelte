@@ -2356,8 +2356,8 @@
   const ACCOUNT_LINKS = {
     log_in: { href: () => accountUrl('login'), key: 'assistant.floating_button_modal.log_in' },
     sign_up: { href: () => accountUrl('register'), key: 'assistant.floating_button_modal.sign_up' },
-    // Straight to the Library Assistant on/off setting on Sefaria's account settings page
-    account_settings: { href: () => `${sefariaBase()}/settings/account#libraryAssistantSetting`, key: 'assistant.floating_button_modal.account_settings' }
+    // Straight to the Library Assistant on/off setting on Sefaria's Library Assistant settings tab
+    account_settings: { href: () => `${sefariaBase()}/settings/library-assistant#libraryAssistantSetting`, key: 'assistant.floating_button_modal.account_settings' }
   };
   let floatingButtonNoteParts = $derived.by(() => {
     const [key, names] = isLoggedIn
