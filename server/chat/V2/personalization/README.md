@@ -15,6 +15,24 @@ the profile-used line, the injected text in trace metadata, `labCompare`) need `
 `PERSONALIZATION_LAB_SEED=true` on a non-production `ENVIRONMENT`. They are refused in production and
 beta, and when `ENVIRONMENT` is unset, whatever the other flags say.
 
+## Known limits at launch
+
+**Instructions skip the guardrail, on purpose.** They are inserted into the system prompt on every
+turn without a guardrail check. A check per turn would add a model call and its latency to every
+personalized answer, and could refuse harmless style preferences. What bounds them instead: the
+300-character cap, `escape_block` (the text can't open or close a tag), and the fixed
+`USER_INSTRUCTIONS_NOTE` after the block. A learner can only steer their own assistant. Planned: run
+the guardrail once when Instructions are saved, and keep a Braintrust set of hostile Instructions as a
+regression baseline.
+
+**Background jobs run on in-process thread pools, as a stopgap.** The Profile job (`runtime.py`) and
+the hidden plain answer (`plain_shadow.py`) use process-wide `ThreadPoolExecutor`s with their own
+queue logic (per-user ordering, de-duplication, a database job lock, quotas, a daily cap). Each
+gunicorn worker and pod has its own pools; queued work is lost on restart or deploy; there are no
+retries, dead-letter or queue-depth metrics beyond the run rows. Lost Profile work is picked up by the
+next reply or the nightly job. Don't build new background work on these pools: they are to be
+replaced by a real queue (this service's own Celery, or a Postgres-backed queue).
+
 ## Environment variables
 
 | Variable | Default | Production sets | What it does |
