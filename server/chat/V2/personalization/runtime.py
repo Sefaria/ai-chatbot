@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -119,6 +120,9 @@ _pool_lock = threading.Lock()
 _user_queues: dict[str, deque[str]] = {}  # users with a drain task queued or running
 # The trace of the newest turn behind each queued (user, trigger): the run's result goes there.
 _trace_ids: dict[tuple[str, str], str] = {}
+# When each queued (user, trigger) was last asked for, on the monotonic clock: the newest reply it
+# covers. The run's timings in its trace are measured from it.
+_queued_at: dict[tuple[str, str], float] = {}
 _idle = threading.Condition()
 _pending = 0
 
@@ -133,25 +137,43 @@ def _get_pool() -> ThreadPoolExecutor:
         return _pool
 
 
-def _run_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
+def _run_job(
+    user_id: str, trigger: str, trace_id: str | None = None, queued_at: float | None = None
+) -> None:
     from . import profile_job
 
     result = None
     span = None
+    started = time.monotonic()
     try:
         span = tracing.start_job_span(tracing.get_logger(), user_id, trigger)
         result = profile_job.run_profile_job(user_id, trigger)
     except Exception:
         logger.warning("Personalization job failed (trigger=%s)", trigger, exc_info=True)
     finally:
-        tracing.end_job_span(span, result)
-        tracing.attach_to_turn(trace_id, result)
+        timing = _timing(queued_at, started, time.monotonic())
+        tracing.end_job_span(span, result, timing)
+        tracing.attach_to_turn(trace_id, result, timing)
         try:
             from django.db import connections
 
             connections.close_all()
         except Exception:
             logger.debug("Could not close database connections", exc_info=True)
+
+
+def _timing(queued_at: float | None, started: float, finished: float) -> dict:
+    """How long the run waited in the queue, ran, and took in all from the reply that queued it
+    (milliseconds; the wait and the total are None when the queue time is unknown)."""
+
+    def ms(seconds: float) -> int:
+        return round(seconds * 1000)
+
+    return {
+        "wait_ms": ms(started - queued_at) if queued_at is not None else None,
+        "run_ms": ms(finished - started),
+        "total_ms": ms(finished - queued_at) if queued_at is not None else None,
+    }
 
 
 def _drain(user_id: str) -> None:
@@ -165,8 +187,9 @@ def _drain(user_id: str) -> None:
                 return
             trigger = queue.popleft()
             trace_id = _trace_ids.pop((user_id, trigger), None)
+            queued_at = _queued_at.pop((user_id, trigger), None)
         try:
-            _run_job(user_id, trigger, trace_id)
+            _run_job(user_id, trigger, trace_id, queued_at)
         finally:
             with _idle:
                 _pending -= 1
@@ -188,6 +211,12 @@ def queue_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
     try:
         with _pool_lock:
             queue = _user_queues.get(user_id)
+            # The timings follow the turn whose trace gets the result: a traced turn moves the stamp
+            # to its reply; an untraced one only sets it when none is there.
+            if trace_id:
+                _queued_at[(user_id, trigger)] = time.monotonic()
+            else:
+                _queued_at.setdefault((user_id, trigger), time.monotonic())
             if queue is not None and trigger in queue:
                 if trace_id:
                     _trace_ids[(user_id, trigger)] = trace_id  # the waiting run covers this turn
@@ -206,6 +235,7 @@ def queue_job(user_id: str, trigger: str, trace_id: str | None = None) -> None:
             with _pool_lock:
                 _user_queues.pop(user_id, None)
                 _trace_ids.pop((user_id, trigger), None)
+                _queued_at.pop((user_id, trigger), None)
             raise
     except Exception:
         with _idle:

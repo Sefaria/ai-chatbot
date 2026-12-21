@@ -359,19 +359,35 @@ def test_a_job_span_carries_the_hashed_user_status_and_cost_and_the_turn_gets_th
     assert span.metadata["trigger"] == "every_message"
     assert span.metadata["user"] == tracing.user_hash("traced-user") != "traced-user"
     assert span.metadata["status"] == "applied" and span.metadata["cost_usd"] == 0.0123
-    assert fake.updates == [
-        {
-            "id": "turn-trace-1",
-            "metadata": {
-                "profile_update": {
-                    "run_id": 7,
-                    "status": "applied",
-                    "reason": None,
-                    "cost_usd": 0.0123,
-                }
-            },
-        }
-    ]
+    [update] = fake.updates
+    assert update["id"] == "turn-trace-1"
+    profile_update = update["metadata"]["profile_update"]
+    timings = {k: profile_update.pop(k) for k in ("wait_ms", "run_ms", "total_ms")}
+    assert profile_update == {"run_id": 7, "status": "applied", "reason": None, "cost_usd": 0.0123}
+    assert all(isinstance(v, int) and v >= 0 for v in timings.values())
+    assert span.metadata["total_ms"] == timings["total_ms"]
+
+
+def test_the_trace_says_how_long_the_update_took_from_the_reply(monkeypatch):
+    import time
+
+    from chat.V2.personalization import tracing
+
+    from .fake_braintrust import FakeLogger
+
+    fake = FakeLogger()
+    monkeypatch.setattr(tracing, "get_logger", lambda: fake)
+
+    def slow(user_id, trigger):
+        time.sleep(0.2)
+        return profile_job.RunResult("applied", None, 8, 0.01)
+
+    monkeypatch.setattr(profile_job, "run_profile_job", slow)
+    runtime.queue_job("timed-user", "every_message", trace_id="turn-trace-2")
+    assert runtime.wait_for_idle()
+    timing = fake.updates[0]["metadata"]["profile_update"]
+    assert timing["run_ms"] >= 150  # slept 200 ms; slack for a timer that wakes early
+    assert timing["total_ms"] >= timing["run_ms"] and timing["total_ms"] >= timing["wait_ms"]
 
 
 def test_an_over_limit_job_is_traced_as_over_limit(monkeypatch):

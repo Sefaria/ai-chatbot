@@ -72,13 +72,14 @@ def run_status(result) -> str:
     return "over_limit" if status == "quota" else status
 
 
-def job_metadata(result) -> dict:
-    """What a job span and the turn's trace keep of a run: ids, codes and cost, no text."""
+def job_metadata(result, timing: dict | None = None) -> dict:
+    """What a job span and the turn's trace keep of a run: ids, codes, cost and timings, no text."""
     return {
         "run_id": getattr(result, "run_id", None),
         "status": run_status(result),
         "reason": getattr(result, "reason", None),
         "cost_usd": getattr(result, "cost_usd", None),
+        **(timing or {}),
     }
 
 
@@ -96,17 +97,17 @@ def start_job_span(parent, user_id: str, trigger: str):
         return None
 
 
-def end_job_span(span, result) -> None:
+def end_job_span(span, result, timing: dict | None = None) -> None:
     if span is None:
         return
     try:
-        span.log(metadata=job_metadata(result))
+        span.log(metadata=job_metadata(result, timing))
         span.end()
     except Exception:
         logger.debug("Could not close the personalization job span", exc_info=True)
 
 
-def attach_to_turn(trace_id: str | None, result) -> None:
+def attach_to_turn(trace_id: str | None, result, timing: dict | None = None) -> None:
     """Add the result of the run a turn triggered to that turn's trace (`profile_update`)."""
     if not trace_id:
         return
@@ -114,7 +115,9 @@ def attach_to_turn(trace_id: str | None, result) -> None:
     if bt_logger is None:
         return
     try:
-        bt_logger.update_span(id=trace_id, metadata={"profile_update": job_metadata(result)})
+        bt_logger.update_span(
+            id=trace_id, metadata={"profile_update": job_metadata(result, timing)}
+        )
     except Exception:
         logger.debug("Could not attach the profile update to the turn trace", exc_info=True)
 
