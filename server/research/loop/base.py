@@ -1,0 +1,86 @@
+"""
+The model loop behind a small interface, so the worker does not depend on one provider.
+
+A loop gives the model a system prompt, a task and some tools, runs until the model stops or
+the caller says so, and reports the tokens of every message as it learns them.
+"""
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class ToolReply:
+    text: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    schema: dict  # JSON Schema of the input
+    run: Callable[[dict], Awaitable[ToolReply]]
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_creation_tokens: int = 0
+    cache_read_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_turns: int
+    max_cost_usd: Decimal
+
+
+@dataclass
+class LoopResult:
+    text: str
+    ended: str  # "end_turn", "stopped", "max_turns", "budget" or "error"
+    usage: Usage = field(default_factory=Usage)
+    cost_usd: float | None = None  # as the provider reports it, when it does
+
+
+ShouldStop = Callable[[], bool]
+# (message id, model, usage). A message may be reported again as its usage grows.
+OnUsage = Callable[[str, str, Usage], Awaitable[None]]
+
+
+class ModelLoop(Protocol):
+    async def run(
+        self,
+        system: str,
+        prompt: str,
+        tools: list[Tool],
+        limits: Limits,
+        should_stop: ShouldStop,
+        on_usage: OnUsage,
+    ) -> LoopResult: ...
+
+
+class Stopped(Exception):
+    """should_stop() said so."""
+
+
+async def unless_stopped(awaitable, should_stop: ShouldStop, interval: float = 0.1):
+    """Await, asking should_stop() meanwhile; cancel and raise Stopped when it says so."""
+    pending = asyncio.ensure_future(awaitable)
+    try:
+        while not pending.done():
+            if should_stop():
+                raise Stopped
+            await asyncio.wait({pending}, timeout=interval)
+        return pending.result()
+    finally:
+        if not pending.done():
+            pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pending

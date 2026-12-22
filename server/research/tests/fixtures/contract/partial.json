@@ -1,0 +1,140 @@
+{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "sessionId": "sess_example",
+  "messageId": "msg_example",
+  "status": "partial",
+  "question": "How do the sources describe the evening Shema?",
+  "clarification": null,
+  "plan": [
+    "When the Mishnah says the evening Shema may be said",
+    "How the Talmud explains the time",
+    "Where the commentators disagree"
+  ],
+  "minutes": [
+    3,
+    8
+  ],
+  "sourcesRead": 1,
+  "startedAt": "2027-01-05T11:58:25+00:00",
+  "elapsedSeconds": 90,
+  "limitSeconds": 480,
+  "stopReason": "time_limit",
+  "events": [
+    {
+      "seq": 1,
+      "type": "search",
+      "args": {
+        "query": "evening Shema time"
+      }
+    },
+    {
+      "seq": 2,
+      "type": "read",
+      "args": {
+        "he": "משנה ברכות א׳:א׳",
+        "ref": "Mishnah Berakhot 1:1"
+      }
+    },
+    {
+      "seq": 3,
+      "type": "links",
+      "args": {
+        "he": "משנה ברכות א׳:א׳",
+        "ref": "Mishnah Berakhot 1:1"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "browse",
+      "args": {
+        "he": "ברכות",
+        "title": "Berakhot"
+      }
+    },
+    {
+      "seq": 5,
+      "type": "check",
+      "args": {}
+    },
+    {
+      "seq": 6,
+      "type": "write",
+      "args": {}
+    }
+  ],
+  "report": {
+    "lang": "en",
+    "stats": {
+      "minutes": 3,
+      "sources": 1
+    },
+    "title": "The time for the evening Shema",
+    "partial": true,
+    "sources": [
+      {
+        "he": "משנה ברכות א׳:א׳",
+        "ref": "Mishnah Berakhot 1:1",
+        "url": "https://www.sefaria.org/Mishnah_Berakhot.1.1",
+        "version": "Torat Emet 357",
+        "language": "he"
+      }
+    ],
+    "findings": [
+      {
+        "items": [
+          {
+            "ref": "Mishnah Berakhot 1:1",
+            "kind": "quote",
+            "text": "מאימתי קורין את שמע בערבין",
+            "translation": "From when may one recite the Shema in the evening?",
+            "translated_by": "assistant"
+          },
+          {
+            "kind": "synthesis",
+            "refs": [
+              "Mishnah Berakhot 1:1"
+            ],
+            "text": "The discussion starts from when the time begins."
+          }
+        ],
+        "heading": "The Mishnah"
+      }
+    ],
+    "not_found": [
+      "A source on this question before the Mishnah."
+    ],
+    "short_answer": [
+      {
+        "kind": "claim",
+        "refs": [
+          "Mishnah Berakhot 1:1"
+        ],
+        "text": "The Mishnah records more than one view of the latest time."
+      }
+    ],
+    "disagreements": [
+      {
+        "topic": "The latest time",
+        "positions": [
+          {
+            "refs": [
+              "Mishnah Berakhot 1:1"
+            ],
+            "text": "Until the end of the first watch.",
+            "holder": "Rabbi Eliezer"
+          },
+          {
+            "refs": [
+              "Mishnah Berakhot 1:1"
+            ],
+            "text": "Until midnight.",
+            "holder": "The Sages"
+          }
+        ]
+      }
+    ],
+    "partial_reason": "limit"
+  },
+  "reportMessageId": "msg_report",
+  "runsLeft": 2
+}

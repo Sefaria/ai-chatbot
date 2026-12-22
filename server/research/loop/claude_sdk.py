@@ -1,0 +1,175 @@
+"""
+The Claude Agent SDK as a ModelLoop.
+
+The model gets the given tools and nothing else: no built-in tools, no settings files, no
+other MCP servers, and an empty folder of its own that is removed with everything the CLI
+wrote there. Chat's tracing is never set up here.
+"""
+
+import asyncio
+import contextlib
+import os
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    ResultMessage,
+    TextBlock,
+    ToolAnnotations,
+    create_sdk_mcp_server,
+    tool,
+)
+from claude_agent_sdk.types import StreamEvent
+
+from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
+
+SERVER = "research"
+# A whole passage must reach the model: the ledger holds what it was shown.
+MAX_RESULT_CHARS = 200_000
+INTERRUPT_SECONDS = 2
+_ENDINGS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget"}
+
+
+def _sdk_tool(spec: Tool):
+    async def handler(args):
+        reply = await spec.run(args)
+        return {"content": [{"type": "text", "text": reply.text}], "is_error": reply.is_error}
+
+    annotations = ToolAnnotations(maxResultSizeChars=MAX_RESULT_CHARS)
+    return tool(spec.name, spec.description, spec.schema, annotations=annotations)(handler)
+
+
+def _usage(data: dict | None, before: Usage | None = None) -> Usage:
+    """An API usage object; a field it leaves out keeps its earlier value."""
+    data, before = data or {}, before or Usage()
+    return Usage(
+        data.get("input_tokens") or before.input_tokens,
+        data.get("output_tokens") or before.output_tokens,
+        data.get("cache_creation_input_tokens") or before.cache_creation_tokens,
+        data.get("cache_read_input_tokens") or before.cache_read_tokens,
+    )
+
+
+class _Open:
+    """The message being streamed: its usage so far, and how much it has written."""
+
+    def __init__(self, message_id: str, model: str, usage: Usage):
+        self.id, self.model, self.usage, self.chars = message_id, model, usage, 0
+
+
+class ClaudeSDKLoop:
+    def __init__(self, model: str, client_cls: type = ClaudeSDKClient):
+        self.model = model
+        self.client_cls = client_cls
+
+    def options(
+        self, system: str, tools: list[Tool], limits: Limits, folder: Path
+    ) -> ClaudeAgentOptions:
+        work, config = folder / "work", folder / "config"
+        work.mkdir()
+        config.mkdir()
+        return ClaudeAgentOptions(
+            model=self.model,
+            system_prompt=system,
+            tools=[],  # no built-in tools
+            allowed_tools=[f"mcp__{SERVER}__{t.name}" for t in tools],
+            mcp_servers={
+                SERVER: create_sdk_mcp_server(SERVER, tools=[_sdk_tool(t) for t in tools])
+            },
+            strict_mcp_config=True,
+            setting_sources=[],
+            permission_mode="dontAsk",
+            cwd=work,
+            max_turns=limits.max_turns,
+            max_budget_usd=float(limits.max_cost_usd),
+            include_partial_messages=True,
+            thinking={"type": "disabled"},
+            # The CLI's own messages can quote the research, so they are dropped.
+            stderr=lambda line: None,
+            env={
+                "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
+                "BRAINTRUST_API_KEY": "",
+                "CLAUDE_CONFIG_DIR": str(config),
+                "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "MAX_MCP_OUTPUT_TOKENS": str(MAX_RESULT_CHARS),
+            },
+        )
+
+    async def run(
+        self,
+        system: str,
+        prompt: str,
+        tools: list[Tool],
+        limits: Limits,
+        should_stop: ShouldStop,
+        on_usage: OnUsage,
+    ) -> LoopResult:
+        result = LoopResult("", "error")
+        streaming: _Open | None = None
+        with tempfile.TemporaryDirectory(prefix="research-") as folder:
+            options = self.options(system, tools, limits, Path(folder))
+            try:
+                async with self.client_cls(options=options) as client:
+                    async for message in self._messages(client, prompt, should_stop):
+                        if isinstance(message, StreamEvent):
+                            streaming = await self._stream(message.event, streaming, on_usage)
+                        elif isinstance(message, AssistantMessage):
+                            if message.message_id and message.usage:
+                                await on_usage(
+                                    message.message_id, message.model, _usage(message.usage)
+                                )
+                            result.text = "".join(
+                                b.text for b in message.content if isinstance(b, TextBlock)
+                            )
+                        elif isinstance(message, ResultMessage):
+                            result.usage = _usage(message.usage)
+                            result.cost_usd = message.total_cost_usd
+                            result.ended = _ENDINGS.get(
+                                message.subtype, "error" if message.is_error else "end_turn"
+                            )
+            except Stopped:
+                result.ended = "stopped"
+            finally:
+                if streaming:
+                    # Cut off mid-message: the API still bills what was written.
+                    written = max(streaming.usage.output_tokens, streaming.chars // 2)
+                    usage = replace(streaming.usage, output_tokens=written)
+                    await on_usage(streaming.id, streaming.model, usage)
+        return result
+
+    async def _messages(self, client, prompt: str, should_stop: ShouldStop):
+        try:
+            await unless_stopped(client.query(prompt), should_stop)
+            messages = client.receive_response().__aiter__()
+            while True:
+                try:
+                    yield await unless_stopped(anext(messages), should_stop)
+                except StopAsyncIteration:
+                    return
+        except Stopped:
+            # Ask the CLI to stop first, or closing it waits for the turn to end.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(client.interrupt(), INTERRUPT_SECONDS)
+            raise
+
+    async def _stream(self, event: dict, streaming: _Open | None, on_usage: OnUsage):
+        kind = event.get("type")
+        if kind == "message_start":
+            message = event.get("message", {})
+            streaming = _Open(message.get("id"), message.get("model"), _usage(message.get("usage")))
+            await on_usage(streaming.id, streaming.model, streaming.usage)
+        elif not streaming:
+            return None
+        elif kind == "content_block_delta":
+            delta = event.get("delta", {})
+            streaming.chars += len(delta.get("text") or delta.get("partial_json") or "")
+        elif kind == "message_delta":
+            streaming.usage = _usage(event.get("usage"), streaming.usage)
+            await on_usage(streaming.id, streaming.model, streaming.usage)
+            return None
+        return streaming

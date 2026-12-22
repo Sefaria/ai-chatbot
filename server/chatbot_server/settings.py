@@ -3,6 +3,7 @@ Django settings for chatbot_server project.
 """
 
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from corsheaders.defaults import default_headers
@@ -57,6 +58,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "chat",
     "mcp_auth",
+    "research",
 ]
 
 MIDDLEWARE = [
@@ -286,6 +288,50 @@ LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 #   "*.cauldron.sefaria.org". Unset means no logged-out visitors at all
 #   (see chat/sefaria_base_url.py)
 # - SEFARIA_AI_TOKEN (for authenticated semantic search requests)
+
+# ============================================================================
+# Deep research (research/)
+# ============================================================================
+# off | staff | all (signed-in users). Staff are the Sefaria user ids listed here.
+DEEP_RESEARCH_MODE = os.environ.get("DEEP_RESEARCH_MODE", "off").strip().lower()
+DEEP_RESEARCH_STAFF_USER_IDS = _read_env_list("DEEP_RESEARCH_STAFF_USER_IDS", "")
+# Limits for one run
+DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "480"))
+DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "40"))
+DEEP_RESEARCH_MAX_COST_USD = Decimal(os.environ.get("DEEP_RESEARCH_MAX_COST_USD", "2"))
+# Limits across runs; a day is a UTC day
+DEEP_RESEARCH_RUNS_PER_USER_PER_DAY = int(
+    os.environ.get("DEEP_RESEARCH_RUNS_PER_USER_PER_DAY", "3")
+)
+DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal(
+    os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "50")
+)
+DEEP_RESEARCH_MAX_ACTIVE_RUNS = int(os.environ.get("DEEP_RESEARCH_MAX_ACTIVE_RUNS", "2"))
+# Shortest expected duration shown with a plan
+DEEP_RESEARCH_MIN_MINUTES = int(os.environ.get("DEEP_RESEARCH_MIN_MINUTES", "3"))
+# purge_research deletes runs older than this; their reports stay in chat history
+RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
+# Research is shown as unavailable when no worker was seen for this long
+DEEP_RESEARCH_WORKER_STALE_SECONDS = int(os.environ.get("DEEP_RESEARCH_WORKER_STALE_SECONDS", "60"))
+# The research worker (manage.py run_research_worker)
+DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", AGENT_MODEL)
+# claude, or scripted (plays RESEARCH_SCRIPT instead of calling a model; debug only)
+RESEARCH_LOOP = os.environ.get("RESEARCH_LOOP", "claude").strip().lower()
+RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
+# Kept back from a run's limits for writing the report
+DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
+    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "90")
+)
+DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(
+    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "0.4")
+)
+DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "60"))
+# A question not answered or a plan not started expires after this long
+DEEP_RESEARCH_PLAN_TTL_HOURS = int(os.environ.get("DEEP_RESEARCH_PLAN_TTL_HOURS", "24"))
+# A claimed run is another worker's to take after this long without a heartbeat
+DEEP_RESEARCH_LEASE_SECONDS = int(os.environ.get("DEEP_RESEARCH_LEASE_SECONDS", "30"))
+# How often the worker looks for work and for a stop
+DEEP_RESEARCH_POLL_SECONDS = float(os.environ.get("DEEP_RESEARCH_POLL_SECONDS", "0.5"))
 
 # Logging configuration
 LOGGING = {

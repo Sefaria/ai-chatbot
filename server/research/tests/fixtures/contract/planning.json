@@ -1,0 +1,22 @@
+{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "sessionId": "sess_example",
+  "messageId": "msg_example",
+  "status": "planning",
+  "question": "How do the sources describe the evening Shema?",
+  "clarification": null,
+  "plan": [],
+  "minutes": [
+    3,
+    8
+  ],
+  "sourcesRead": 0,
+  "startedAt": null,
+  "elapsedSeconds": 0,
+  "limitSeconds": 480,
+  "stopReason": null,
+  "events": [],
+  "report": null,
+  "reportMessageId": null,
+  "runsLeft": 2
+}

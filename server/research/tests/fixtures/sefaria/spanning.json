@@ -1,0 +1,52 @@
+{
+  "ref": "Genesis 1:31-2:2",
+  "heRef": "בראשית א׳:ל״א-ב׳:ב׳",
+  "textDepth": 2,
+  "sections": [
+    "1",
+    "31"
+  ],
+  "toSections": [
+    "2",
+    "2"
+  ],
+  "sectionRef": "Genesis 1-2",
+  "spanningRefs": [
+    "Genesis 1:31",
+    "Genesis 2:1-2"
+  ],
+  "versions": [
+    {
+      "versionTitle": "Miqra according to the Masorah",
+      "language": "he",
+      "actualLanguage": "he",
+      "languageFamilyName": "hebrew",
+      "direction": "rtl",
+      "text": [
+        [
+          "וַיַּ֤רְא אֱלֹהִים֙ אֶת־כׇּל־אֲשֶׁ֣ר עָשָׂ֔ה וְהִנֵּה־ט֖וֹב מְאֹ֑ד וַֽיְהִי־עֶ֥רֶב וַֽיְהִי־בֹ֖קֶר י֥וֹם הַשִּׁשִּֽׁי׃&nbsp;<span class=\"mam-spi-pe\">{פ}</span><br>"
+        ],
+        [
+          "וַיְכֻלּ֛וּ הַשָּׁמַ֥יִם וְהָאָ֖רֶץ וְכׇל־צְבָאָֽם׃",
+          "וַיְכַ֤ל אֱלֹהִים֙ בַּיּ֣וֹם הַשְּׁבִיעִ֔י מְלַאכְתּ֖וֹ אֲשֶׁ֣ר עָשָׂ֑ה וַיִּשְׁבֹּת֙ בַּיּ֣וֹם הַשְּׁבִיעִ֔י מִכׇּל־מְלַאכְתּ֖וֹ אֲשֶׁ֥ר עָשָֽׂה׃"
+        ]
+      ]
+    },
+    {
+      "versionTitle": "Example translation",
+      "language": "en",
+      "actualLanguage": "en",
+      "languageFamilyName": "english",
+      "direction": "ltr",
+      "text": [
+        [
+          "The sixth day ended."
+        ],
+        [
+          "The heaven and the earth were finished.",
+          "On the seventh day the work ceased.<sup class=\"footnote-marker\">a</sup><i class=\"footnote\"><b>a word </b>A note with <i>nested</i> italics.</i>"
+        ]
+      ]
+    }
+  ]
+}

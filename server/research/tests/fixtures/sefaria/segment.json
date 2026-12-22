@@ -1,0 +1,32 @@
+{
+  "ref": "Genesis 1:1",
+  "heRef": "בראשית א׳:א׳",
+  "textDepth": 2,
+  "sections": [
+    "1",
+    "1"
+  ],
+  "toSections": [
+    "1",
+    "1"
+  ],
+  "sectionRef": "Genesis 1",
+  "versions": [
+    {
+      "versionTitle": "Miqra according to the Masorah",
+      "language": "he",
+      "actualLanguage": "he",
+      "languageFamilyName": "hebrew",
+      "direction": "rtl",
+      "text": "<big>בְּ</big>רֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים אֵ֥ת הַשָּׁמַ֖יִם וְאֵ֥ת הָאָֽרֶץ׃"
+    },
+    {
+      "versionTitle": "Example translation",
+      "language": "en",
+      "actualLanguage": "en",
+      "languageFamilyName": "english",
+      "direction": "ltr",
+      "text": "In the beginning<sup class=\"footnote-marker\">a</sup><i class=\"footnote\"><b>a word </b>A note with <i>nested</i> italics.</i> heaven and earth were made. "
+    }
+  ]
+}
