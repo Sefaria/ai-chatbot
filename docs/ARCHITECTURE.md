@@ -220,6 +220,7 @@ Defined in `server/chat/urls.py`.
 | `/api/history/conversations` (and `/<session_id>`) | GET, PATCH, DELETE | Saved conversations; same token requirement as `/api/history` |
 | `/api/admin/reload-prompts` | POST | Prompt cache invalidation; requires header `X-Admin-Token` equal to `ADMIN_API_TOKEN` (403 when missing, wrong or the env var is unset) |
 | `/api/health` | GET | Health endpoint |
+| `/api/v2/research/...` | POST | Deep research (see below); 404 when off or not allowed |
 
 ### Streaming final SSE message payload (shape)
 
@@ -270,6 +271,36 @@ Defined in `server/chat/urls.py`.
   }
 }
 ```
+
+## Deep Research (`server/research/`)
+
+A large question, researched over many steps, with a report whose quotes are checked in code.
+Off by default: `DEEP_RESEARCH_MODE=off|staff|all`, decided on the server from the verified token.
+When a signed-in user opens the panel, the widget sends one capability request, also when the flag is off.
+
+```text
+widget -> /api/v2/research/ (POST, records what the person asked for)
+       <- polls the run every 2 s
+Postgres run table -> worker (manage.py run_research_worker) -> model + read-only library tools
+                   -> report checked against the passages opened -> ChatMessage in history
+```
+
+- A run goes `planning` -> `needs_answer`? -> `plan_ready` -> `queued` -> `running` and ends
+  `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
+- Endpoints: `capability`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
+  run object per status is in `server/research/tests/fixtures/contract/`.
+- The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool
+  calls, dollars, daily runs and runs at once are limited in code.
+- Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
+  passage opened) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
+- History carries `researchRunId` on a run's messages and `researchStatus` on list rows. Deleting
+  a conversation deletes its research; the emptied run row stays for the daily limits.
+  `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report
+  message stays.
+
+**Production needs, beyond the web server:** a separate long-running worker process from the same
+image, with the same database and keys and a writable temporary folder, and a daily
+`purge_research` job. Without a live worker the widget shows research as unavailable.
 
 ## Directory Structure
 

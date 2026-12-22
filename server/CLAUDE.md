@@ -42,6 +42,10 @@ server/
     └── load_test.py             # Concurrent SSE load test script
 ```
 
+`server/research/` is deep research, its own app: API (`views.py`), state changes (`states.py`),
+worker (`worker.py`), agent and report checks (`agent.py`, `report.py`, `quotes.py`, `ledger.py`),
+what chat history needs (`history.py`). See `docs/ARCHITECTURE.md`.
+
 ## Architecture
 
 - **Claude Agent SDK** for tool calling and multi-step reasoning
@@ -60,6 +64,7 @@ server/
 | `/api/history` | GET | Conversation history (`userId` = encrypted token; 403 invalid, 503 secret unset) |
 | `/api/admin/reload-prompts` | POST | Reload prompts (header `X-Admin-Token` = `ADMIN_API_TOKEN`; 403 otherwise) |
 | `/api/health` | GET | Health check |
+| `/api/v2/research/...` | POST | Deep research; 404 when off or not allowed |
 
 ## Commands
 
@@ -67,6 +72,8 @@ server/
 python manage.py runserver 0.0.0.0:8001  # Start server
 python manage.py migrate                  # Run migrations
 pytest                                    # Run tests
+python manage.py run_research_worker      # Deep research worker (one run at a time)
+python manage.py purge_research           # Delete old research runs (run daily)
 ```
 
 ## Environment Variables
@@ -89,6 +96,17 @@ pytest                                    # Run tests
 | `MCP_USER_RESOURCE_URL` | No | Default `<issuer>/mcp/user` |
 | `MCP_ADMIN_RESOURCE_URL` | No | Staff topic-prompt tools; default beside `MCP_USER_RESOURCE_URL` (`.../mcp/admin`) |
 | `SEFARIA_MCP_AUTHORIZE_URL` | No | Sefaria sign-in handoff (default `https://www.sefaria.org/api/mcp/authorize`) |
+
+Deep research (all optional; the full list with defaults is in `.env.example`):
+
+| Variable | Description |
+|----------|-------------|
+| `DEEP_RESEARCH_MODE` | `off` (default), `staff`, or `all` signed-in users |
+| `DEEP_RESEARCH_STAFF_USER_IDS` | Who `staff` means; empty is nobody |
+| `DEEP_RESEARCH_MODEL` | Default `AGENT_MODEL`; must have a price in `model_pricing.json` |
+| `DEEP_RESEARCH_MAX_*`, `DEEP_RESEARCH_*_PER_DAY*` | Limits per run, per user and for the site |
+| `RESEARCH_RETENTION_DAYS` | What `purge_research` keeps (default 90) |
+| `RESEARCH_LOOP`, `RESEARCH_SCRIPT` | `scripted` replays a file instead of a model (debug only) |
 
 ## Load Testing
 
