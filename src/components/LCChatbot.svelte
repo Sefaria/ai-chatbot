@@ -35,6 +35,10 @@
   import TopicAppetizer from './TopicAppetizer.svelte';
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
+  import ResearchChip from './ResearchChip.svelte';
+  import ResearchRun from './ResearchRun.svelte';
+  import { createResearch } from '../lib/researchSession.svelte.js';
+  import { historyStatusKey } from '../lib/research.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
@@ -442,6 +446,79 @@
   // Desktop: the panel's size (docked, it's as tall as the page)
   let desktopPanelStyle = $derived(`width: ${visiblePanelWidth}px;` + (mode === 'docked' ? '' : ` height: ${panelHeight}px;`));
 
+  // Deep research: its own state, so it never counts as chat sending (lib/researchSession.svelte.js)
+  const research = createResearch({
+    api: () => [apiBaseUrl, userId],
+    sefariaBase: () => sefariaBase(),
+    sessionId: () => sessionId,
+    messages: () => messages,
+    update(targetSessionId, change) {
+      const cached = conversationCache[targetSessionId];
+      if (targetSessionId === sessionId) {
+        messages = change(messages);
+        saveMessagesToStorage();
+        if (cached) conversationCache[targetSessionId] = { ...cached, messages };
+        return;
+      }
+      const next = change(cached?.messages ?? getStorage(STORAGE_KEYS.MESSAGES + ':' + targetSessionId, []));
+      setStorage(STORAGE_KEYS.MESSAGES + ':' + targetSessionId, next);
+      if (cached) conversationCache[targetSessionId] = { ...cached, messages: next };
+    },
+    // Restores a question without overwriting what has been typed since
+    setDraft(targetSessionId, text) {
+      if (targetSessionId !== sessionId) conversationDrafts[targetSessionId] = text;
+      else if (!text || !inputText.trim()) inputText = text;
+    },
+    started(targetSessionId, text) {
+      updateSessionActivity(targetSessionId);
+      const now = new Date().toISOString();
+      const conversation = conversationCache[targetSessionId]?.conversation
+        ?? { sessionId: targetSessionId, title: getDefaultConversationTitle(text), createdAt: now, turnCount };
+      conversationCache[targetSessionId] = { conversation, messages: [...messages] };
+      upsertConversationSummary({ ...conversation, lastActivity: now });
+      scrollToBottom();
+    },
+    keepFocus: keepResearchFocus,
+    showReport(targetSessionId) {
+      if (!isOpen) responseReady = true;
+      else if (targetSessionId === sessionId) {
+        scrollToResponseStart({ instant: window.matchMedia('(prefers-reduced-motion: reduce)').matches });
+      }
+    },
+    setStopError(targetSessionId, failed) {
+      if (failed) stopErrors[targetSessionId] = true;
+      else delete stopErrors[targetSessionId];
+    }
+  });
+  let researchComposer = $derived(research.composer());
+
+  // Before the DOM is touched: a new user never sees the previous one's research
+  $effect.pre(() => {
+    const user = userId;
+    untrack(() => research.setUser(user));
+  });
+  $effect(() => {
+    if (isOpen && userId && apiBaseUrl) untrack(() => research.loadCapability());
+  });
+  $effect(() => research.follow());
+  $effect(() => research.destroy);
+
+  // A change of state can remove or disable the focused control: focus then goes to the run's
+  // heading. Focus that was elsewhere stays where it is.
+  async function keepResearchFocus(apply) {
+    const root = panelRef?.getRootNode();
+    const had = !!root?.activeElement;
+    const atEnd = messageListRef
+      && messageListRef.scrollHeight - messageListRef.scrollTop - messageListRef.clientHeight < 40;
+    apply();
+    await tick();
+    const active = root?.activeElement;
+    if (had && (!active || active.disabled)) {
+      [...messageListRef?.querySelectorAll('[data-research-heading]') ?? []].at(-1)?.focus({ preventScroll: true });
+    }
+    if (atEnd && !messageListRef?.querySelector('.lc-response-package:last-child')) scrollToBottom();
+  }
+
   // Initialize on mount
   $effect(() => {
     // Initialize session
@@ -564,6 +641,7 @@
   // Wait for bound text to reach the DOM before measuring typing or restored drafts.
   $effect(() => {
     inputText;
+    researchComposer; // a longer placeholder may need another line
     const element = inputRef;
     let cancelled = false;
     tick().then(() => { if (!cancelled) sizePrompt(element); });
@@ -897,6 +975,7 @@
     // Phones: History covers the chat, and would hide the question and its answer
     if (question && isFullscreen) showHistoryPanel = false;
     if (question && messages.length > 0 && isLoggedIn) handleNewChat();
+    research.setMode(false); // the host's question is an ordinary one
     inputText = question; // handleNewChat clears it
     if (!isOpen) openPanel();
     if (!question) return;
@@ -1225,6 +1304,7 @@
       traceId: null,
       toolCalls: item.toolCalls || null,
       appetizerData: item.appetizerData || null,
+      researchRunId: item.researchRunId,
       locationRef: item.locationRef || (item.role === 'user' ? await pageUrlToLocationRef(item.pageUrl) : null),
       noEntryAnimation: true
     }))));
@@ -1479,6 +1559,7 @@
   async function handleSend({ source = '' } = {}) {
     await loggedOutChatsClaimed;
     const text = inputText.trim();
+    if (!isCurrentSessionSending && !limitReached && research.send(text, interfaceLang)) return;
     const isReadyToSend = text && !isCurrentSessionSending && !limitReached;
     if (!isReadyToSend) return;
     const sendingSessionId = sessionId;
@@ -1984,7 +2065,22 @@
     }
   }
 
+  function researchStatusKey(conversation) {
+    return research.enabled ? historyStatusKey(research.statusOf(conversation)) : null;
+  }
+
+  function researchPlaceholder() {
+    if (researchComposer === 'answer') return 'assistant.research.clarify.placeholder';
+    if (researchComposer === 'plan') return 'assistant.research.plan.composer';
+    if (researchComposer === 'busy') return 'assistant.research.running.composer';
+    return research.enabled && research.modeOn() ? 'assistant.research.placeholder' : 'assistant.input.placeholder';
+  }
+
   function handleKeydown(e) {
+    if (e.key === 'Escape' && research.modeOn() && researchComposer === 'open') {
+      e.stopPropagation();
+      research.setMode(false);
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -2457,6 +2553,7 @@
   class:sheet-moving={sheetOffset > 0 || sheetSettling}
 >
   <span class="sr-only" aria-live="polite">{responseReady ? $_('assistant.header.response_ready_announcement') : ''}</span>
+  {#if research.enabled}<span class="sr-only" role="status" data-testid="la-research-status">{research.announcement}</span>{/if}
   {#if !isOpen}
     {#if !launcherHidden}
       <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} />
@@ -2715,7 +2812,7 @@
                     <Tooltip text={conversation.title}>
                       <span class="history-row-title">{conversation.title}</span>
                     </Tooltip>
-                    <span class="history-row-date">{formatConversationDate(conversation.lastActivity)}</span>
+                    <span class="history-row-date">{#if researchStatusKey(conversation)}{$_(researchStatusKey(conversation))}{' · '}{/if}{formatConversationDate(conversation.lastActivity)}</span>
                   </button>
                   <div class="history-row-menu">
                     <button
@@ -2881,8 +2978,12 @@
           </div>
         {/if}
 
-        {#each visibleMessages as item (item.messageId)}
-          {#if item.role === 'stopped'}
+        {#each visibleMessages.map(research.asShown) as item (item.messageId)}
+          {#if item.role === 'research'}
+            {#if research.enabled}
+              <ResearchRun {item} {research} onSendOrdinary={() => tick().then(() => handleSend())} />
+            {/if}
+          {:else if item.role === 'stopped'}
             {#if item.appetizerData || item.showNotice}
               <div class="message assistant no-entry-animation stopped-message">
                 {#if item.appetizerData}
@@ -2994,7 +3095,7 @@
           <p class="login-prompt-text">{$_('assistant.anon.limit_reached')}</p>
         </div>
       {:else}
-        <footer class="lc-chatbot-input">
+        <footer class="lc-chatbot-input" class:with-research={research.enabled}>
           <textarea
             bind:this={inputRef}
             bind:value={inputText}
@@ -3002,16 +3103,21 @@
             ontouchstart={keyboard.onTouchStart}
             ontouchend={keyboard.onTouchEnd}
             maxlength={effectiveMaxInputChars}
-            placeholder={isCurrentSessionFinalizing ? $_('assistant.input.generating') : (limitReached ? "" : $_('assistant.input.placeholder'))}
+            placeholder={isCurrentSessionFinalizing ? $_('assistant.input.generating') : (limitReached ? "" : $_(researchPlaceholder()))}
             aria-label={$_('assistant.input.aria')}
             enterkeyhint="send"
             rows="1"
-            disabled={isCurrentSessionFinalizing || limitReached}
+            disabled={isCurrentSessionFinalizing || limitReached || researchComposer === 'plan' || researchComposer === 'busy'}
           ></textarea>
-          {#if isCurrentSessionFinalizing}
-            <Tooltip text={isFullscreen ? '' : $_('assistant.stop.tooltip')}>
-              <button type="button" class="stop-btn" onclick={handleStop}
-                disabled={isCurrentSessionStopping} aria-label={$_('assistant.stop.aria')}>
+          {#if research.enabled && !limitReached && (researchComposer === 'open' || researchComposer === 'answer')}
+            <ResearchChip on={research.modeOn()} unavailable={!research.available}
+              fixed={researchComposer === 'answer'} onToggle={research.setMode} />
+          {/if}
+          {#if isCurrentSessionFinalizing || research.canStop}
+            {@const stopLabel = research.canStop ? 'assistant.research.stop' : 'assistant.stop.aria'}
+            <Tooltip text={isFullscreen ? '' : $_(research.canStop ? stopLabel : 'assistant.stop.tooltip')}>
+              <button type="button" class="stop-btn" onclick={() => research.canStop ? research.stop() : handleStop()}
+                disabled={research.canStop ? research.stopping : isCurrentSessionStopping} aria-label={$_(stopLabel)}>
                 <img src={stopIcon} alt="" width="18" height="18" />
               </button>
             </Tooltip>
@@ -3019,7 +3125,7 @@
           <button
             class="send-btn"
             onclick={() => handleSend()}
-            disabled={!inputText.trim() || isCurrentSessionSending || limitReached}
+            disabled={!inputText.trim() || isCurrentSessionSending || limitReached || researchComposer === 'plan'}
             aria-label={$_('assistant.input.send.tooltip')}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -4839,6 +4945,10 @@
     background: transparent;
     border-top: 1px solid var(--lc-border);
   }
+
+  /* With the research chip: text box and button in one row, the chip under them */
+  .lc-chatbot-input.with-research { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .lc-chatbot-input.with-research > :global(:last-child) { grid-column: 2; grid-row: 1; }
 
   .lc-chatbot-input textarea {
     flex: 1;

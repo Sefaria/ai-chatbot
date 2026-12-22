@@ -1,0 +1,125 @@
+<script>
+  import { tick } from 'svelte';
+  import { _ } from '../i18n/index.js';
+  import { parsePlan } from '../lib/research.js';
+  import ResearchIcon from './ResearchIcon.svelte';
+
+  // `onStart(lines)` resolves to an error code, or null. `lines` is undefined when unchanged.
+  let { run, total, onStart, onCancel } = $props();
+  let id = $props.id();
+  let editId = `${id}-edit`;
+  let errorId = `${id}-edit-error`;
+
+  let editing = $state(false);
+  let draft = $state('');
+  let starting = $state(false);
+  let error = $state('');
+  let notice = $state('');
+  let editButton = $state(null);
+
+  const ERRORS = {
+    empty: 'assistant.research.edit.error.empty',
+    long: 'assistant.research.edit.error.long',
+    not_allowed_question: 'assistant.research.edit.error.blocked'
+  };
+
+  function focusEnd(node) {
+    node.focus();
+    node.setSelectionRange(node.value.length, node.value.length);
+  }
+
+  function edit() {
+    draft = run.plan.join('\n');
+    error = '';
+    editing = true;
+  }
+
+  async function discard() {
+    editing = false;
+    error = '';
+    await tick();
+    editButton?.focus();
+  }
+
+  function onKeydown(e) {
+    if (e.key !== 'Escape') return;
+    // Not the panel's Escape
+    e.stopPropagation();
+    discard();
+  }
+
+  // aria-disabled, not disabled: focus stays on the button until the block goes
+  async function start() {
+    if (starting) return;
+    let lines;
+    if (editing) {
+      const parsed = parsePlan(draft);
+      error = parsed.error ?? '';
+      if (error) return;
+      lines = parsed.lines;
+    }
+    starting = true;
+    notice = '';
+    const code = await onStart(lines);
+    starting = false;
+    if (code === 'not_allowed_question') {
+      if (!editing) edit();
+      error = code;
+    } else if (code === 'daily_limit') notice = 'assistant.research.limit.daily';
+    else if (code === 'busy') notice = 'assistant.research.limit.busy';
+    else if (code && code !== 'wrong_state') notice = 'assistant.research.unavailable';
+  }
+</script>
+
+<div class="research-plan">
+  <h3 tabindex="-1" data-research-heading>{$_('assistant.research.plan.title')}</h3>
+  {#if editing}
+    <label class="research-meta" for={editId}>{$_('assistant.research.edit.label')}</label>
+    <textarea id={editId} dir="auto" rows="6" bind:value={draft} onkeydown={onKeydown}
+      aria-invalid={!!error} aria-describedby={error ? errorId : undefined} use:focusEnd></textarea>
+    {#if error}
+      <p id={errorId} class="research-error"><ResearchIcon name="info" />{$_(ERRORS[error])}</p>
+    {/if}
+  {:else}
+    <ol>
+      {#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}
+    </ol>
+    <p class="research-meta">
+      {$_('assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}<br>
+      {$_('assistant.research.plan.left', { values: { left: run.runsLeft, total } })}
+    </p>
+  {/if}
+  {#if notice}
+    <p class="research-note"><ResearchIcon name="info" />{$_(notice, { values: { total } })}</p>
+  {/if}
+  <div class="research-actions">
+    <button type="button" class="research-btn primary" aria-disabled={starting || undefined} onclick={start}>
+      {$_(editing ? 'assistant.research.edit.start' : 'assistant.research.plan.start')}
+    </button>
+    {#if editing}
+      <button type="button" class="research-btn" onclick={discard}>{$_('assistant.research.edit.discard')}</button>
+    {:else}
+      <button type="button" class="research-btn" bind:this={editButton} onclick={edit}>
+        <ResearchIcon name="pencil" />{$_('assistant.research.plan.edit')}
+      </button>
+      <button type="button" class="research-link" onclick={onCancel}>{$_('assistant.research.plan.cancel')}</button>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .research-plan {
+    display: flex; flex-direction: column; gap: var(--spacing-small); padding: var(--spacing-medium);
+    background: var(--surface-page); border: var(--border-width-thin) solid var(--border-default);
+    border-radius: var(--radius-medium);
+  }
+  ol { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: var(--spacing-2xsmall); }
+  textarea {
+    box-sizing: border-box; width: 100%; padding: 10px 14px; resize: vertical;
+    border: var(--border-width-thin) solid var(--border-default); border-radius: var(--lc-radius-sm);
+    background: var(--surface-page); color: var(--text-primary);
+    font-family: var(--lc-font); font-size: var(--lc-font-size); line-height: 1.4;
+  }
+  :global(.mode-fullscreen) textarea { font-size: 16px; }
+  .research-error { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--feedback-error-text); font-size: var(--lc-font-size-sm); }
+</style>

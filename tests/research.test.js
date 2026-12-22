@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
+  parsePlan, clock, refLink, withResearchRuns, historyStatusKey
+} from '../src/lib/research.js';
+
+const contract = (name) => JSON.parse(readFileSync(
+  new URL(`../server/research/tests/fixtures/contract/${name}.json`, import.meta.url), 'utf-8'
+));
+
+test('every contract run object has a view, with the composer the state needs', () => {
+  const expected = {
+    planning: ['planning', 'busy'], needs_answer: ['question', 'answer'], plan_ready: ['plan', 'plan'],
+    queued: ['queued', 'busy'], running: ['running', 'busy'], stopping: ['stopping', 'busy'],
+    done: ['report', 'open'], partial: ['report', 'open'], stopped: ['stopped', 'open'],
+    failed: ['failed', 'open'], cancelled: ['cancelled', 'open'], expired: ['expired', 'open']
+  };
+  for (const [name, [kind, composer]] of Object.entries(expected)) {
+    const view = viewOf(contract(name));
+    assert.deepEqual([name, view.kind, view.composer], [name, kind, composer]);
+  }
+  assert.equal(viewOf(contract('partial')).banner, 'limit');
+  assert.equal(viewOf(contract('stopped')).banner, 'stopped');
+  assert.equal(viewOf(contract('done')).banner, null);
+});
+
+test('new events are added to the ones already seen', () => {
+  const run = contract('running');
+  const next = { ...run, events: [run.events.at(-1), { seq: 5, type: 'check', args: {} }] };
+  const merged = mergeRun(run, next);
+  assert.deepEqual(merged.events.map(e => e.seq), [1, 2, 3, 4, 5]);
+  assert.equal(lastSeq(merged), 5);
+  assert.equal(lastSeq(null), 0);
+});
+
+test('a late answer never takes a run back', () => {
+  const running = contract('running');
+  const stopping = contract('stopping');
+  const stopped = contract('stopped');
+  assert.equal(mergeRun(stopping, running).status, 'stopping');
+  assert.equal(mergeRun(stopped, running).status, 'stopped');
+  assert.equal(mergeRun(running, contract('queued')).status, 'running');
+  assert.equal(mergeRun(contract('needs_answer'), contract('planning')).status, 'planning');
+});
+
+test('steps are worded from their type, with the ref in the interface language', () => {
+  const [search, read] = contract('running').events;
+  assert.deepEqual(stepOf(search), { key: 'assistant.research.step.search', values: { query: 'evening Shema time' }, ref: null });
+  const step = stepOf(read, true);
+  assert.equal(step.key, 'assistant.research.step.read');
+  assert.equal(step.values.ref, 'משנה ברכות א׳:א׳');
+  assert.deepEqual(step.ref, { en: 'Mishnah Berakhot 1:1', he: 'משנה ברכות א׳:א׳', url_ref: 'Mishnah_Berakhot.1.1' });
+  assert.equal(stepOf({ type: 'failed', args: { type: 'read' } }).key, 'assistant.research.step.failed.read');
+  assert.equal(stepOf({ type: 'failed', args: { type: 'other' } }).key, 'assistant.research.step.failed.other');
+  assert.equal(stepOf({ type: 'unheard_of', args: {} }), null);
+});
+
+test('only changes of state are announced', () => {
+  assert.equal(announcementFor(null, 'needs_answer'), 'question');
+  assert.equal(announcementFor('planning', 'plan_ready'), 'plan');
+  assert.equal(announcementFor('queued', 'running'), 'started');
+  assert.equal(announcementFor('running', 'running'), null);
+  assert.equal(announcementFor('running', 'partial'), 'ready');
+  assert.equal(announcementFor('running', 'failed'), 'failed');
+  // Reopened: only that it is still going, and nothing about old results
+  assert.equal(announcementFor(null, 'running', true), 'inProgress');
+  assert.equal(announcementFor(null, 'done', true), null);
+});
+
+test('an edited plan is one step a line, up to 5 lines of 200 characters', () => {
+  assert.deepEqual(parsePlan(' one \n\n two '), { lines: ['one', 'two'] });
+  assert.deepEqual(parsePlan(' \n '), { error: 'empty' });
+  assert.deepEqual(parsePlan('a\nb\nc\nd\ne\nf'), { error: 'long' });
+  assert.deepEqual(parsePlan('x'.repeat(201)), { error: 'long' });
+});
+
+test('elapsed time and ref links', () => {
+  assert.equal(clock(134), '2:14');
+  assert.equal(clock(5), '0:05');
+  const sources = contract('done').report.sources;
+  assert.deepEqual(refLink('Mishnah Berakhot 1:1', sources, 'he'), {
+    href: 'https://www.sefaria.org/Mishnah_Berakhot.1.1', label: 'משנה ברכות א׳:א׳'
+  });
+  assert.deepEqual(refLink('Genesis 1:1', [{ ref: 'Genesis 1:1', url: 'javascript:alert(1)' }], 'en'), {
+    href: 'https://www.sefaria.org/Genesis.1.1', label: 'Genesis 1:1'
+  });
+});
+
+test('a source url is followed only to Sefaria and to the Sefaria the widget is on', () => {
+  const to = (url, base) => refLink('Genesis 1:1', [{ ref: 'Genesis 1:1', url }], 'en', base).href;
+  const fromRef = 'https://www.sefaria.org/Genesis.1.1';
+  for (const url of [
+    'https://example.com/Genesis.1.1', 'https://www.sefaria.org.example.com/Genesis.1.1',
+    'https://www.sefaria.org@example.com/x', 'http://www.sefaria.org/Genesis.1.1', 'not a url'
+  ]) assert.equal(to(url), fromRef, url);
+  for (const url of ['https://www.sefaria.org/Genesis.1.1?lang=he', 'https://www.sefaria.org.il/Genesis.1.1']) {
+    assert.equal(to(url), url);
+  }
+  const staging = 'https://staging.example.org/Genesis.1.1';
+  assert.equal(to(staging, 'https://staging.example.org'), staging);
+});
+
+test('history messages that carry a run get its block, once', () => {
+  const plain = [{ messageId: 'a', role: 'user' }, { messageId: 'b', role: 'assistant' }];
+  assert.equal(withResearchRuns(plain), plain);
+  const history = [
+    { messageId: 'q1', role: 'user', researchRunId: 'r1' },
+    { messageId: 'a1', role: 'assistant', researchRunId: 'r1' },
+    { messageId: 'q2', role: 'user', researchRunId: 'r2' }
+  ];
+  const shown = withResearchRuns(history);
+  assert.deepEqual(shown.map(m => [m.role, m.runId ?? m.messageId]), [['user', 'q1'], ['research', 'r1'], ['user', 'q2'], ['research', 'r2']]);
+  assert.equal(withResearchRuns(shown), shown);
+});
+
+test('history rows say where a research stands', () => {
+  assert.equal(historyStatusKey('running'), 'assistant.research.history.running');
+  assert.equal(historyStatusKey('partial'), 'assistant.research.history.ready');
+  assert.equal(historyStatusKey('stopped'), 'assistant.research.history.stopped');
+  assert.equal(historyStatusKey('cancelled'), null);
+  assert.equal(historyStatusKey('needs_answer'), null);
+  assert.equal(historyStatusKey('plan_ready'), null);
+  assert.equal(historyStatusKey(undefined), null);
+});
+
+test('calls send the user token in the body and report the error code', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, JSON.parse(init.body)]);
+    return url.endsWith('/start')
+      ? new Response(JSON.stringify({ error: 'busy' }), { status: 429 })
+      : new Response(JSON.stringify(contract('running')), { status: 200 });
+  });
+  const api = researchApi('/api', 'token');
+  await api.status('run1', 3);
+  assert.deepEqual(calls[0], ['/api/v2/research/runs/run1', { userId: 'token', after: 3 }]);
+  await assert.rejects(api.start('run1'), { code: 'busy', status: 429 });
+  assert.deepEqual(calls[1][1], { userId: 'token' });
+});
+
+test('polls are slower when hidden, while waiting for the person, and after errors', () => {
+  assert.equal(pollDelay({ status: 'running' }), 2000);
+  assert.equal(pollDelay({ status: 'plan_ready' }), 10000);
+  assert.equal(pollDelay({ status: 'running', hidden: true }), 10000);
+  assert.equal(pollDelay({ status: 'running', errors: 2 }), 8000);
+  assert.equal(pollDelay({ status: 'running', errors: 9 }), 30000);
+});
+
+test('one poller: it stops at an end status', async () => {
+  const seen = [];
+  const answers = [contract('running'), contract('done'), contract('running')];
+  await new Promise(resolve => {
+    pollRun({
+      load: async () => answers.shift(),
+      onRun: run => { seen.push(run.status); if (run.status === 'done') resolve(); return run; },
+      delay: () => 0
+    });
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(seen, ['running', 'done']);
+});
+
+test('one poller: errors are retried, a gone run ends it, and stopping aborts the request', async () => {
+  let calls = 0;
+  const errors = [];
+  await new Promise(resolve => {
+    pollRun({
+      load: async () => {
+        calls += 1;
+        throw Object.assign(new Error('no'), { status: calls === 1 ? 500 : 404 });
+      },
+      onRun: run => run,
+      onError: (error, gone) => { errors.push(gone); if (gone) resolve(); },
+      delay: () => 0
+    });
+  });
+  assert.deepEqual(errors, [false, true]);
+
+  let signal;
+  const stop = pollRun({ load: (s) => { signal = s; return new Promise(() => {}); }, onRun: run => run });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  stop();
+  assert.equal(signal.aborted, true);
+});
+
+test('the saved report is kept behind its block, to show when the run is gone', () => {
+  const report = { messageId: 'a1', role: 'assistant', content: 'As text', researchRunId: 'r1' };
+  const [block] = withResearchRuns([report]);
+  assert.equal(block.saved, report);
+});

@@ -1,0 +1,227 @@
+/**
+ * Deep research: the API calls, the poller, and what a run object means for the view.
+ * The run object is the server's; see server/research/tests/fixtures/contract/.
+ */
+
+const BUSY = ['planning', 'queued', 'running', 'stopping'];
+const ENDED = ['done', 'partial', 'stopped', 'failed', 'cancelled', 'expired'];
+// Statuses that only move forward: a late answer must not take a run back.
+const ORDER = { queued: 1, running: 2, stopping: 3 };
+const SEFARIA_URL = 'https://www.sefaria.org';
+const SEFARIA_ORIGINS = [SEFARIA_URL, 'https://www.sefaria.org.il'];
+const MAX_PLAN_LINES = 5;
+const MAX_PLAN_LINE_CHARS = 200;
+
+export const isEnded = (status) => ENDED.includes(status);
+
+export function researchApi(apiBaseUrl, userId) {
+  async function post(path, body = {}, signal) {
+    const response = await fetch(`${apiBaseUrl}/v2/research/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ...body }),
+      signal
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      const error = new Error(`Research request failed: ${response.status}`);
+      error.status = response.status;
+      error.code = data?.error;
+      throw error;
+    }
+    return data;
+  }
+
+  return {
+    capability: () => post('capability'),
+    create: (body) => post('runs', body),
+    status: (runId, after, signal) => post(`runs/${runId}`, { after }, signal),
+    answer: (runId, body) => post(`runs/${runId}/answer`, body),
+    start: (runId, plan) => post(`runs/${runId}/start`, plan ? { plan } : {}),
+    stop: (runId) => post(`runs/${runId}/stop`),
+    active: (sessionId) => post('active', { sessionId })
+  };
+}
+
+/** How long to wait before asking again. */
+export function pollDelay({ status, errors = 0, hidden = false }) {
+  if (errors) return Math.min(2000 * 2 ** errors, 30_000);
+  // Waiting for the person: only expiry can change it.
+  return hidden || status === 'needs_answer' || status === 'plan_ready' ? 10_000 : 2000;
+}
+
+/**
+ * Ask for one run until it ends. `load(signal)` fetches it; `onRun` returns the run as now known.
+ * `onError(error, gone)`: gone when the server no longer has it for this user.
+ * @returns {() => void} stop, aborting a request in flight
+ */
+export function pollRun({ load, onRun, onError, onEnd, delay = pollDelay }) {
+  const controller = new AbortController();
+  let timer = null;
+  let errors = 0;
+  let status = null;
+
+  async function ask() {
+    try {
+      const run = await load(controller.signal);
+      if (controller.signal.aborted) return;
+      errors = 0;
+      status = onRun(run).status;
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      errors += 1;
+      const gone = error.status === 404;
+      onError?.(error, gone);
+      if (gone) return onEnd?.();
+    }
+    if (isEnded(status)) return onEnd?.();
+    timer = setTimeout(ask, delay({ status, errors, hidden: !!globalThis.document?.hidden }));
+  }
+
+  ask();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
+
+export const lastSeq = (run) => run?.events.at(-1)?.seq ?? 0;
+
+/** The run as now known: `next` carries only the events after those already seen. */
+export function mergeRun(previous, next) {
+  if (!previous || previous.id !== next.id) return next;
+  if (isEnded(previous.status) && !isEnded(next.status)) return previous;
+  if (ORDER[next.status] < ORDER[previous.status]) return previous;
+  const seen = lastSeq(previous);
+  return { ...next, events: [...previous.events, ...next.events.filter((event) => event.seq > seen)] };
+}
+
+const KINDS = {
+  needs_answer: 'question',
+  plan_ready: 'plan',
+  done: 'report',
+  partial: 'report'
+};
+
+/** What to show for a run, and what the text box is for meanwhile. */
+export function viewOf(run) {
+  const { status, report } = run;
+  let composer = 'open';
+  if (BUSY.includes(status)) composer = 'busy';
+  if (status === 'needs_answer') composer = 'answer';
+  if (status === 'plan_ready') composer = 'plan';
+  return {
+    kind: KINDS[status] ?? status,
+    composer,
+    banner: report?.partial ? report.partial_reason : null
+  };
+}
+
+const FAILED_STEPS = ['search', 'read', 'links', 'browse', 'check', 'write'];
+
+/** The i18n key and values that word one event, and the ref it names. Null for unknown events. */
+export function stepOf({ type, args }, hebrew = false) {
+  const step = (name, values = {}, ref = null) => ({ key: `assistant.research.step.${name}`, values, ref });
+  const named = (en, he) => (hebrew && he) || en;
+  switch (type) {
+    case 'search':
+      return step('search', { query: args.query });
+    case 'read':
+    case 'links':
+      return step(type, { ref: named(args.ref, args.he) }, { en: args.ref, he: args.he, url_ref: urlRef(args.ref) });
+    case 'browse':
+      return step('browse', { title: named(args.title, args.he) });
+    case 'check':
+    case 'write':
+      return step(type);
+    case 'failed':
+      return step(`failed.${FAILED_STEPS.includes(args.type) ? args.type : 'other'}`);
+    default:
+      return null;
+  }
+}
+
+const ANNOUNCED = {
+  needs_answer: 'question',
+  plan_ready: 'plan',
+  running: 'started',
+  stopping: 'stopping',
+  stopped: 'stopped',
+  failed: 'failed',
+  done: 'ready',
+  partial: 'ready'
+};
+
+/** Which `announce.*` line a change of status earns. `restored`: seen again, not watched. */
+export function announcementFor(previous, status, restored = false) {
+  if (previous === status) return null;
+  if (restored && previous === null) return status === 'running' ? 'inProgress' : null;
+  return ANNOUNCED[status] ?? null;
+}
+
+/** The edit box: one step a line. */
+export function parsePlan(text) {
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return { error: 'empty' };
+  if (lines.length > MAX_PLAN_LINES || lines.some((line) => line.length > MAX_PLAN_LINE_CHARS)) {
+    return { error: 'long' };
+  }
+  return { lines };
+}
+
+export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+function urlRef(ref) {
+  return ref.trim().replace(/ (?=\d[^ ]*$)/, '.').replace(/ /g, '_').replace(/:/g, '.');
+}
+
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Where a ref of a report leads, and how it reads in the report's language. A source's url is
+ * followed only to Sefaria or to `base`, the Sefaria the widget is on.
+ */
+export function refLink(ref, sources = [], lang = 'en', base = SEFARIA_URL) {
+  const source = sources.find((item) => item.ref === ref);
+  const known = [...SEFARIA_ORIGINS, originOf(base)].includes(originOf(source?.url));
+  const href = known ? source.url : `${SEFARIA_URL}/${urlRef(ref)}`;
+  return { href, label: (lang === 'he' && source?.he) || ref };
+}
+
+export const researchItem = (messageId, sessionId, runId = null) =>
+  ({ messageId: `${messageId}_research`, sessionId, role: 'research', runId });
+
+/**
+ * History messages that carry `researchRunId` get the run's block: in place of the saved report,
+ * or after the question when there is none. Returns `messages` itself when nothing changes.
+ */
+export function withResearchRuns(messages) {
+  const shown = new Set(messages.filter((m) => m.role === 'research').map((m) => m.runId));
+  const reported = new Set(messages.filter((m) => m.role === 'assistant').map((m) => m.researchRunId));
+  let changed = false;
+  const result = messages.flatMap((message) => {
+    const runId = message.researchRunId;
+    if (!runId || shown.has(runId) || (message.role === 'user' && reported.has(runId))) return [message];
+    shown.add(runId);
+    changed = true;
+    const item = researchItem(message.messageId, message.sessionId, runId);
+    // The saved report stays behind the block, for when the run is purged
+    return message.role === 'assistant' ? [{ ...item, saved: message }] : [message, item];
+  });
+  return changed ? result : messages;
+}
+
+// No word for a run that ended with nothing, or that is waiting for the person
+const UNWORDED = ['cancelled', 'expired', 'failed', 'needs_answer', 'plan_ready'];
+
+export function historyStatusKey(status) {
+  if (!status || UNWORDED.includes(status)) return null;
+  const word = !isEnded(status) ? 'running' : status === 'stopped' ? 'stopped' : 'ready';
+  return `assistant.research.history.${word}`;
+}

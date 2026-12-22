@@ -56,11 +56,11 @@ export class AssistantPage {
    * sign-up, so one method covers both. Here: reopen the demo page with
    * ?user-id=<token>.
    */
-  async logIn({ savedHideLauncher } = {}) {
+  async logIn({ savedHideLauncher, token = LOGGED_IN_USER_ID } = {}) {
     // savedHideLauncher: the "Hide Ask button" choice saved to the user's account,
     // which the host passes as the hide-launcher attribute.
     const saved = savedHideLauncher === undefined ? '' : `&hide-launcher=${savedHideLauncher}`;
-    await this.page.goto(`/?user-id=${encodeURIComponent(LOGGED_IN_USER_ID)}${saved}`);
+    await this.page.goto(`/?user-id=${encodeURIComponent(token)}${saved}`);
     await expect(this.host).toHaveCount(1);
   }
 
@@ -385,6 +385,10 @@ export class AssistantPage {
     await this.newChatMenuItem.click();
   }
 
+  async startChatFromHistory() {
+    await this.historyPanel.getByRole('button', { name: t('assistant.history.header.new.aria'), exact: true }).click();
+  }
+
   get tooltip() {
     return this.page.locator('[data-testid="la-tooltip"]');
   }
@@ -401,5 +405,69 @@ export class AssistantPage {
 
   get failedMessages() {
     return this.messageList.locator('.message.failed');
+  }
+
+  // Deep research
+
+  /** The host changes who is signed in without reloading the page; '' is signed out. */
+  async setUserId(userId) {
+    await this.host.evaluate((el, value) => el.setAttribute('user-id', value), userId);
+  }
+
+  get researchChip() {
+    return this.host.getByRole('button', { name: t('assistant.research.mode'), exact: true });
+  }
+
+  /** The run shown in the conversation (the last one). */
+  get research() {
+    return this.host.locator('.research-run').first();
+  }
+
+  get researchHeading() {
+    return this.research.locator('[data-research-heading]').first();
+  }
+
+  heading(key) {
+    return this.research.getByRole('heading', { name: t(`assistant.research.${key}`), exact: true });
+  }
+
+  /** A button or link-like action of the research block or the composer, by its copy. */
+  researchButton(key) {
+    return this.host.getByRole('button', { name: t(`assistant.research.${key}`), exact: true });
+  }
+
+  /** A line of research copy, without values to fill in. */
+  researchText(key) {
+    return this.host.getByText(t(`assistant.research.${key}`), { exact: true });
+  }
+
+  get researchStatus() {
+    return this.host.getByTestId('la-research-status');
+  }
+
+  get researchSteps() {
+    return this.research.getByRole('list').first().getByRole('listitem');
+  }
+
+  get planEditor() {
+    return this.research.getByRole('textbox', { name: t('assistant.research.edit.label') });
+  }
+
+  get report() {
+    return this.host.getByRole('article');
+  }
+
+  get footer() {
+    return this.host.locator('footer');
+  }
+
+  /** Ask a question in research mode. */
+  async askResearch(text) {
+    await this.researchChip.click();
+    await this.send(text);
+  }
+
+  async setInterfaceLanguage(lang) {
+    await this.host.evaluate((el, value) => el.setAttribute('interface-lang', value), lang);
   }
 }
