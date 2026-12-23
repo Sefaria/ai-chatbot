@@ -24,9 +24,9 @@ RUN_ID = UUID("11111111-1111-4111-8111-111111111111")
 STATUSES = ResearchRun.Status.values
 
 PLAN = [
-    "When the Mishnah says the evening Shema may be said",
-    "How the Talmud explains the time",
-    "Where the commentators disagree",
+    "When the evening Shema may be said\n- The Mishnah in Berakhot\n- Who differs on the hour",
+    "How the Talmud explains the time\n- The first sugya\n- Rashi and Tosafot",
+    "Where the commentators disagree\n- The codes\n- Their commentaries",
 ]
 EVENTS = [
     ("search", {"query": "evening Shema time"}),
@@ -100,7 +100,11 @@ def ago(seconds):
     return NOW - timedelta(seconds=seconds)
 
 
-PLANNED = {"plan": PLAN, "title": "The time for the evening Shema"}
+PLANNED = {
+    "plan": PLAN,
+    "plan_report": "a comparison of views\nthe central passages",
+    "title": "The time for the evening Shema",
+}
 STARTED = {**PLANNED, "started_at": ago(95), "sources_read": 1}
 ENDED = {**STARTED, "finished_at": ago(5)}
 # What a run in each status holds, and its events.

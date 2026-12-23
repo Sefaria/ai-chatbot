@@ -9,6 +9,7 @@ wrote there. Chat's tracing is never set up here.
 import asyncio
 import contextlib
 import copy
+import logging
 import os
 import tempfile
 from dataclasses import replace
@@ -28,15 +29,27 @@ from claude_agent_sdk import (
 from claude_agent_sdk.types import StreamEvent
 from django.conf import settings
 
-from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
+from .base import (
+    Limits,
+    LoopResult,
+    OnUsage,
+    Resume,
+    ShouldStop,
+    Stopped,
+    Tool,
+    Usage,
+    unless_stopped,
+)
 from .refusal import ApiResult
+
+logger = logging.getLogger("chat.research")
 
 SERVER = "research"
 # A whole passage must reach the model: the ledger holds what it was shown.
 MAX_RESULT_CHARS = 200_000
 INTERRUPT_SECONDS = 2
-MAX_OUTPUT_TOKENS = 64_000  # of one turn, thinking included: a long report needs the room
-SUMMARY_TOKENS = 8_000  # written when the CLI shortens a full context, about
+MAX_OUTPUT_TOKENS = 128_000  # of one turn, thinking included: a long report needs the room
+SUMMARY_TOKENS = 16_000  # written when the CLI shortens a full context, about
 _ENDINGS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget"}
 
 
@@ -59,6 +72,13 @@ def _usage(data: dict | None, before: Usage | None = None) -> Usage:
         data.get("cache_creation_input_tokens") or before.cache_creation_tokens,
         data.get("cache_read_input_tokens") or before.cache_read_tokens,
     )
+
+
+def _log_refusal(category: str) -> None:
+    """The category only, never text. Asking for its reasoning is a fault in our own prompt,
+    which another model would not mend."""
+    level = logging.ERROR if category == "reasoning_extraction" else logging.WARNING
+    logger.log(level, "research model refused category=%s", category or "unknown")
 
 
 def _shortened(message: SystemMessage) -> Usage | None:
@@ -133,45 +153,65 @@ class ClaudeSDKLoop:
         limits: Limits,
         should_stop: ShouldStop,
         on_usage: OnUsage,
+        resume: Resume | None = None,
     ) -> LoopResult:
         result = ApiResult("", "error")
+        category = ""  # of a refusal, when the stream says it
         streaming: _Open | None = None
         summaries = 0
         with tempfile.TemporaryDirectory(prefix="research-") as folder:
             options = self.options(system, tools, limits, Path(folder))
             try:
                 async with self.client_cls(options=options) as client:
-                    async for message in self._messages(client, prompt, should_stop):
-                        if isinstance(message, StreamEvent):
-                            streaming = await self._stream(message.event, streaming, on_usage)
-                        elif isinstance(message, AssistantMessage):
-                            if message.message_id and message.usage:
-                                await on_usage(
-                                    message.message_id, message.model, _usage(message.usage)
+                    while prompt:
+                        async for message in self._messages(client, prompt, should_stop):
+                            if isinstance(message, StreamEvent):
+                                details = message.event.get("delta", {}).get("stop_details")
+                                category = (details or {}).get("category") or category
+                                streaming = await self._stream(message.event, streaming, on_usage)
+                            elif isinstance(message, AssistantMessage):
+                                if message.message_id and message.usage:
+                                    await on_usage(
+                                        message.message_id, message.model, _usage(message.usage)
+                                    )
+                                result.text = "".join(
+                                    b.text for b in message.content if isinstance(b, TextBlock)
                                 )
-                            result.text = "".join(
-                                b.text for b in message.content if isinstance(b, TextBlock)
-                            )
-                        elif isinstance(message, SystemMessage):
-                            if shortened := _shortened(message):
-                                summaries += 1
-                                await on_usage(f"summary-{summaries}", self.model, shortened)
-                        elif isinstance(message, ResultMessage):
-                            result.usage = _usage(message.usage)
-                            result.cost_usd = message.total_cost_usd
-                            result.api_status = message.api_error_status
-                            result.ended = _ENDINGS.get(
-                                message.subtype, "error" if message.is_error else "end_turn"
-                            )
+                            elif isinstance(message, SystemMessage):
+                                if shortened := _shortened(message):
+                                    summaries += 1
+                                    await on_usage(f"summary-{summaries}", self.model, shortened)
+                            elif isinstance(message, ResultMessage):
+                                result.usage = _usage(message.usage)
+                                # The session's total may be cumulative: never added up
+                                if (cost := message.total_cost_usd) is not None:
+                                    result.cost_usd = max(result.cost_usd or 0, cost)
+                                result.api_status = message.api_error_status
+                                result.ended = _ENDINGS.get(
+                                    message.subtype, "error" if message.is_error else "end_turn"
+                                )
+                                if message.stop_reason == "refusal":
+                                    result.ended = "refused"
+                        # A turn that ends without a tool call ends the CLI's loop
+                        go_on = result.ended == "end_turn" and resume and not should_stop()
+                        if prompt := resume.on_end() if go_on else None:
+                            result.ended = "error"  # until the next result says
             except Stopped:
                 result.ended = "stopped"
             except Exception as exc:
+                if (getattr(exc, "data", None) or {}).get("stop_reason") == "refusal":
+                    result.ended = "refused"
                 # The CLI may end on an error after its result: the status says which.
                 status = getattr(exc, "api_error_status", None) or result.api_status
-                if status is None:
-                    raise
-                result.api_status, result.ended = status, "error"
+                if result.ended != "refused":
+                    if status is None:
+                        raise
+                    result.api_status, result.ended = status, "error"
             finally:
+                if result.ended == "refused":
+                    _log_refusal(category)
+                    if category == "reasoning_extraction":
+                        result.ended = "error"  # no other model is tried
                 if streaming:
                     # Cut off mid-message: the API still bills what was written.
                     written = max(streaming.usage.output_tokens, streaming.chars // 2)

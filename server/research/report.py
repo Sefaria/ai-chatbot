@@ -25,9 +25,9 @@ logger = logging.getLogger("chat.research")
 MAX_TITLE_CHARS = 200
 MAX_TEXT_CHARS = 4000
 MAX_REF_CHARS = 500
-MAX_REFS = 20
-MAX_ITEMS = 40
-MAX_SECTIONS = 20
+MAX_REFS = 60
+MAX_ITEMS = 120
+MAX_SECTIONS = 60
 ASSISTANT = "assistant"
 # Of a Hebrew quote's words: a Hebrew "translation" holding this many is a copy, not a translation
 COPIED_SHARE = 0.6

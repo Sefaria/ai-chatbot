@@ -313,7 +313,21 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - A report with problems gets one repair: the model sends only the corrected items, by id, with
   `correct_report`, and the whole report is checked again. If time or money runs out meanwhile,
   the first report stands without what failed. Research stops early enough to leave
-  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150) for this.
+  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (900) and `_USD` (3) for this. A report of the wrong
+  shape may be sent three times.
+- The limits are a safety net a normal run should not reach: 5400 s, 600 tool calls and $12 a
+  run, $90 a day for the site, 2 runs at once. The time shown with a plan and behind the progress
+  bar is the usual one, `DEEP_RESEARCH_USUAL_MINUTES` (10,40), capped by the limit. The model is
+  told none of these numbers.
+- A plan is 3 to 7 steps (8 after editing), each one string: a title, then a "- " line for each
+  question under it. `plan_report` (`planReport`) says what the report will contain. The planner
+  may first take 4 quick looks into the library, which write no step and take no tool call.
+- Before its report the model calls `review` (no tool call is counted): the answer says what was
+  opened for each line of the plan, what was opened and is in no note, and which works the
+  searches found and nothing was opened from. The first report sent without one is kept and sent
+  back once. A turn that ends without a report is answered with "go on", at most twice.
+- The planner thinks at `medium`; research at `DEEP_RESEARCH_EFFORT` (`high`). A turn may write
+  128,000 tokens.
 - The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool
   calls, dollars, daily runs and runs at once are limited in code.
 - The library is behind a small interface (`backends/base.py`: find, browse, read, links,
@@ -330,14 +344,18 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   among them, is the default. A run takes the choice when it is created, for its plan, and again
   when it is started (`ResearchRun.model`); it does not go back to a model refused while planning.
   The worker refuses to start while a listed model has no price. An Opus whose first call the API
-  refuses (400, 403, 404) gives way to Sonnet, once; the run and the report's stats say so.
+  refuses (400, 403, 404) gives way to Sonnet, once. A model that refuses a task
+  (`stop_reason: refusal`) gives way to the other of the two, once, with a new task message that
+  holds the notes and the passages opened; refused again, the run ends with what the notes hold.
+  The run and the report's stats say which model led. The models the CLI falls back to by itself
+  are priced in `model_pricing.json`.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all
   on by default): `pageindex` (the backend's word search, under either backend), `semantic`,
   `topics` and `dictionaries`; one of the first two stays on. It is copied to the run
   (`search_sources`) when the run is started; empty means all. Reading, browsing, links and
   resolving always come from the backend, so the worker needs it in every case.
   - `find` asks the enabled searches at once and merges them by reciprocal rank (k = 60), one
-    line per ref, at most 15. Beside another, the word search has 8 s. Search by meaning
+    line per ref, at most 30 (25 asked of the word search, 15 of search by meaning). Beside another, the word search has 8 s. Search by meaning
     (`/api/knn-search`) has 14 s a try, and one second try after a timeout, 502, 503 or 504 when
     the run has time for it; the other's results are held meanwhile. One that is slow or fails is
     named in the answer and the other stands, and the event says why (`searches[].failed`:
@@ -348,6 +366,9 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
     to staff, and to all who may research where `DEEP_RESEARCH_SHOW_CHECKS=true` (previews).
   - `topic` and `dictionary` (`search.py`) exist only when switched on, and the prompt names
     them only then. Their answers are leads: only a passage that was read can be cited.
+- `read` gives up to 52,000 characters of a passage. `links` counts the commentaries by work,
+  lets them take turns in what it lists, and takes a `work` to list one. `resolve` offers close
+  names when there is no such ref.
 - While there is no address, or the service does not answer or refuses the token, the worker
   logs why, takes no run that needs the library and does not count as available, so research
   shows as unavailable. A stopped run is still ended.
@@ -363,6 +384,7 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   a conversation deletes its research; the emptied run row stays for the daily limits.
   `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report
   message stays.
+- A later turn of the conversation is given the report, up to 40,000 characters.
 
 ### Record of runs (`research/record.py`)
 

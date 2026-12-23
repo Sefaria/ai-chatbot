@@ -97,7 +97,10 @@ def test_the_commentaries_take_turns_and_are_counted(guide):
     assert sorted(first) == sorted(WORKS)
     assert found.commentaries == WORKS
     text = render(found)
-    assert "Commentaries here: Abarbanel (30), Crescas (4), Efodi (3), Shem Tov (2), Narboni (1)." in text
+    assert (
+        "Commentaries here: Abarbanel (30), Crescas (4), Efodi (3), Shem Tov (2), Narboni (1)."
+        in text
+    )
 
 
 @pytest.mark.parametrize("work", ["Shem Tov", "Shem Tov on Guide", "shem tov on guide"])
@@ -195,7 +198,7 @@ def test_suggestions_that_do_not_come_are_left_out(sefaria_tools):
 
 CLAIM = {"kind": "claim", "text": "The verse says so.", "refs": ["Genesis 1:1"]}
 REPORT = {"title": "T", "short_answer": [CLAIM], "findings": [{"heading": "H", "items": [CLAIM]}]}
-LOOK = {"lines": [{"plan_line": 1, "established": "x", "open": ""}], "objections": []}
+LOOK = {"lines": [{"plan_line": 1, "established": "x", "open": ""}], "not_looked_for": []}
 PLAN = ["What he says\n- where?\n- why?", "Who disputes it\n- who?\n- how?"]
 
 
@@ -206,7 +209,7 @@ def test_the_report_waits_for_one_review():
     first = call(agent, "submit_report", **REPORT)
     second = call(agent, "submit_report", **REPORT)
 
-    assert first.is_error and "review" in first.text
+    assert first.is_error and "Your report is kept" in first.text
     assert not second.is_error
     assert [t for t, _ in events(agent)].count("check") == 1
 
@@ -246,10 +249,11 @@ def test_the_review_counts_what_was_opened_for_each_line():
 
     reply = call(agent, "review", **LOOK)
 
-    assert "1. What he says: 2 passages opened, links looked up 1 time.\n" in reply.text
-    assert "2. Who disputes it: 0 passages opened, links looked up 0 times.\n" in reply.text
+    assert reply.text.startswith("Opened for each line of the plan:\n")
+    assert "1. What he says: 2 passages, links looked up 1 time.\n" in reply.text
+    assert "2. Who disputes it: 0 passages, links looked up 0 times.\n" in reply.text
     assert "Opened with no plan_line: 1." in reply.text
-    assert reply.text.endswith("Then call submit_report.")
+    assert reply.text.endswith("When you judge the question covered, call submit_report.")
     assert (agent.run.tool_calls, len(events(agent))) == before
 
 
@@ -271,7 +275,9 @@ def test_a_review_of_the_wrong_shape_still_counts():
     agent = agent_for(plan=PLAN)
 
     assert not call(agent, "review", lines="all", objections=None).is_error
-    assert not call(agent, "submit_report", **{**REPORT, "short_answer": [], "findings": []}).is_error
+    assert not call(
+        agent, "submit_report", **{**REPORT, "short_answer": [], "findings": []}
+    ).is_error
 
 
 def test_the_research_is_given_the_report_that_was_approved_and_the_steps_points():
@@ -279,9 +285,9 @@ def test_the_research_is_given_the_report_that_was_approved_and_the_steps_points
 
     task = agent._task()
 
-    assert "1. What he says\n   - where?\n   - why?\n2. Who disputes it" in task
-    assert "The report should contain:\n- a comparison\n- what was not found" in task
-    assert "report should contain" not in agent_for(plan=PLAN)._task()
+    assert "<approved_plan>\n1. What he says\n   - where?\n   - why?\n2. Who disputes it" in task
+    assert "would contain:\n- a comparison\n- what was not found\n</report_outline>" in task
+    assert "report_outline" not in agent_for(plan=PLAN)._task()
 
 
 # --- Effort, time and output ---
@@ -291,8 +297,14 @@ def test_the_defaults_for_depth():
     from chatbot_server import model_defaults, settings
 
     assert model_defaults.RESEARCH_EFFORT == "high"
-    assert settings.DEEP_RESEARCH_REPORT_RESERVE_SECONDS == 300
-    assert settings.DEEP_RESEARCH_PLAN_SECONDS == 90
+    assert settings.DEEP_RESEARCH_MAX_SECONDS == 5400
+    assert settings.DEEP_RESEARCH_MAX_TOOL_CALLS == 600
+    assert settings.DEEP_RESEARCH_MAX_COST_USD == 12
+    assert settings.DEEP_RESEARCH_REPORT_RESERVE_SECONDS == 900
+    assert settings.DEEP_RESEARCH_REPORT_RESERVE_USD == 3
+    assert settings.DEEP_RESEARCH_PLAN_SECONDS == 150
+    assert settings.DEEP_RESEARCH_USUAL_MINUTES == (10, 40)
+    assert settings.DEEP_RESEARCH_SITE_COST_PER_DAY_USD == 90
 
 
 @pytest.mark.parametrize("asked, used", [("", "high"), ("medium", "medium")])
@@ -303,7 +315,7 @@ def test_each_loop_has_its_effort_and_room_to_write(tmp_path, settings, asked, u
     options = ClaudeSDKLoop("claude-sonnet-5-6").options("S.", [], limits, tmp_path)
 
     assert options.effort == used
-    assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000"
+    assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "128000"
 
 
 # --- The prompts ---
@@ -316,16 +328,19 @@ def said(language="en") -> str:
 @pytest.mark.parametrize(
     "rule",
     [
-        "Depth is what the person asked for",
-        "Work in five stages",
-        "call review",
-        "Second round",
+        "The person asked for deep research",
+        "There is ample room",
+        "where the research starts, not its edge",
+        "a message without a tool call ends the work",
+        "come at the question from several sides",
         "Hidden or radical meaning",
         "Questions about a book or a thinker are in scope",
-        "Efodi on Guide for the Perplexed, Part 2 25",
+        "Ramban on Exodus 20",
+        "Do not set yourself a word, page or item target",
         "No finding is a quote alone",
         'an item of kind "synthesis"',
         "No closing sentence that repeats",
+        "Unseemly is not forbidden",
     ],
 )
 def test_the_research_is_told_to_go_deep(rule):
@@ -333,11 +348,10 @@ def test_the_research_is_told_to_go_deep(rule):
 
 
 def test_nothing_tells_it_to_stop_early():
-    text = said()
+    text = said() + PROMPT.read_text(encoding="utf-8")
 
-    for old in ("3 to 10 tool calls", "Stop when the plan is covered", "sums up or says why"):
+    for old in ("You have at most", "{max_tool_calls}", "50 to 100", "Stop when", "five stages"):
         assert old not in text
-    assert "{max_tool_calls}" in PROMPT.read_text(encoding="utf-8")
 
 
 def test_the_hebrew_style_is_that_of_a_study_book():
@@ -346,7 +360,7 @@ def test_the_hebrew_style_is_that_of_a_study_book():
 
 def test_no_prompt_holds_the_question_it_is_tested_on():
     for text in (PROMPT.read_text(encoding="utf-8"), PLAN_PROMPT.read_text(encoding="utf-8")):
-        for words in ("radical thought", "מחשבה הרדיקלית", "מתודולוגי", "Maimonides"):
+        for words in ("radical thought", "מחשבה הרדיקלית", "מתודולוגי", "Guide for the Perplexed"):
             assert words not in text
 
 
@@ -368,9 +382,9 @@ def plan(*steps, backend=None, **fields):
     seen = []
     loop_run = loop.run
 
-    async def watched(system, prompt, tools, limits, should_stop, on_usage):
+    async def watched(system, prompt, tools, limits, *rest):
         seen.append((system, tools, limits))
-        return await loop_run(system, prompt, tools, limits, should_stop, on_usage)
+        return await loop_run(system, prompt, tools, limits, *rest)
 
     loop.run = watched
     result = async_to_sync(make_plan)(run, loop, Budget(run), lambda: False, backend)
@@ -451,7 +465,7 @@ def test_the_planner_looks_into_the_library_without_touching_the_run(sefaria_too
     assert result.lines
     assert [t.name for t in tools] == ["look_contents", "look_topic", "look_find", "submit_plan"]
     assert (limits.max_turns, limits.effort) == (6, "medium")
-    assert "up to 4 quick looks" in system and "{max_looks}" not in system
+    assert "a few quick looks" in system and "{" not in system
     assert "Contents of Jewish Thought" in replies[0].text and len(replies[0].text) <= 3000
     assert "Topic: Prophecy" in replies[1].text
     assert replies[4].text == "No more looks. Call submit_plan now."

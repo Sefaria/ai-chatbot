@@ -26,11 +26,11 @@ def test_defaults():
 
     assert base.DEEP_RESEARCH_MODE == "off"
     assert base.DEEP_RESEARCH_STAFF_USER_IDS == []
-    assert base.DEEP_RESEARCH_MAX_SECONDS == 1800
-    assert base.DEEP_RESEARCH_MAX_TOOL_CALLS == 150
-    assert base.DEEP_RESEARCH_MAX_COST_USD == 10
+    assert base.DEEP_RESEARCH_MAX_SECONDS == 5400
+    assert base.DEEP_RESEARCH_MAX_TOOL_CALLS == 600
+    assert base.DEEP_RESEARCH_MAX_COST_USD == 12
     assert base.DEEP_RESEARCH_RUNS_PER_USER_PER_DAY == 10
-    assert base.DEEP_RESEARCH_SITE_COST_PER_DAY_USD == 50
+    assert base.DEEP_RESEARCH_SITE_COST_PER_DAY_USD == 90
     assert base.DEEP_RESEARCH_MAX_ACTIVE_RUNS == 2
 
 

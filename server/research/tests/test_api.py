@@ -312,9 +312,9 @@ def test_two_requests_cannot_both_take_the_last_place(research_on, limit):
         ("runs/RUN/answer", {"text": "x" * 4001}),
         ("runs/RUN/start", {"plan": []}),
         ("runs/RUN/start", {"plan": "one line"}),
-        ("runs/RUN/start", {"plan": ["a"] * 6}),
+        ("runs/RUN/start", {"plan": ["a"] * 9}),
         ("runs/RUN/start", {"plan": ["a", " "]}),
-        ("runs/RUN/start", {"plan": ["x" * 201]}),
+        ("runs/RUN/start", {"plan": ["x" * 761]}),
     ],
 )
 def test_malformed_body(path, body):
@@ -448,12 +448,12 @@ def test_logs_hold_no_text(caplog):
     assert "private question" not in caplog.text
 
 
-def test_the_minutes_shown_follow_the_time_setting(settings):
-    settings.DEEP_RESEARCH_MAX_SECONDS = 720
+def test_the_minutes_shown_are_the_usual_ones_within_the_limit(settings):
+    settings.DEEP_RESEARCH_MAX_SECONDS = 240
     settings.DEEP_RESEARCH_MAX_TOOL_CALLS = 60
 
-    assert post("capability").json()["minutes"] == [3, 12]
+    assert post("capability").json()["minutes"] == [3, 4]
     run = create().json()
-    assert run["minutes"] == [3, 12]
+    assert run["minutes"] == [3, 4]
     row = ResearchRun.objects.get(pk=run["id"])
-    assert (row.limit_seconds, row.limit_tool_calls) == (720, 60)
+    assert (row.limit_seconds, row.limit_tool_calls) == (240, 60)

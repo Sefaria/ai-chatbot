@@ -180,7 +180,7 @@ def test_a_book_holds_both_searches(sefaria_tools):
 
     reply = call(agent, "find", query="q", book="Berakhot")
 
-    assert words.calls == [("q", "Berakhot", 10)]
+    assert words.calls == [("q", "Berakhot", 25)]
     assert sefaria_tools.asked("semantic_search")[0][1]["filters"] == {"index_title": "Berakhot"}
     assert "does not cover every book" in reply.text
 
@@ -245,6 +245,7 @@ def test_only_the_research_tools_may_run_beside_each_other():
 
     assert [name for name, read_only in tools.items() if not read_only] == [
         "note",
+        "review",
         "submit_report",
         "correct_report",
     ]

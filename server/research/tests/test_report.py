@@ -260,7 +260,7 @@ def test_html_from_the_model_is_dropped(ledger):
         data([{"kind": "claim", "text": "x", "refs": [1]}]),
         data([claim("x" * 5000)]),
         data([{**claim(), "url": "https://example.org"}]),
-        data([claim()] * 100),
+        data([claim()] * 121),
         data(not_found=[{"text": "x"}]),
         data(disagreements=[{"topic": "T", "positions": [{"holder": "A"}]}]),
     ],

@@ -19,6 +19,7 @@ from .models import ResearchPreference
 
 logger = logging.getLogger("chat.research")
 
+OPUS_MODEL = "claude-opus-5-6"
 # What the API answers to a model this organization may not use (data retention: a 400)
 _REFUSALS = (400, 403, 404)
 
@@ -32,6 +33,11 @@ def problem() -> str:
         if compute_cost(model, 0, 0) is None:  # it would cost nothing against the limits
             return f"{model} has no price in model_pricing.json"
     return ""
+
+
+def other(model: str) -> str:
+    """What takes over from a model that refuses."""
+    return FALLBACK_MODEL if "opus" in model else OPUS_MODEL
 
 
 def preference(owner_ids: list[str]) -> str:
@@ -76,16 +82,18 @@ def told(run) -> dict:
 
 
 class FallbackLoop:
-    """A loop whose model is replaced by `second`'s when the API refuses its first call."""
+    """A loop that gives way to `second`, once: when the model refuses the task, and, with
+    `on_status`, when the API refuses the model's first call."""
 
-    def __init__(self, first: ModelLoop, second: ModelLoop, on_fallback):
+    def __init__(self, first: ModelLoop, second: ModelLoop, on_fallback, on_status: bool = True):
         self.first, self.second, self.on_fallback = first, second, on_fallback
+        self.on_status = on_status
 
     @property
     def model(self) -> str:
         return self.first.model
 
-    async def run(self, system, prompt, tools, limits, should_stop, on_usage):
+    async def run(self, system, prompt, tools, limits, should_stop, on_usage, resume=None):
         answered = False
 
         async def usage(message_id: str, model: str, used: Usage) -> None:
@@ -93,11 +101,16 @@ class FallbackLoop:
             answered = answered or used != Usage()
             await on_usage(message_id, model, used)
 
-        args = (system, prompt, tools, limits, should_stop, usage)
-        result = await self.first.run(*args)
-        # A refusal after the model has worked is something else: that work is kept.
-        if answered or getattr(result, "api_status", None) not in _REFUSALS:
+        rest = (tools, limits, should_stop, usage, resume)
+        result = await self.first.run(system, prompt, *rest)
+        status = getattr(result, "api_status", None)
+        if result.ended == "refused" and resume and resume.again and not should_stop():
+            # A new task, never the refused conversation again
+            prompt = await resume.again()
+        # A status after the model has worked is something else: that work is kept.
+        elif self.on_status and not answered and status in _REFUSALS:
+            logger.warning("research model refused status=%s, falling back", status)
+        else:
             return result
-        logger.warning("research model refused status=%s, falling back", result.api_status)
         await self.on_fallback()
-        return await self.second.run(*args)
+        return await self.second.run(system, prompt, *rest)

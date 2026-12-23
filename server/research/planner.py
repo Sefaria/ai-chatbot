@@ -20,7 +20,7 @@ from chat.V2.pricing import compute_cost, init_cost_accumulator, reset_cost_accu
 
 from .backends.base import SearchBackend, render
 from .budget import Budget, UnknownModel
-from .loop.base import Limits, ModelLoop, ShouldStop, Tool, ToolReply
+from .loop.base import Limits, ModelLoop, Resume, ShouldStop, Tool, ToolReply
 from .models import ResearchRun
 from .search import SefariaTools, render_topic
 from .serializers import MAX_RUN_TITLE_CHARS
@@ -98,7 +98,7 @@ def _schema(may_ask: bool) -> dict:
             "type": "string",
             "maxLength": MAX_RUN_TITLE_CHARS,
             "description": "Send with a plan: a name for the research in the question's "
-            "language, at most 60 characters, with no punctuation at the end.",
+            "language, about 60 characters, with no punctuation at the end.",
         },
         "plan": {
             "type": "array",
@@ -112,14 +112,15 @@ def _schema(may_ask: bool) -> dict:
                     "title": {
                         "type": "string",
                         "maxLength": MAX_TITLE_CHARS,
-                        "description": "What this step finds out.",
+                        "description": "What this step finds out. Aim for 60 characters.",
                     },
                     "points": {
                         "type": "array",
                         "minItems": MIN_POINTS,
                         "maxItems": MAX_POINTS,
                         "items": {"type": "string", "maxLength": MAX_POINT_CHARS},
-                        "description": "Questions or tasks that name the works to read.",
+                        "description": "Questions or tasks that name the works to read. "
+                        "Aim for 110 characters each.",
                     },
                 },
             },
@@ -129,7 +130,8 @@ def _schema(may_ask: bool) -> dict:
             "minItems": MIN_PHRASES,
             "maxItems": MAX_PHRASES,
             "items": {"type": "string", "maxLength": MAX_PHRASE_CHARS},
-            "description": "Send with a plan: what the finished report will contain.",
+            "description": "Send with a plan: what the finished report will contain, in "
+            "short phrases.",
         },
     }
     if may_ask:
@@ -254,7 +256,7 @@ class _Looks:
         return [
             tool(
                 "look_contents",
-                "What a category or a book of the library holds.",
+                "What a category or a book of the library holds: names and refs, not text.",
                 "path",
                 "A category, a title or a place in a book. Empty lists the top categories.",
                 self._contents,
@@ -268,7 +270,7 @@ class _Looks:
             ),
             tool(
                 "look_find",
-                "Places in the library that hold a few words.",
+                "Places in the library that hold a few words, each with a snippet.",
                 "query",
                 "A few words a passage would hold.",
                 self._find,
@@ -300,11 +302,13 @@ class _Looks:
 
 
 def _task(run: ResearchRun) -> str:
-    parts = [f"Question:\n{run.question}"]
+    parts = [f"<question>\n{run.question}\n</question>"]
     if run.clarification:
-        parts.append(f"You asked: {run.clarification}")
         answer = run.answer or "(they skipped the question)"
-        parts.append(f"Their answer: {answer}\nDo not ask again. Submit the plan.")
+        parts.append(
+            f"You asked: {run.clarification}\nTheir answer: {answer}\n"
+            "Do not ask again. Submit the plan."
+        )
     return "\n\n".join(parts)
 
 
@@ -330,7 +334,15 @@ async def make_plan(
 
     looks = _Looks(backend, run) if backend else None
     tools = looks.tools() if looks else []
-    tools.append(Tool("submit_plan", "Hand in the question or the plan.", _schema(may_ask), submit))
+    said = (
+        "Hand in the plan, or the one question you must ask before you can plan. Calling it "
+        "ends your work."
+    )
+    tools.append(Tool("submit_plan", said, _schema(may_ask), submit))
+
+    async def again() -> str:
+        return _task(run)
+
     try:
         result = await loop.run(
             PROMPT.read_text(encoding="utf-8").replace("{max_looks}", str(MAX_LOOKS)),
@@ -339,6 +351,7 @@ async def make_plan(
             Limits(MAX_TURNS, budget.remaining, PLAN_EFFORT),
             lambda: bool(accepted) or should_stop(),
             budget.on_usage,
+            Resume(again=again),
         )
     finally:
         if looks:

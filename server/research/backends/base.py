@@ -34,6 +34,7 @@ _COMMENTATORS = (
     "Siftei Kohen on ",
 )
 MAX_ENTRIES = 100
+NOTHING_IN_WORDS = "Nothing found in these words. Other words or spellings may find it."
 
 
 class NotFound(Exception):
@@ -115,7 +116,7 @@ class Links(list):
 
 
 def _short_work(work: str) -> str:
-    """"Efodi on Guide for the Perplexed" as "Efodi"."""
+    """ "Efodi on Guide for the Perplexed" as "Efodi"."""
     return work.split(" on ")[0]
 
 
@@ -200,11 +201,12 @@ def _passage_lines(passage: Passage) -> list[str]:
         lines.append(f"Version: {title} [{version.language}, {version.direction}]")
         lines += [f"[{s.ref or passage.ref}] {s.text}" for s in version.segments if s.text]
     if passage.cut:
-        shown = len(passage.versions[0].segments)
-        of = f" of {passage.total_segments}" if passage.total_segments else ""
+        segments = passage.versions[0].segments
+        total = passage.total_segments
+        shown = f"{len(segments)}" + (f" of {total}" if total else "")
         lines.append(
-            f"This passage is cut: only the first {shown}{of} segments are shown. "
-            "Read a narrower ref to see the rest."
+            f"This passage is cut: it is shown up to {segments[-1].ref or passage.ref}, {shown} "
+            "segments. To see the rest, read the refs after that one."
         )
     return lines
 
@@ -235,5 +237,7 @@ def render(result: Passage | Listing | list[Hit] | list[Link]) -> str:
             f"{r.ref}: {r.snippet}" if isinstance(r, Hit) else f"{r.ref} [{r.category}]"
             for r in result
         ]
-    head = _counts(result.commentaries) if isinstance(result, Links) else []
-    return "\n".join([DATA_NOTICE, *head, *(lines or ["Nothing found."])])
+    head, nothing = [], NOTHING_IN_WORDS
+    if isinstance(result, Links):
+        head, nothing = _counts(result.commentaries), "Nothing found."
+    return "\n".join([DATA_NOTICE, *head, *(lines or [nothing])])

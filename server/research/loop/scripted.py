@@ -4,7 +4,8 @@ whole feature locally with RESEARCH_LOOP=scripted.
 
 The script is {"plan": [step, ...], "research": [step, ...]}. A step has any of:
 "tool" and "input", "text", "sleep" (seconds), "usage" (token counts), "model", and, from
-Python only, "call" (an async function). "api_error" ends the run as a refused API call does.
+Python only, "call" (an async function). "end_turn" is a turn that ends without a tool call.
+"api_error" ends the run as a refused API call does.
 """
 
 import asyncio
@@ -13,7 +14,17 @@ import json
 import uuid
 from pathlib import Path
 
-from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
+from .base import (
+    Limits,
+    LoopResult,
+    OnUsage,
+    Resume,
+    ShouldStop,
+    Stopped,
+    Tool,
+    Usage,
+    unless_stopped,
+)
 from .refusal import ApiResult
 
 DEFAULT_USAGE = {"input_tokens": 100, "output_tokens": 50}
@@ -25,6 +36,7 @@ class ScriptedLoop:
         self.model = model
         self.prompts: list[tuple[str, str]] = []  # (system, prompt) of each run
         self.replies: list = []  # (tool name, ToolReply) of each call
+        self.continued: list[str] = []  # what it was told after ending a turn
 
     @classmethod
     def from_file(cls, path: str, model: str) -> "ScriptedLoop":
@@ -44,6 +56,7 @@ class ScriptedLoop:
         limits: Limits,
         should_stop: ShouldStop,
         on_usage: OnUsage,
+        resume: Resume | None = None,
     ) -> LoopResult:
         self.prompts.append((system, prompt))
         by_name = {t.name: t for t in tools}
@@ -55,6 +68,11 @@ class ScriptedLoop:
                     return LoopResult(text, "max_turns")
                 if should_stop():
                     raise Stopped
+                if "end_turn" in step:
+                    if not (told := resume.on_end() if resume else None):
+                        break
+                    self.continued.append(told)
+                    continue
                 if "api_error" in step:
                     return ApiResult(text, "error", api_status=step["api_error"])
                 usage = Usage(**step.get("usage", DEFAULT_USAGE))
