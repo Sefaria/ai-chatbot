@@ -346,12 +346,12 @@ export function createResearch(host) {
       host.setDraft(run.sessionId, run.question);
     },
 
-    /** Take a refused question out of the conversation, to ask it as ordinary chat or `again`. */
+    /** Take a refused question out of the conversation and return it, to be asked as ordinary chat or `again`. */
     withdraw(item, again = false) {
       const question = host.messages().find((m) => m.messageId === item.questionId)?.content;
       setMode(again);
       host.update(host.sessionId(), dropRefused);
-      if (question) host.setDraft(host.sessionId(), question);
+      return question;
     },
 
     /** The status a history row should word: what was seen here, else what the server says. */

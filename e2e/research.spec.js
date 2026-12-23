@@ -320,8 +320,12 @@ test('a busy service can be tried again as research', async ({ page, context }) 
   await assistant.askResearch(QUESTION);
   await expect(assistant.researchText('limit.busy')).toBeVisible();
 
+  // What was typed since is neither sent nor lost
+  await assistant.input.fill('Another thought');
   delete server.errors.create;
   await assistant.researchButton('again').click();
+  await expect(assistant.input).toHaveValue('Another thought');
+  expect(server.bodies('create').map((body) => body.text)).toEqual([QUESTION, QUESTION]);
   await expect(assistant.heading('plan.title')).toBeVisible();
   await expect(assistant.userMessages).toHaveCount(1);
   await expect(assistant.answers).toHaveCount(0);
@@ -572,6 +576,22 @@ test('the report keeps its place, jumps between its sections, and lets the chat 
   await expect(assistant.input).toBeEnabled();
   await assistant.readReport();
   expect(await scroller.evaluate((el) => el.scrollTop)).toBeCloseTo(place, -1);
+});
+
+test('Escape closes the report wherever focus is in the panel, and on phones history comes first', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  server.now('done');
+  await assistant.readReport();
+  await assistant.report.getByRole('heading', { level: 3 }).click();
+  await assistant.reportBack.focus();
+  await page.keyboard.press('Escape');
+  await expect(assistant.report).toHaveCount(0);
+  await expect(assistant.panel).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await assistant.readReport();
+  await assistant.openHistory();
+  await expect(assistant.reportBack).toHaveCount(0);
 });
 
 test('a source without a category is listed all the same', async ({ page, context }) => {

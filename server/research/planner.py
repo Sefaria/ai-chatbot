@@ -101,6 +101,14 @@ def _schema(may_ask: bool) -> dict:
     return {"type": "object", "properties": properties, "required": ["language"]}
 
 
+def _title(value) -> str:
+    """The title as sent, tidied. Never a reason to refuse a sound plan."""
+    title = " ".join(value.split()) if isinstance(value, str) else ""
+    if len(title) > MAX_RUN_TITLE_CHARS:
+        title = title[: MAX_RUN_TITLE_CHARS + 1].rsplit(" ", 1)[0][:MAX_RUN_TITLE_CHARS]
+    return title.rstrip(_TITLE_END)
+
+
 def _parse(data: dict, may_ask: bool) -> Plan | str:
     """The plan or the question; else what is wrong with the submission.
 
@@ -113,13 +121,9 @@ def _parse(data: dict, may_ask: bool) -> Plan | str:
     if lines:
         if problem := _plan_problem(lines):
             return problem
-        title = data.get("title") or ""
-        if not isinstance(title, str):
-            return "The title is not text."
-        title = " ".join(title.split()).rstrip(_TITLE_END)
-        if len(title) > MAX_RUN_TITLE_CHARS:
-            return f"The title is {len(title)} characters; the most is {MAX_RUN_TITLE_CHARS}."
-        return Plan(lines=[x.strip() for x in lines], language=language, title=title)
+        return Plan(
+            lines=[x.strip() for x in lines], language=language, title=_title(data.get("title"))
+        )
     if not question:
         return "You sent neither a plan nor a question."
     if not may_ask:

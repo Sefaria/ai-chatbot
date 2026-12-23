@@ -10,8 +10,8 @@
   const SHOWN_SOURCES = 3;
   const QUEUED_SLOW_MS = 120_000;
 
-  // One research in the conversation, in whatever state it is. `item` is its row in the chat.
-  // `onSend` sends what is in the text box.
+  // One research in the conversation, in whatever state it is. `item` is its row in the chat;
+  // `onSend(text)` asks a question as if it had been typed.
   let { item, research, onSend } = $props();
   let id = $props.id();
 
@@ -107,11 +107,11 @@
     <p>{$_(REFUSED[item.error] ?? 'assistant.research.unavailable', { values: { total: research.total } })}</p>
     <div class="research-actions">
       {#if item.error === 'busy'}
-        <button type="button" class="research-btn primary" onclick={() => { research.withdraw(item, true); onSend(); }}>
+        <button type="button" class="research-btn primary" onclick={() => onSend(research.withdraw(item, true))}>
           {$_('assistant.research.again')}
         </button>
       {/if}
-      <button type="button" class="research-btn" class:primary={item.error !== 'busy'} onclick={() => { research.withdraw(item); onSend(); }}>
+      <button type="button" class="research-btn" class:primary={item.error !== 'busy'} onclick={() => onSend(research.withdraw(item))}>
         {$_('assistant.research.limit.ordinary')}
       </button>
     </div>

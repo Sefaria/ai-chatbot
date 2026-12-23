@@ -48,8 +48,6 @@ def test_a_plan_is_taken_although_a_question_is_filled_in_too(fields):
         ({"language": "en", "plan": LINES[:2], "question": ECHO}, "has 2 lines"),
         ({"language": "en", "question": "x" * 401}, "question is 401 characters"),
         ({"language": "en", "question": 4}, "question is not text"),
-        ({"language": "en", "plan": LINES, "title": "x" * 81}, "title is 81 characters"),
-        ({"language": "en", "plan": LINES, "title": 4}, "title is not text"),
     ],
 )
 def test_a_refusal_names_the_problem(data, said):
@@ -68,6 +66,9 @@ def test_a_refusal_names_the_problem(data, said):
         ({"title": "x" * 80}, "x" * 80),
         ({}, ""),
         ({"title": " "}, ""),
+        ({"title": 4}, ""),
+        ({"title": "x" * 81}, "x" * 80),
+        ({"title": "evening " * 11}, ("evening " * 10).strip()),
     ],
 )
 def test_the_title_is_taken_and_a_plan_without_one_is_too(extra, title):

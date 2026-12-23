@@ -9,7 +9,7 @@
   // The report, over the whole chat. Everything from the model is rendered as text.
   // `banner`: why the report is partial, or null. `date`: set when seen again, not watched.
   // `at`: where the reader was, given back through `onScroll`.
-  let { report, banner = null, limitMinutes = 0, date = null, base = undefined, at = 0, onScroll, onClose } = $props();
+  let { report, banner = null, limitMinutes = 0, date = null, base = undefined, at = 0, onScroll } = $props();
 
   let lang = $derived(report.lang === 'he' ? 'he' : 'en');
   let titleId = $props.id();
@@ -63,12 +63,6 @@
     current = (atEnd ? parts : passed).at(-1)?.[0] ?? parts[0][0];
   }
 
-  function onKeydown(e) {
-    if (e.key !== 'Escape') return;
-    e.stopPropagation();
-    onClose();
-  }
-
   onMount(() => {
     scroller.scrollTop = at;
     scroller.querySelector('[data-research-heading]').focus({ preventScroll: true });
@@ -105,8 +99,7 @@
   {/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="reader" role="region" aria-labelledby={titleId} onkeydown={onKeydown}>
+<div class="reader" role="region" aria-labelledby={titleId}>
   <nav {lang} dir={lang === 'he' ? 'rtl' : 'ltr'} aria-label={word('report.nav')}>
     {#each parts as [name, key] (name)}
       <button type="button" aria-current={current === name ? 'true' : undefined} onclick={() => goTo(name)}>{word(key)}</button>

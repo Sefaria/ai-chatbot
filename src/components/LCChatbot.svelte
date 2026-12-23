@@ -494,6 +494,24 @@
   });
   let researchComposer = $derived(research.composer());
   let openReport = $derived(showSettings ? null : research.reading);
+  // Phones: history covers the chat, and the report with it
+  let reportShown = $derived(openReport && !(isFullscreen && showHistoryPanel));
+
+  /** Ask `question` as if typed; what is in the text box meanwhile stays there. */
+  async function sendQuestion(question) {
+    if (!question) return;
+    const draft = inputText;
+    inputText = question;
+    handleSend();
+    await loggedOutChatsClaimed; // handleSend takes the text after this
+    if (draft.trim() && draft !== question) inputText = draft;
+  }
+
+  function onPanelKeydown(e) {
+    if (e.key !== 'Escape' || !reportShown) return;
+    if (e.target.closest('.chat-history-panel, .menu-container, .feedback-modal-overlay')) return;
+    closeReport();
+  }
 
   /** Back to the chat, where it was, with focus on the button that opened the report. */
   async function closeReport() {
@@ -902,7 +920,7 @@
       // and screen readers move off the page it covers
       sheetOpener = document.activeElement;
       setTimeout(() => {
-        panelRef?.focus({ preventScroll: true });
+        (panelRef?.querySelector('.reader [data-research-heading]') ?? panelRef)?.focus({ preventScroll: true });
       }, 100);
       return;
     }
@@ -2575,6 +2593,7 @@
     <div
       bind:this={panelRef}
       class="lc-chatbot-panel"
+      onkeydown={onPanelKeydown}
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
       class:sheet-lifted={sheetOffset > 0 || sheetSettling}
@@ -2617,7 +2636,7 @@
       >
         {#if isFullscreen}<span class="sheet-grabber" aria-hidden="true"></span>{/if}
         <div class="header-left">
-          {#if openReport}
+          {#if reportShown}
             <button type="button" class="report-back" onclick={closeReport}>
               <ResearchIcon name="back" size={18} />{$_('assistant.research.report.back')}
             </button>
@@ -3000,7 +3019,7 @@
         {#each visibleMessages.map(research.asShown) as item (item.messageId)}
           {#if item.role === 'research'}
             {#if research.enabled}
-              <ResearchRun {item} {research} onSend={() => tick().then(() => handleSend())} />
+              <ResearchRun {item} {research} onSend={sendQuestion} />
             {/if}
           {:else if item.role === 'stopped'}
             {#if item.appetizerData || item.showNotice}
@@ -3165,7 +3184,7 @@
         {#key openReport.run.id}
           <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
-            at={research.place(openReport.run.id)} onScroll={(top) => research.setPlace(openReport?.run.id, top)} onClose={closeReport} />
+            at={research.place(openReport.run.id)} onScroll={(top) => research.setPlace(openReport?.run.id, top)} />
         {/key}
       {/if}
       {/if}
