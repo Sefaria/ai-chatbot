@@ -8,12 +8,12 @@
 PREVIEW_PR=398
 
 web() {
-    exec gunicorn chatbot_server.wsgi:application --bind 0.0.0.0:8080 --worker-class gthread --threads 4
+    exec gunicorn chatbot_server.wsgi:application --bind 0.0.0.0:8080 --worker-class gthread --threads 4 "$@"
 }
 
 # Coolify names the branch of a preview pull/<number>/head, sometimes in quotes.
 branch=$(printf %s "$COOLIFY_BRANCH" | tr -d "\"'")
-[ "$branch" = "pull/$PREVIEW_PR/head" ] || web
+[ "$branch" = "pull/$PREVIEW_PR/head" ] || web "$@"
 
 export DEEP_RESEARCH_MODE="${DEEP_RESEARCH_MODE:-all}"
 
@@ -48,7 +48,7 @@ worker() {
 }
 
 echo "research worker: on, for the preview of pull request $PREVIEW_PR, mode $DEEP_RESEARCH_MODE"
-web &
+web "$@" &
 web_pid=$!
 worker &
 worker_pid=$!

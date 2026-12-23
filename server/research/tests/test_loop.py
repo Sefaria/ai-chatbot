@@ -175,14 +175,18 @@ def test_a_whole_passage_reaches_the_model():
     assert make.call_args.kwargs["annotations"].maxResultSizeChars == 200_000
 
 
-def test_a_stop_in_mid_message_still_charges_what_was_written():
+THINKING = event("content_block_delta", delta={"type": "thinking_delta", "thinking": "x" * 400})
+
+
+@pytest.mark.parametrize("written", [DELTA, THINKING])
+def test_a_stop_in_mid_message_still_charges_what_was_written(written):
     asked = []
 
     def should_stop():
         asked.append(1)
         return len(asked) > 5
 
-    client = FakeClient([START, DELTA], hang=True)
+    client = FakeClient([START, written], hang=True)
     result, seen = run_loop(client, should_stop)
 
     assert result.ended == "stopped" and client.interrupted

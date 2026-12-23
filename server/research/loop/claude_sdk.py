@@ -169,7 +169,8 @@ class ClaudeSDKLoop:
             return None
         elif kind == "content_block_delta":
             delta = event.get("delta", {})
-            streaming.chars += len(delta.get("text") or delta.get("partial_json") or "")
+            parts = ("text", "thinking", "partial_json")
+            streaming.chars += sum(len(delta.get(part) or "") for part in parts)
         elif kind == "message_delta":
             streaming.usage = _usage(event.get("usage"), streaming.usage)
             await on_usage(streaming.id, streaming.model, streaming.usage)

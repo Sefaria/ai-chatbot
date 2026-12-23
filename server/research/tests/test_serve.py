@@ -30,7 +30,9 @@ def serve(tmp_path):
 
     def start(**env):
         env |= {"PATH": f"{tmp_path}:{os.environ['PATH']}", "CALLS": str(calls)}
-        process = subprocess.Popen(["sh", "scripts/serve.sh"], cwd=SERVER, env=env)
+        process = subprocess.Popen(
+            ["sh", "scripts/serve.sh", "--timeout", "120"], cwd=SERVER, env=env
+        )
         started.append(process)
         return process, calls
 
@@ -62,6 +64,7 @@ def test_only_the_web_server_anywhere_else(serve, env):
     process.terminate()
     process.wait(timeout=5)
 
+    assert "--threads 4 --timeout 120\n" in calls.read_text()
     assert "python" not in calls.read_text()
     assert f"mode={env.get('DEEP_RESEARCH_MODE', '')}\n" in calls.read_text()
 
@@ -76,6 +79,7 @@ def test_the_named_preview_also_runs_the_worker_and_stops_both(serve, branch):
     process.wait(timeout=5)
 
     lines = calls.read_text().splitlines()
+    assert any(line.endswith("--threads 4 --timeout 120") for line in lines)
     assert "python manage.py migrate research --noinput" in lines
     assert "mode=all" in lines and "mode=" not in lines
     assert {"gunicorn stopped", "python stopped"} <= set(lines)
