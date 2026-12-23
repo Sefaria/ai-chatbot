@@ -15,7 +15,8 @@ import os
 
 import httpx
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Q, Value
+from django.db.models.functions import Greatest
 
 from chat.models import ChatMessage
 
@@ -221,6 +222,15 @@ def _batches(events: list[dict]):
     yield batch
 
 
+def _take_back_if_deleted(run: ResearchRun, sent: list[dict]) -> None:
+    """A conversation deleted while its spans were on their way may already have been taken
+    back, by another worker: they are then to be taken back again, every one that was sent."""
+    seq = max(event["metadata"].get("seq", 0) for event in sent)
+    ResearchRun.objects.filter(pk=run.pk, question="").update(
+        trace=DELETE, trace_seq=Greatest("trace_seq", Value(seq))
+    )
+
+
 def sweep() -> None:
     """Send what has ended and is not sent. A failure is logged and tried again next time."""
     if not on():
@@ -260,7 +270,11 @@ def sweep() -> None:
                     still = ResearchRun.objects.filter(pk=run.pk, trace=run.trace)
                     if not still.exists():
                         break
-                    post(f"project_logs/{project}/insert", {"events": batch})
+                    try:
+                        post(f"project_logs/{project}/insert", {"events": batch})
+                    finally:  # one that failed may have arrived all the same
+                        if run.trace != DELETE:
+                            _take_back_if_deleted(run, events)
             except Exception as exc:
                 # The type and status only: an answer may repeat what was sent.
                 status = getattr(getattr(exc, "response", None), "status_code", "")

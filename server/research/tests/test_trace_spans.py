@@ -185,6 +185,49 @@ def test_a_delete_during_a_send_stops_it_and_takes_all_back(recording, monkeypat
     assert {e["id"] for e in events[:2]} <= {e["id"] for e in events if "_object_delete" in e}
 
 
+def overtaken(braintrust, monkeypatch, before=lambda: None, lost=False):
+    """While the first insert is on its way: `before`, and another worker's whole sweep. It
+    lands after theirs; `lost`, its answer never arrives."""
+    first = [True]
+
+    def answer(request):
+        if not (request.url.path.endswith("/insert") and first):
+            return braintrust(request)
+        first.clear()
+        before()
+        record.sweep()
+        response = braintrust(request)
+        if lost:
+            raise httpx.ReadTimeout("late", request=request)
+        return response
+
+    monkeypatch.setattr(record, "TRANSPORT", httpx.MockTransport(answer))
+    record.sweep()
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["answered", "answer lost"])
+def test_spans_that_land_after_another_worker_took_the_run_back_do_not_stay(
+    recording, braintrust, monkeypatch, lost
+):
+    run = finished()
+
+    overtaken(braintrust, monkeypatch, lambda: discard_session(run.session_id), lost)
+    record.sweep()
+
+    assert not spans(braintrust)
+    assert (reload(run).trace, reload(run).trace_seq) == ("", 0)
+
+
+def test_a_record_that_another_worker_also_sent_is_kept(recording, braintrust, monkeypatch):
+    run = finished()
+
+    overtaken(braintrust, monkeypatch)
+    record.sweep()
+
+    assert str(run.id) in spans(braintrust) and not deletes(braintrust)
+    assert reload(run).trace == "sent" and ResearchTrace.objects.exists()
+
+
 def test_the_purge_keeps_a_run_whose_spans_wait_to_be_taken_back(recording, braintrust):
     run = researched()
     discard_session(run.session_id)
