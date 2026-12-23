@@ -21,6 +21,11 @@ export class ResearchMapView {
     return this.root.getByRole('heading', { level: 3 });
   }
 
+  /** Map and List, found by place so that any language will do. */
+  get switchButtons() {
+    return this.root.locator('.switch button');
+  }
+
   button(key) {
     return this.root.getByRole('button', { name: t(`assistant.research.map.${key}`), exact: true });
   }

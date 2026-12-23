@@ -234,9 +234,31 @@ test('Enter while an answer is still being wrapped up leaves the microphone list
   await expect(assistant.input).toHaveValue('and why');
 });
 
-// Another machine's fallback font can be wider than this one's (CI's is): each letter is spaced
-// out by about 15% of its width, and nothing may wrap, be cut or lose its room
-const WIDER = '* { letter-spacing: 0.09em !important; }';
+// A machine's fallback font can be much wider than the design system's own (CI's is, by about
+// 15%). Each text is spaced out to a set width, so that every machine is asked for the same: its
+// width in Roboto, or Heebo for Hebrew, plus 15%. The widths are in ems at font weights 500, 600
+// and 700, measured in Chromium with the Google Fonts files of those two families
+const OWN_WIDTH = {
+  'Deep research': [6.43, 6.45, 6.47], 'Research map': [6.4, 6.42, 6.43], Map: [1.97, 1.98, 1.98], List: [1.63, 1.65, 1.65],
+  'מחקר מעמיק': [5.43, 5.53, 5.62], 'מפת המחקר': [5.13, 5.2, 5.27], 'מפה': [1.88, 1.91, 1.94], 'רשימה': [2.85, 2.92, 2.98]
+};
+
+/** Space the letters of one text out to its set width; a font already wider is left as it is. */
+const widen = (locator) => locator.evaluate((el, widths) => {
+  const text = el.textContent.trim();
+  const style = getComputedStyle(el);
+  const own = widths[text]?.[['500', '600', '700'].indexOf(style.fontWeight)];
+  if (!own) throw new Error(`No reference width for "${text}" at weight ${style.fontWeight}`);
+  el.style.letterSpacing = '0px';
+  const probe = document.createElement('span');
+  probe.style.cssText = `position: absolute; white-space: nowrap; font: ${style.font}; letter-spacing: 0`;
+  probe.textContent = text;
+  el.getRootNode().append(probe);
+  const short = own * parseFloat(style.fontSize) * 1.15 - probe.getBoundingClientRect().width;
+  probe.remove();
+  // Chromium spaces after every letter, the last one too
+  el.style.letterSpacing = `${Math.max(0, short) / text.length}px`;
+}, OWN_WIDTH);
 
 for (const lang of ['en', 'he']) {
   for (const [width, panel, phone] of [[1280, 300, false], [320, 320, true]]) {
@@ -244,14 +266,12 @@ for (const lang of ['en', 'he']) {
       await page.setViewportSize({ width, height: 800 });
       const { server, assistant, map } = await setUp(page, context);
       await assistant.setInterfaceLanguage(lang);
-      await assistant.host.evaluate((host, css) => {
-        host.shadowRoot.appendChild(document.createElement('style')).textContent = css;
-      }, WIDER);
       const chip = assistant.host.locator('.research-chip');
       const mic = assistant.host.locator('.dictation-btn');
       const send = assistant.host.locator('.send-btn');
       for (const on of [false, true]) {
         if (on) await chip.click();
+        await widen(chip.locator('span'));
         const label = await chip.locator('span').evaluate((el) => ({
           // The chip's line height is "normal": one line is under two of its font's size
           lines: Math.round(el.getBoundingClientRect().height / (parseFloat(getComputedStyle(el).fontSize) * 1.4)),
@@ -276,6 +296,8 @@ for (const lang of ['en', 'he']) {
       await assistant.host.locator('footer textarea').fill('May one earn a living from Torah study?');
       await send.click();
       await map.cardLine.click();
+      // The switch's words take the name's room, so they are as wide as it
+      for (const text of [map.title, map.switchButtons.first(), map.switchButtons.last()]) await widen(text);
       expect(await map.titleFit()).toEqual({ lines: 1, cut: false });
       expect(await map.overflow()).toBeLessThanOrEqual(0);
       await expect(map.root.locator('header button').last()).toBeInViewport({ ratio: 1 });
