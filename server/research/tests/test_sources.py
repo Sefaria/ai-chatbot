@@ -133,7 +133,8 @@ async def _hang():
     ids=["slow", "no key", "404", "another shape", "error"],
 )
 def test_search_by_meaning_failing_leaves_the_word_search(sefaria_tools, monkeypatch, failure):
-    monkeypatch.setattr(search, "SEARCH_SECONDS", 0.05)
+    monkeypatch.setattr(search, "MEANING_SECONDS", 0.05)
+    monkeypatch.setattr(search, "RETRY_PAUSE", 0)
     sefaria_tools.meaning = failure
     agent = agent_for(Words([Hit("Genesis 1:1", "In the beginning")]))
 

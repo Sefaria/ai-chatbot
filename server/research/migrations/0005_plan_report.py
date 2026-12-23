@@ -11,7 +11,7 @@ def keep_database_default(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("research", "0003_search_sources")]
+    dependencies = [("research", "0004_round3")]
 
     operations = [
         migrations.AddField(

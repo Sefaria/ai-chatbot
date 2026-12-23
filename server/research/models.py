@@ -50,8 +50,13 @@ class ResearchRun(models.Model):
     plan = models.JSONField(default=list)
     # What the report will contain, as the plan says it: one phrase a line
     plan_report = models.TextField(blank=True, default="")
+    # The plan as the planner gave it: `plan` is what was started, which the person may edit
+    plan_proposed = models.JSONField(default=list, blank=True)
     # A short name for the research, from the planner; "" when it gave none
     title = models.CharField(max_length=100, blank=True, default="")
+    # The lead model (lead.py): chosen when the run was created, "" on an older run
+    model = models.CharField(max_length=60, blank=True, default="")
+    model_fallback_from = models.CharField(max_length=60, blank=True, default="")
     # What it searches with (sources.py), as the person had chosen when it was started;
     # empty until then, and on an older run, which means all. ("sources" is the passages it read.)
     search_sources = models.JSONField(default=list, blank=True)
@@ -69,6 +74,13 @@ class ResearchRun(models.Model):
     tool_calls = models.PositiveIntegerField(default=0)
     sources_read = models.PositiveIntegerField(default=0)
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    usage = models.JSONField(default=dict, blank=True)  # tokens, by kind
+
+    # For analysis (record.py): what each check of the report changed, the server's commit,
+    # and whether the run is to be sent
+    checks = models.JSONField(default=list, blank=True)
+    app_version = models.CharField(max_length=60, blank=True, default="")
+    trace = models.CharField(max_length=10, blank=True, default="")
 
     # Worker lease
     lease_owner = models.CharField(max_length=100, blank=True, default="")
@@ -155,6 +167,7 @@ class ResearchPreference(models.Model):
 
     user_id = models.CharField(max_length=100, unique=True)  # as on ResearchRun
     sources = models.JSONField(default=list)
+    model = models.CharField(max_length=60, blank=True, default="")  # "": none chosen
     updated_at = models.DateTimeField(auto_now=True)
 
 
@@ -163,3 +176,6 @@ class ResearchWorker(models.Model):
 
     worker_id = models.CharField(max_length=100, unique=True)
     seen_at = models.DateTimeField()
+    # What this worker's last check of search by meaning came to (search.why_silent, or "ok")
+    meaning_check = models.CharField(max_length=20, blank=True, default="")
+    meaning_checked_at = models.DateTimeField(null=True, blank=True)

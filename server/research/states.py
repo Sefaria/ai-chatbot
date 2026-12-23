@@ -76,6 +76,8 @@ _CONTENT = {
     "answer": "",
     "plan": [],
     "plan_report": "",
+    "plan_proposed": [],
+    "checks": [],
     "title": "",
     "notes": [],
     "report": None,
@@ -98,6 +100,8 @@ def discard(run_id) -> None:
         run.status, run.finished_at = S.CANCELLED, timezone.now()
         run.lease_owner, run.lease_expires_at = "", None
         run.stop_requested, run.stop_reason = True, "user"
+    if run.trace:
+        run.trace = "delete"  # record.DELETE: take back what was sent of it
     for name, value in _CONTENT.items():
         setattr(run, name, value)
     run.save()

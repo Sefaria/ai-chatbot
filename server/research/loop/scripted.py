@@ -4,15 +4,17 @@ whole feature locally with RESEARCH_LOOP=scripted.
 
 The script is {"plan": [step, ...], "research": [step, ...]}. A step has any of:
 "tool" and "input", "text", "sleep" (seconds), "usage" (token counts), "model", and, from
-Python only, "call" (an async function).
+Python only, "call" (an async function). "api_error" ends the run as a refused API call does.
 """
 
 import asyncio
+import copy
 import json
 import uuid
 from pathlib import Path
 
 from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
+from .refusal import ApiResult
 
 DEFAULT_USAGE = {"input_tokens": 100, "output_tokens": 50}
 
@@ -27,6 +29,12 @@ class ScriptedLoop:
     @classmethod
     def from_file(cls, path: str, model: str) -> "ScriptedLoop":
         return cls(json.loads(Path(path).read_text(encoding="utf-8")), model)
+
+    def with_model(self, model: str) -> "ScriptedLoop":
+        """The same script and records under another model's name."""
+        other = copy.copy(self)
+        other.model = model
+        return other
 
     async def run(
         self,
@@ -47,6 +55,8 @@ class ScriptedLoop:
                     return LoopResult(text, "max_turns")
                 if should_stop():
                     raise Stopped
+                if "api_error" in step:
+                    return ApiResult(text, "error", api_status=step["api_error"])
                 usage = Usage(**step.get("usage", DEFAULT_USAGE))
                 await on_usage(f"{prefix}-{number}", step.get("model", self.model), usage)
                 if should_stop():

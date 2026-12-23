@@ -50,7 +50,7 @@
   const toolName = (tool) => t(`tool.${tool.engine === 'pageindex' ? 'pageindex' : tool.name}`);
   const toolIcon = (name) => (['meaning', 'topic', 'dictionary'].includes(name) ? name : 'words');
   const toolSays = (tool) => {
-    if (tool.failed) return t(`failed.${tool.failed === 'slow' ? 'slow' : 'failed'}`);
+    if (tool.failed) return t(`failed.${['slow', 'no_key', 'refused'].includes(tool.failed) ? tool.failed : 'failed'}`);
     return tool.hits === undefined ? '' : t('results', { count: tool.hits });
   };
   const hitsOf = (step) => step.tools.reduce((sum, tool) => sum + (tool.hits ?? 0), 0);

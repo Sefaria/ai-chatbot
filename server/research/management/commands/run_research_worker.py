@@ -6,8 +6,7 @@ import signal
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from chat.V2.pricing import compute_cost
-
+from ... import lead
 from ...loop import make_loop
 from ...worker import Worker
 
@@ -21,8 +20,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         loop = make_loop()
-        if compute_cost(settings.DEEP_RESEARCH_MODEL, 0, 0) is None:
-            raise CommandError("DEEP_RESEARCH_MODEL has no price in model_pricing.json")
+        if problem := lead.problem():
+            raise CommandError(problem)
         if settings.DEEP_RESEARCH_EFFORT not in EFFORTS:
             raise CommandError(f"DEEP_RESEARCH_EFFORT must be one of {', '.join(EFFORTS)}")
         # Request logs of the HTTP client hold queries and refs.

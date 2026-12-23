@@ -80,6 +80,16 @@ def minutes_range(limit_seconds: int) -> list[int]:
     return [min(settings.DEEP_RESEARCH_MIN_MINUTES, longest), longest]
 
 
-def worker_available() -> bool:
+def _live_workers():
     since = timezone.now() - timedelta(seconds=settings.DEEP_RESEARCH_WORKER_STALE_SECONDS)
-    return ResearchWorker.objects.filter(seen_at__gt=since).exists()
+    return ResearchWorker.objects.filter(seen_at__gt=since)
+
+
+def worker_available() -> bool:
+    return _live_workers().exists()
+
+
+def meaning_check() -> str:
+    """The last check a live worker made of search by meaning; "" when there is none."""
+    checked = _live_workers().exclude(meaning_check="").order_by("-meaning_checked_at")
+    return checked.values_list("meaning_check", flat=True).first() or ""
