@@ -419,6 +419,7 @@
     "assistant.research.choice.model.opus": "Deeper and slower, and costs more.",
     "assistant.research.choice.model.sonnet": "Faster, and costs less.",
     "assistant.research.choice.model.help": "Your choice is for this research, and is kept for the next ones too.",
+    "assistant.research.choice.model.unavailable": "{model} was not available for this research.",
     "assistant.dictation.button": "Speak your question",
     "assistant.dictation.starting": "Starting…",
     "assistant.dictation.listening": "Listening",

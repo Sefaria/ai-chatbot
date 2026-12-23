@@ -223,6 +223,12 @@ test('a model refused while planning is chosen but not named as the lead', async
   const { assistant } = await setUp(page, context, { changes, capability: { ...WITH_MODELS } });
   await assistant.research.getByRole('button', { name: 'Where to search (4 of 4) · Sonnet 5.6' }).click();
   await expect(assistant.research.getByRole('radio', { name: /^Opus 5\.6/ })).toBeChecked();
+  // The choice will not be used here, so the card says so instead of saying it is for this research
+  await expect(assistant.research.getByText('Opus 5.6 was not available for this research.')).toBeVisible();
+  await expect(assistant.researchText('choice.model.help')).toHaveCount(0);
+  await assistant.research.getByRole('radio', { name: /^Sonnet 5\.6/ }).check();
+  await expect(assistant.researchText('choice.model.help')).toBeVisible();
+  await expect(assistant.research.getByText('was not available')).toHaveCount(0);
 });
 
 test('Start waits for a model choice still being saved', async ({ page, context }) => {

@@ -418,6 +418,7 @@
     "assistant.research.choice.model.opus": "מעמיק יותר, איטי ויקר יותר.",
     "assistant.research.choice.model.sonnet": "מהיר יותר וזול יותר.",
     "assistant.research.choice.model.help": "הבחירה חלה על המחקר הזה, ונשמרת גם למחקרים הבאים.",
+    "assistant.research.choice.model.unavailable": "{model} לא היה זמין למחקר הזה.",
     "assistant.dictation.button": "להכתיב בקול",
     "assistant.dictation.starting": "בהפעלה…",
     "assistant.dictation.listening": "בהאזנה",

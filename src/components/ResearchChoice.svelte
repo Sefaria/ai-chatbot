@@ -6,7 +6,8 @@
   // Where research searches and which model leads it, kept for this person. `sources`:
   // { name: on }; `models`: { models, model } (lib/research.js). Either may be null.
   // `lead`: the model that will lead this research (leadModel), if the server says.
-  let { sources = null, models = null, lead = null, onChange, onModel } = $props();
+  // `refused`: the model that was not available while this research was planned.
+  let { sources = null, models = null, lead = null, refused = null, onChange, onModel } = $props();
   let id = $props.id();
 
   let expanded = $state(false);
@@ -43,7 +44,11 @@
     {#if models}
       <fieldset>
         <legend>{$_('assistant.research.choice.model')}
-          <span class="research-meta">{$_('assistant.research.choice.model.help')}</span>
+          <span class="research-meta">
+            {refused && models.model === refused
+              ? $_('assistant.research.choice.model.unavailable', { values: { model: modelName(refused) } })
+              : $_('assistant.research.choice.model.help')}
+          </span>
         </legend>
         {#each models.models as model (model.id)}
           <label>

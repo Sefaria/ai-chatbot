@@ -170,7 +170,8 @@
       {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}
-  {#if (sources || models) && !editing}<ResearchChoice {sources} {models} lead={leadModel(run, models?.model)} onChange={onSource} {onModel} />{/if}
+  {#if (sources || models) && !editing}<ResearchChoice {sources} {models} lead={leadModel(run, models?.model)}
+      refused={run.modelFallbackFrom} onChange={onSource} {onModel} />{/if}
   {#if notice}
     <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}
