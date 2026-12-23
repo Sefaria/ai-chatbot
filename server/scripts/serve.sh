@@ -1,9 +1,9 @@
 #!/bin/sh
 # The image's entrypoint: the web server, and nothing else unless this is PREVIEW_PR's preview.
 #
-# A Coolify preview is a single container that never migrates, so deep research has no worker
-# there. In the preview of this one pull request it is on for everyone signed in, and the
-# worker runs beside the web server. One only: previews share their database, and each
+# Other Coolify previews are a single container that never migrates and has no worker. In the
+# preview of this one pull request deep research is on for everyone signed in, its tables are
+# migrated, and the worker runs beside the web server. One only: previews share their database, and each
 # worker would take the others' runs. Production runs the worker as a process of its own.
 PREVIEW_PR=398
 

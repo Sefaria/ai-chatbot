@@ -83,6 +83,35 @@ def test_inline_quotes_of_four_words_or_more():
     assert inline_quotes(prose) == ["זמן של רחמים גדולים", "a time of great mercy"]
 
 
+@pytest.mark.parametrize("mark", ['"', "״"])
+@pytest.mark.parametrize("prefix", ["", "ש", "ו", "וש", "וכש", "שֶׁ"])
+@pytest.mark.parametrize(
+    "quote",
+    ["זמן של רחמים גדולים", "ה' הוא זמן רחמים", "בְּרֵאשִׁית היה זמן רחמים", 'אמר רשב"י זמן רחמים'],
+)
+def test_inline_quotes_after_an_attached_prefix(prefix, mark, quote):
+    quote = quote.replace('"', mark)
+    assert inline_quotes(f"הזוהר אומר {prefix}{mark}{quote}{mark}, ולכן") == [quote]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        'יש כ"ד שעות ביום כמו שאמרו חכמים"',
+        'בש"ס מצאנו דעות רבות מאוד, וכן בכ"ץ',
+        "ה״מ בזמן שיש שם עדים אבל״ לא",
+        'שו"ת הרשב"א חלק א סימן ט ועוד רמב"ם שם',
+    ],
+)
+def test_an_abbreviation_does_not_open_a_quote(prose):
+    assert inline_quotes(prose) == []
+
+
+def test_an_abbreviation_does_not_hide_the_quote_after_it():
+    prose = 'בש"ס כתוב "זמן של רחמים גדולים" וכן בכ"ד מקומות'
+    assert inline_quotes(prose) == ["זמן של רחמים גדולים"]
+
+
 ALPHABET = list("אבגדהוזחטיכלמנסעפצקרשתךםןףץabcXYZİß012 ") + [
     "ָ",
     "ּ",
@@ -241,6 +270,18 @@ def test_an_extra_word_is_not_a_near_match():
 def test_no_word_is_added_or_dropped(quote, passage):
     assert near(quote, [passage]) is None
     assert near(passage, [quote]) is None
+
+
+@pytest.mark.parametrize("before", ['א"ל', "א״ל", 'וא"ל', "א”ל"])
+def test_said_to_him_before_a_near_match_is_not_a_negation(before):
+    quote = SABBATH.replace("גמורה", "וגמורה")
+    assert near(quote, [f"{before} {SABBATH}"]) == (SABBATH, 0)
+
+
+@pytest.mark.parametrize("before", ["אל", "ואל", 'ש"לא', 'אמר "אל', "לא"])
+def test_a_negation_before_a_near_match_still_counts(before):
+    quote = SABBATH.replace("גמורה", "וגמורה")
+    assert near(quote, [f"{before} {SABBATH}"]) is None
 
 
 def test_a_paraphrase_is_not_a_near_match():

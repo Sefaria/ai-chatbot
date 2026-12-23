@@ -22,8 +22,14 @@ INLINE = (
     re.compile(r"“([^“”]+)”"),
     re.compile(r"«([^«»]+)»"),
     re.compile(r"„([^„“]+)“"),
-    # Straight quotes, where a " inside a word is gershayim.
-    re.compile(r'(?<![^\s(\[\-—:])"(?=\S)([^"\n]*?(?:(?<=\w)"(?=\w)[^"\n]*?)*)(?<=\S)"(?![\w])'),
+    # Straight quotes and ״, which inside a word are gershayim. Prefix letters may be attached to
+    # the opening one (ש"..."), unless one letter follows it: that is an abbreviation (כ"ד).
+    re.compile(
+        r"(?<![^\s(\[\-—:])"
+        r"(?:(?:[ושדהכלבמ][\u0591-\u05bd\u05bf-\u05c7]*){1,3}"
+        r"(?=[\"״](?![א-ת](?![\w'׳’\u0591-\u05bd\u05bf-\u05c7]))))?"
+        r"[\"״](?=\S)([^\"״\n]*?(?:(?<=\w)[\"״](?=\w)[^\"״\n]*?)*)(?<=\S)[\"״](?!\w)"
+    ),
 )
 
 # Limits of near matching. In two real runs the near misses it takes scored 0.971 to 0.997 (a
@@ -40,7 +46,8 @@ NEGATION_LOOKBACK = 3  # words before a near stretch that may not negate it
 MAX_STARTS = 200  # words that fit in more places than this are no one stretch, and cost seconds
 
 _GERESH = "'׳’"
-_ABBREVIATION_MARKS = _GERESH + '"״”'
+_GERSHAYIM = '"״”'
+_ABBREVIATION_MARKS = _GERESH + _GERSHAYIM
 _PREFIXES = set("ושדהכלבמ")
 _NEGATIONS = frozenset(
     "לא לוא לאו לית ליכא אין אינו אינה אינם אינן אינני אינך איננו איננה אי אל בל בלי בלא לבל "
@@ -155,6 +162,7 @@ class _Word(NamedTuple):
     start: int  # where it stands in the plain text, vowels included
     end: int
     abbreviation: str  # "", "cut" (ואפי') or "initials" (ה"מ)
+    acronym: bool  # gershayim right before the last letter: א"ל is "said to him", not אל
 
 
 @lru_cache(maxsize=4096)
@@ -186,7 +194,9 @@ def _words(plain: str) -> list[_Word]:
                 abbreviation = "initials"
             elif end < stop and plain[end] in _GERESH and first == at:
                 abbreviation, end = "cut", end + 1
-            words.append(_Word(_fold(plain[at:stop]), first, end, abbreviation))
+            last_gap = plain[letters[-2] + 1 : letters[-1]] if len(letters) > 1 else ""
+            acronym = any(mark in last_gap for mark in _GERSHAYIM)
+            words.append(_Word(_fold(plain[at:stop]), first, end, abbreviation, acronym))
         at = stop
     return words
 
@@ -303,7 +313,7 @@ def _near_part(quote: list[_Word], words: list[_Word], offset: int) -> tuple | N
     if any(other >= score - AMBIGUITY_MARGIN and at != start for other, at, _ in found_at):
         return None
     before = words[max(0, start - NEGATION_LOOKBACK) : start]
-    if any(_among(word.text, _NEGATIONS) for word in before):
+    if any(_among(word.text, _NEGATIONS) and not word.acronym for word in before):
         return None
     return score, start, end
 
