@@ -12,6 +12,10 @@ from chat.models import ChatMessage
 from . import states
 from .models import ResearchRun
 
+# The report goes into every later turn of its conversation, so its length is capped.
+REPORT_CONTEXT_CHARS = 12_000
+_CUT = "[The report is cut here: it is longer than this.]"
+
 
 def _runs(owner_ids: list[str], session_ids: list[str]):
     """The owner's runs in these conversations, oldest first; deleted ones are left out."""
@@ -50,6 +54,20 @@ def mark_conversations(conversations: list[dict], owner_ids: list[str]) -> list[
         if status := latest.get(conversation["sessionId"]):
             conversation["researchStatus"] = status
     return conversations
+
+
+def report_context(session_id: str, owner_ids: list[str]) -> str:
+    """The owner's latest report in this conversation, for the chat prompt; "" when none."""
+    if settings.DEEP_RESEARCH_MODE == "off":
+        return ""
+    # From the run, not the message: a purged run leaves its message behind.
+    latest = _runs(owner_ids, [session_id]).exclude(report_message_id="")
+    message_id = latest.order_by("-created_at").values("report_message_id")[:1]
+    messages = ChatMessage.objects.filter(session_id=session_id, message_id__in=message_id)
+    text = messages.values_list("content", flat=True).first() or ""
+    if len(text) <= REPORT_CONTEXT_CHARS:
+        return text
+    return f"{text[:REPORT_CONTEXT_CHARS].rsplit(chr(10) * 2, 1)[0]}\n\n{_CUT}"
 
 
 def discard_session(session_id: str) -> None:

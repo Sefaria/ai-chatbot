@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass, replace
 from urllib.parse import quote
 
+import httpx
+
 from chat.V2.agent.sefaria_client import SefariaClient
 
 from .backends.base import DATA_NOTICE, Hit
@@ -161,8 +163,9 @@ def merge(searches: list[tuple[str, list[Hit]]]) -> list[tuple[Hit, list[str]]]:
 
 
 async def together(searches: dict) -> tuple[list[tuple[str, list[Hit]]], list[str]]:
-    """Run {name: coroutine} at once: what each found, and the names of those that did not
-    answer. When none did, the first one's error is raised."""
+    """Run {name: coroutine} at once: what each found, and {name: "slow" or "failed"} for those
+    that did not answer. When none did, the first one's error is raised, with that as its
+    `silent`."""
 
     async def ask(search):
         # Alone, a search keeps its own patience: there is nothing to show in its place.
@@ -170,17 +173,19 @@ async def together(searches: dict) -> tuple[list[tuple[str, list[Hit]]], list[st
             return await search
 
     answers = await asyncio.gather(*map(ask, searches.values()), return_exceptions=True)
-    found, silent, errors = [], [], []
+    found, silent, errors = [], {}, []
     for name, answer in zip(searches, answers, strict=True):
         if isinstance(answer, Exception):
             # The type and status only: messages of HTTP errors hold the query.
             status = getattr(getattr(answer, "response", None), "status_code", "")
             logger.warning("research search=%s error=%s %s", name, type(answer).__name__, status)
-            silent.append(name)
+            slow = isinstance(answer, TimeoutError | httpx.TimeoutException)
+            silent[name] = "slow" if slow else "failed"
             errors.append(answer)
         else:
             found.append((name, answer))
     if not found:
+        errors[0].silent = silent
         raise errors[0]
     return found, silent
 

@@ -111,7 +111,7 @@ def test_find_asks_both_searches_at_once(sefaria_tools):
         )
     ]
     assert sefaria_tools.base_urls == ["https://www.sefaria.org.il"]
-    assert events(agent) == [("search", {"query": "evening Shema"})]
+    assert [(t, a["query"]) for t, a in events(agent)] == [("search", "evening Shema")]
     assert agent.run.tool_calls == 1
 
 
@@ -272,7 +272,9 @@ def test_a_topic_gives_its_description_and_main_refs(sefaria_tools):
     assert refs[:2] == ["Ruth 1:1", "Genesis 1:39"] and len(refs) == search.MAX_TOPIC_REFS
     assert len(reply.text) < 1500
     assert sefaria_tools.asked("get_json") == [("api/v2/topics/teshuvah", {"with_refs": "1"})]
-    assert events(agent) == [("browse", {"title": "Repentance", "he": "תשובה"})]
+    assert [(t, a["title"], a["he"]) for t, a in events(agent)] == [
+        ("browse", "Repentance", "תשובה")
+    ]
     assert agent.run.tool_calls == 1 and not agent.ledger.opened()
 
 
@@ -294,7 +296,7 @@ def test_the_dictionaries_give_a_few_short_entries(sefaria_tools):
     lines = reply.text.splitlines()[1:]
     assert len(lines) == search.MAX_ENTRIES
     assert all(len(line) < search.MAX_ENTRY_CHARS + 60 for line in lines)
-    assert events(agent) == [("search", {"query": "חסד"})]
+    assert [(t, a["query"]) for t, a in events(agent)] == [("search", "חסד")]
 
 
 @pytest.mark.parametrize("name,step", [("topic", "browse"), ("dictionary", "search")])

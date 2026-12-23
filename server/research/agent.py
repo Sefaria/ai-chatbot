@@ -8,11 +8,14 @@ recorded as an event, and the report is checked against the ledger before it is 
 import json
 import logging
 import re
+from contextvars import ContextVar
 from pathlib import Path
 
 from asgiref.sync import sync_to_async
+from django.conf import settings
 from django.db.models import Max
 
+from .absent import absent_works
 from .backends.base import NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
 from .category import Categories
@@ -29,6 +32,7 @@ from .search import (
     together,
 )
 from .sources import DICTIONARIES, MEANING, TOPICS, WORDS, enabled
+from .trail import TOP, Trail
 
 PROMPT = Path(__file__).parent / "prompts" / "research.md"
 # A part of the prompt that is there only when the sources it names are on.
@@ -47,20 +51,59 @@ LIMIT_REPLY = "The research limit is reached. Call submit_report now with what y
 
 logger = logging.getLogger("chat.research")
 
+# The plan line the running call serves. Per task: calls run beside each other.
+_PLAN_LINE: ContextVar[int | None] = ContextVar("research_plan_line", default=None)
+# No type: the SDK refuses a call its schema does not allow, and this must never refuse one.
+_PLAN_LINE_SCHEMA = {
+    "description": "The number of the approved plan's line this call serves, a whole number."
+}
 
-def add_event(run_id, type: str, args: dict | None = None) -> None:
-    """One step the person can see."""
-    last = ResearchEvent.objects.filter(run_id=run_id).aggregate(n=Max("seq"))["n"] or 0
-    ResearchEvent.objects.create(run_id=run_id, seq=last + 1, type=type, args=args or {})
+
+def _plan_line(value, lines: int) -> int | None:
+    """`value` as a line of the plan, or None: never guessed."""
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    return value if type(value) is int and 1 <= value <= lines else None
 
 
-def system_prompt(sources: tuple[str, ...]) -> str:
-    """The research prompt, naming only what this run has."""
+def _with_line(args: dict | None) -> dict:
+    line = _PLAN_LINE.get()
+    return {**(args or {}), **({"planLine": line} if line else {})}
+
+
+def _last_seq(run_id) -> int:
+    return ResearchEvent.objects.filter(run_id=run_id).aggregate(n=Max("seq"))["n"] or 0
+
+
+def add_event(run_id, type: str, args: dict | None = None) -> int:
+    """One step the person can see, by its number."""
+    seq = _last_seq(run_id) + 1
+    ResearchEvent.objects.create(run_id=run_id, seq=seq, type=type, args=args or {})
+    return seq
+
+
+def complete_event(run_id, seq: int, args: dict) -> None:
+    """What came of a step that was written before its call ran.
+
+    `doneSeq` is the newest event at this moment. Whoever asks for the events after that one,
+    or an earlier one, is given this one again (serializers.py).
+    """
+    args = {**args, "doneSeq": _last_seq(run_id)}
+    ResearchEvent.objects.filter(run_id=run_id, seq=seq).update(args=args)
+
+
+def system_prompt(sources: tuple[str, ...], language: str = "") -> str:
+    """The research prompt, naming only what this run has and its report's language."""
+    has = set(sources) | ({"hebrew"} if language == "he" else set())
 
     def part(match: re.Match) -> str:
-        return match[2] if set(match[1].split()) <= set(sources) else ""
+        return match[2] if set(match[1].split()) <= has else ""
 
-    return _ONLY_IF.sub(part, PROMPT.read_text(encoding="utf-8"))
+    works = "; ".join(
+        f"{w['en']} ({w['he']}{', ' + w['by'] if 'by' in w else ''})" for w in absent_works()
+    )
+    text = _ONLY_IF.sub(part, PROMPT.read_text(encoding="utf-8"))
+    return text.replace("{absent_works}", works)
 
 
 def _object(required: tuple, **properties) -> dict:
@@ -165,6 +208,7 @@ class ResearchAgent:
     ) -> None:
         self.run, self.backend, self.loop, self.budget = run, backend, loop, budget
         self.ledger = Ledger(run)
+        self.trail = Trail(self.ledger)
         self.categories = Categories(run.sefaria_base_url)
         self.sefaria = SefariaTools(run.sefaria_base_url)
         self.sources = enabled(run.search_sources)
@@ -187,9 +231,10 @@ class ResearchAgent:
 
     async def research(self, should_stop: ShouldStop) -> LoopResult:
         language = "Hebrew" if self.run.language == "he" else "English"
-        system = system_prompt(self.sources)
+        system = system_prompt(self.sources, self.run.language)
         system = system.replace("{language}", language)
         system = system.replace("{max_tool_calls}", str(self.run.limit_tool_calls))
+        await sync_to_async(self.trail.load)(self.run.id)
         try:
             result = await self.loop.run(
                 system,
@@ -211,7 +256,8 @@ class ResearchAgent:
         parts = [f"Question:\n{run.question}"]
         if run.clarification and run.answer:
             parts.append(f"You asked: {run.clarification}\nTheir answer: {run.answer}")
-        parts.append("Approved plan:\n" + "\n".join(f"- {line}" for line in run.plan))
+        lines = "\n".join(f"{n}. {line}" for n, line in enumerate(run.plan, start=1))
+        parts.append(f"Approved plan:\n{lines}")
         if opened := self.ledger.opened():
             parts.append(
                 "An earlier attempt was interrupted. Continue from it, within what is left. "
@@ -323,11 +369,12 @@ class ResearchAgent:
             if reason := await self.budget.take_tool_call():
                 self.limit_hit = self.limit_hit or reason
                 return ToolReply(LIMIT_REPLY, is_error=True)
-            values = {k: data.get(k) or "" for k in schema["properties"]}
+            values = {k: data.get(k) or "" for k in properties}
             if any(not isinstance(v, str) for v in values.values()) or any(
                 not values[k] for k in schema["required"]
             ):
                 return ToolReply("Invalid input.", is_error=True)
+            line = _PLAN_LINE.set(_plan_line(data.get("plan_line"), len(self.run.plan)))
             try:
                 return ToolReply(await action(**values))
             except TooBroad:
@@ -349,14 +396,29 @@ class ResearchAgent:
                 )
                 await self._event("failed", {"type": _FAILED_AS.get(name, name)})
                 return ToolReply("The library could not answer. Try another way.", is_error=True)
+            finally:
+                _PLAN_LINE.reset(line)
 
+        properties = schema["properties"]
+        if name != "resolve":  # resolving writes no step
+            schema = {**schema, "properties": {**properties, "plan_line": _PLAN_LINE_SCHEMA}}
         return Tool(name, description, schema, call, read_only=True)
 
-    async def _event(self, type_: str, args: dict | None = None) -> None:
-        await sync_to_async(add_event)(self.run.id, type_, args)
+    async def _event(self, type_: str, args: dict | None = None) -> int:
+        return await sync_to_async(add_event)(self.run.id, type_, _with_line(args))
+
+    def _step(self, type_: str, args: dict, results: list[tuple[str, list | None]]) -> None:
+        """An event written after its call, with what the call gave."""
+        args["results"] = [self.trail.named(ref) for ref, _ in results[:TOP]]
+        self.trail.found(add_event(self.run.id, type_, _with_line(args)), type_, results)
+
+    def _done(self, seq: int, args: dict, results: list[tuple[str, list | None]]) -> None:
+        """Complete a search event with what the searches gave."""
+        args["results"] = [self.trail.named(ref, by=by) for ref, by in results[:TOP]]
+        complete_event(self.run.id, seq, args)
+        self.trail.found(seq, "search", results)
 
     async def _find(self, query: str, book: str) -> str:
-        await self._event("search", {"query": query})
         # Search by meaning can be held to one book, not to a part of the library.
         category = "/" in book or book.casefold() in _CATEGORIES
         searches, notes = {}, []
@@ -375,30 +437,84 @@ class ResearchAgent:
                         "Search by meaning takes one book, not a category: it searched the "
                         "whole library."
                     )
-        found, silent = await together(searches)
+        ran = [{"name": name} for name in searches]
+        for search in ran:
+            if search["name"] == "words":
+                search["engine"] = settings.DEEP_RESEARCH_BACKEND
+            elif category:
+                search["everywhere"] = True
+        args = _with_line({"query": query, "searches": ran})
+        if book:
+            he = await sync_to_async(self.trail.he)(book)
+            kind = "category" if category else "book"
+            args["in"] = {"en": book, **({"he": he} if he else {}), "kind": kind}
+        seq = await self._event("search", args)
+        try:
+            found, silent = await together(searches)
+        except Exception as exc:
+            for search in ran:
+                search["failed"] = getattr(exc, "silent", {}).get(search["name"], "failed")
+            await sync_to_async(self._done)(seq, args, [])
+            raise
+        hits = dict(found)
+        for search in ran:
+            if search["name"] in silent:
+                search["failed"] = silent[search["name"]]
+            else:
+                search["hits"] = len(hits[search["name"]])
+        merged = merge(found)
+        await sync_to_async(self._done)(seq, args, [(hit.ref, by) for hit, by in merged])
         notes += [f"The search by {name} did not answer this time." for name in silent]
-        if book and not category and dict(found).get("meaning") == []:
+        if book and not category and hits.get("meaning") == []:
             notes.append(
                 f"Search by meaning found nothing in {book}. It does not cover every book, so "
                 "this does not show that the book lacks it."
             )
-        return render_found(merge(found), notes)
+        return render_found(merged, notes)
 
     async def _topic(self, query: str) -> str:
         topic = await self.sefaria.topic(query, self.run.language)
         if not topic:
             return "No topic matches these words."
-        await self._event("browse", {"title": topic.title, "he": topic.he_title})
+        args = {
+            "title": topic.title,
+            "he": topic.he_title,
+            "query": query,
+            "searches": [{"name": "topic", "hits": len(topic.refs)}],
+        }
+        await sync_to_async(self._step)("browse", args, [(ref, None) for ref in topic.refs])
         return render_topic(topic)
 
     async def _dictionary(self, word: str) -> str:
-        await self._event("search", {"query": word})
-        return render_entries(await self.sefaria.dictionary(word))
+        args = _with_line({"query": word, "searches": [{"name": "dictionary"}]})
+        seq = await self._event("search", args)
+        try:
+            entries = await self.sefaria.dictionary(word)
+        except Exception:
+            args["searches"][0]["failed"] = "failed"
+            await sync_to_async(self._done)(seq, args, [])
+            raise
+        args["searches"][0]["hits"] = len(entries)
+        results = [(entry.ref, ["dictionary"]) for entry in entries]
+        await sync_to_async(self._done)(seq, args, results)
+        return render_entries(entries)
 
     async def _browse(self, path: str) -> str:
         listing = await self.backend.browse(path)
         if listing.title:  # the top of the library has no name to show
-            await self._event("browse", {"title": listing.title, "he": listing.he_title})
+            for entry in listing.entries:
+                self.trail.name(entry.path, entry.he_title)
+            self.trail.name(listing.title, listing.he_title)
+            self.trail.name(path, listing.he_title)
+            args = {
+                "title": listing.title,
+                "he": listing.he_title,
+                "path": path,
+                **self.trail.came_from(path),
+                "hits": len(listing.entries),
+            }
+            results = [(entry.path, None) for entry in listing.entries]
+            await sync_to_async(self._step)("browse", args, results)
         return render(listing)
 
     async def _read(self, ref: str) -> str:
@@ -407,14 +523,26 @@ class ResearchAgent:
         else:
             passage = await self.categories.read(self.backend.read, ref)
         await sync_to_async(self.ledger.save)(passage)
-        args = {"ref": passage.ref, "he": passage.he_ref, "category": passage.category}
+        segments = [s.ref for version in passage.versions for s in version.segments if s.ref]
+        args = {
+            "ref": passage.ref,
+            "he": passage.he_ref,
+            "category": passage.category,
+            **self.trail.came_from(passage.ref, *segments),
+        }
         await self._event("read", args)
         return render(passage)
 
     async def _links(self, ref: str) -> str:
         links = await self.backend.links(ref)
         opened = await sync_to_async(self.ledger.find)(ref)
-        await self._event("links", {"ref": ref, "he": opened.he_ref if opened else ""})
+        args = {
+            "ref": ref,
+            "he": opened.he_ref if opened else "",
+            **self.trail.came_from(ref),
+            "hits": len(links),
+        }
+        await sync_to_async(self._step)("links", args, [(link.ref, None) for link in links])
         return render(links)
 
     async def _resolve(self, ref: str) -> str:

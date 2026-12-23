@@ -153,7 +153,7 @@ def test_the_edited_plan_is_what_the_research_is_given():
 
     w.run_once()
 
-    assert "- My own line" in w.loop.prompts[0][1]
+    assert "1. My own line" in w.loop.prompts[0][1]
     assert "The early ones" in w.loop.prompts[0][1]
     assert "Write the report in English" in w.loop.prompts[0][0]
 

@@ -1,5 +1,6 @@
 """Request bodies of the research API, and the one shape every run answer has."""
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -62,8 +63,17 @@ class ActiveSerializer(serializers.Serializer):
     sessionId = serializers.CharField(max_length=100)
 
 
+def _report(report: dict | None) -> dict | None:
+    """The report as the widget gets it: a sheet still being made (sheet.py) is not one."""
+    if report and "url" not in report.get("sheet", {"url": ""}):
+        return {key: value for key, value in report.items() if key != "sheet"}
+    return report
+
+
 def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
-    """The run object, with the events after sequence number `after`."""
+    """The run object, with the events after sequence number `after`, and again any earlier
+    one that was completed since that one was the newest: the reader replaces it by `seq`."""
+    events = run.events.filter(Q(seq__gt=after) | Q(args__doneSeq__gte=after))
     elapsed = 0
     if run.started_at:
         elapsed = int(((run.finished_at or timezone.now()) - run.started_at).total_seconds())
@@ -82,8 +92,8 @@ def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
         "elapsedSeconds": elapsed,
         "limitSeconds": run.limit_seconds,
         "stopReason": run.stop_reason or None,
-        "events": list(run.events.filter(seq__gt=after).values("seq", "type", "args")),
-        "report": run.report,
+        "events": list(events.values("seq", "type", "args")),
+        "report": _report(run.report),
         "reportMessageId": run.report_message_id or None,
         "runsLeft": limits.runs_left(owner_ids),
     }

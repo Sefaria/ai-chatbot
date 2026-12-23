@@ -747,6 +747,25 @@ class SefariaClient:
         )
         return self._optimize_source_sheet_response(data)
 
+    async def sheet_text(self, reference: str) -> dict[str, str] | None:
+        """The text of a ref source on a sheet; None when the library has none for that ref."""
+        payload = await self._get_sheet_source_text(reference)
+        block = self._build_sheet_text_block(payload)
+        return None if set(block.values()) == {"..."} else block
+
+    async def post_source_sheet(self, payload: dict[str, Any]) -> int:
+        """Save a new sheet from a serialized payload, as the signed-in user, and give its id."""
+        _, session_token = self._require_user_session("create_source_sheet")
+        data = await self._post_form_json(
+            "api/sheets/",
+            data={"json": json.dumps(payload, ensure_ascii=False)},
+            headers={"Accept": "application/json", "X-Session-ID": session_token},
+        )
+        # Sefaria reports a refused save in the body, sometimes with HTTP 200.
+        if not isinstance(data, dict) or data.get("error") or not data.get("id"):
+            raise ValueError("Sefaria did not save the sheet")
+        return data["id"]
+
     async def update_source_sheet(
         self,
         sheet_id: int | str,
