@@ -521,6 +521,13 @@
     messageListRef?.querySelector(`[data-research-open="${runId}"]`)?.focus({ preventScroll: true });
   }
 
+  /** From the report to the text box, for a question about it. */
+  async function askAboutReport() {
+    research.closeReport();
+    await tick(); // the footer is inert while the report is open
+    inputRef?.focus();
+  }
+
   // Before the DOM is touched: a new user never sees the previous one's research
   $effect.pre(() => {
     const user = userId;
@@ -2103,7 +2110,8 @@
     if (researchComposer === 'answer') return 'assistant.research.clarify.placeholder';
     if (researchComposer === 'plan') return 'assistant.research.plan.composer';
     if (researchComposer === 'busy') return 'assistant.research.running.composer';
-    return research.enabled && research.modeOn() ? 'assistant.research.placeholder' : 'assistant.input.placeholder';
+    if (research.enabled && research.modeOn()) return 'assistant.research.placeholder';
+    return research.enabled && research.afterReport ? 'assistant.research.followup.placeholder' : 'assistant.input.placeholder';
   }
 
   function handleKeydown(e) {
@@ -3183,6 +3191,7 @@
       {#if openReport}
         {#key openReport.run.id}
           <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
+            runId={openReport.run.id} {research} onAsk={askAboutReport}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
             onLink={handleMessageLinkClick}
             at={research.place(openReport.run.id)} onPlace={research.setPlace.bind(null, openReport.run.id)} />
