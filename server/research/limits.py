@@ -75,9 +75,10 @@ def check_capacity(cost_limit: Decimal, run_id=None) -> None:
 
 
 def minutes_range(limit_seconds: int) -> list[int]:
-    """The expected duration shown with a plan."""
+    """The usual duration, shown with a plan and behind the progress bar. The run's limit is a
+    safety net far above it, and only caps it."""
     longest = math.ceil(limit_seconds / 60)
-    return [min(settings.DEEP_RESEARCH_MIN_MINUTES, longest), longest]
+    return [min(minutes, longest) for minutes in settings.DEEP_RESEARCH_USUAL_MINUTES]
 
 
 def _live_workers():

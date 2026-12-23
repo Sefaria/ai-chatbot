@@ -89,7 +89,7 @@ async def test_a_long_passage_is_cut_between_segments_and_says_so(monkeypatch):
     assert [len(v.segments) for v in passage.versions] == [1, 1]
     whole = fixture("section")["versions"][0]["text"][0]
     assert passage.versions[0].segments[0].text == plain_text(whole)
-    assert "only the first 1 of 3 segments" in render(passage)
+    assert ", 1 of 3 segments. To see the rest" in render(passage)
 
 
 @pytest.mark.parametrize(

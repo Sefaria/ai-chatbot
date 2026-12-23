@@ -313,19 +313,21 @@ PAGEINDEX_MCP_URL = os.environ.get("PAGEINDEX_MCP_URL", "").strip()
 PAGEINDEX_TOKEN = os.environ.get("PAGEINDEX_TOKEN", "").strip()
 # Limits for one run: a backstop, well above what a survey needs. A run ends when its plan is
 # covered; one real run used 38 calls, 6 minutes and $0.92.
-DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "1800"))
-DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "150"))
-DEEP_RESEARCH_MAX_COST_USD = Decimal(os.environ.get("DEEP_RESEARCH_MAX_COST_USD", "10"))
+DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "5400"))
+DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "600"))
+DEEP_RESEARCH_MAX_COST_USD = Decimal(os.environ.get("DEEP_RESEARCH_MAX_COST_USD", "12"))
 # Limits across runs; a day is a UTC day
 DEEP_RESEARCH_RUNS_PER_USER_PER_DAY = int(
     os.environ.get("DEEP_RESEARCH_RUNS_PER_USER_PER_DAY", "10")
 )
 DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal(
-    os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "50")
+    os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "90")
 )
 DEEP_RESEARCH_MAX_ACTIVE_RUNS = int(os.environ.get("DEEP_RESEARCH_MAX_ACTIVE_RUNS", "2"))
 # Shortest expected duration shown with a plan
-DEEP_RESEARCH_MIN_MINUTES = int(os.environ.get("DEEP_RESEARCH_MIN_MINUTES", "3"))
+DEEP_RESEARCH_USUAL_MINUTES = tuple(
+    int(n) for n in _read_env_list("DEEP_RESEARCH_USUAL_MINUTES", "10,40")
+)
 # purge_research deletes runs older than this; their reports stay in chat history
 RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
 # Research is shown as unavailable when no worker was seen for this long
@@ -343,10 +345,10 @@ RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
 # Kept back from a run's limits for writing the report and correcting it. A real run took 93
 # seconds to write its report.
 DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
-    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "150")
+    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "900")
 )
-DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "2"))
-DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "60"))
+DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "3"))
+DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "150"))
 # A question not answered or a plan not started expires after this long
 DEEP_RESEARCH_PLAN_TTL_HOURS = int(os.environ.get("DEEP_RESEARCH_PLAN_TTL_HOURS", "24"))
 # A claimed run is another worker's to take after this long without a heartbeat

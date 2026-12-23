@@ -252,21 +252,21 @@ class Worker:
         logger.info("research run=%s given back", run.id)
 
     def _loop_for(self, run: ResearchRun) -> ModelLoop:
-        """The loop of the run's lead model; an Opus falls back to Sonnet if refused."""
+        """The loop of the run's lead model; which another takes over if it refuses."""
         if not run.model:
             return self.loop
         loop = self.loop.with_model(run.model)
-        if "opus" not in run.model:
-            return loop
+        other = lead.other(run.model)
 
         async def fell_back() -> None:
-            run.model_fallback_from, run.model = run.model, lead.FALLBACK_MODEL
+            run.model_fallback_from, run.model = run.model, other
             rows = ResearchRun.objects.filter(pk=run.pk)
             await sync_to_async(rows.update)(
                 model=run.model, model_fallback_from=run.model_fallback_from
             )
 
-        return lead.FallbackLoop(loop, self.loop.with_model(lead.FALLBACK_MODEL), fell_back)
+        second = self.loop.with_model(other)
+        return lead.FallbackLoop(loop, second, fell_back, on_status="opus" in run.model)
 
     async def process(self, run: ResearchRun) -> None:
         if run.status == S.PLANNING:
@@ -279,14 +279,21 @@ class Worker:
         watch = Watch(self, run, budget)
         watch.deadline = time.monotonic() + settings.DEEP_RESEARCH_PLAN_SECONDS
         plan = None
+        backend = None  # for the planner's looks
         if run.attempt <= MAX_ATTEMPTS and not budget.exceeded():
             try:
+                backend = self.backend_factory(run.sefaria_base_url)
                 async with watch.watching():
-                    plan = await make_plan(run, self._loop_for(run), budget, watch.should_stop)
+                    plan = await make_plan(
+                        run, self._loop_for(run), budget, watch.should_stop, backend
+                    )
             except DatabaseError:
                 raise
             except Exception as exc:
                 logger.error("research run=%s planning error=%s", run.id, type(exc).__name__)
+            finally:
+                if backend:
+                    await backend.close()
         if watch.reason == "shutdown" and not plan:
             await sync_to_async(self.give_back)(run)
         elif watch.reason not in ("stop", "lost"):
@@ -309,6 +316,7 @@ class Worker:
                 run.id,
                 S.PLAN_READY,
                 plan=plan.lines,
+                plan_report=plan.report,
                 plan_proposed=plan.lines,
                 title=plan.title,
                 language=plan.language,

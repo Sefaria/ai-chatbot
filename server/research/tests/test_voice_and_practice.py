@@ -28,8 +28,8 @@ def test_every_report_is_told_how_to_sound(language):
 
 
 def test_the_hebrew_part_is_sent_for_a_hebrew_report_only():
-    assert "בשפה של ספר הלכה נגיש" in said("he")
-    assert "בשפה של ספר הלכה נגיש" not in said("en")
+    assert "בשפה של ספר עיון נגיש" in said("he")
+    assert "בשפה של ספר עיון נגיש" not in said("en")
 
 
 def test_the_research_prompt_has_the_practice_part():
@@ -55,7 +55,7 @@ def test_the_list_of_absent_works_loads_into_the_prompt():
 def test_the_plan_has_a_line_for_today():
     text = " ".join(PLAN_PROMPT.read_text(encoding="utf-8").split())
 
-    assert "one line is for recent authorities and customs" in text
+    assert "one step is for recent authorities and customs" in text
     assert "Do not ask which community" in text
 
 

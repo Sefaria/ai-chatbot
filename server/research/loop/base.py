@@ -40,14 +40,25 @@ class Usage:
 class Limits:
     max_turns: int
     max_cost_usd: Decimal
+    effort: str = ""  # how much the model thinks; "" for DEEP_RESEARCH_EFFORT
 
 
 @dataclass
 class LoopResult:
     text: str
-    ended: str  # "end_turn", "stopped", "max_turns", "budget" or "error"
+    ended: str  # "end_turn", "stopped", "max_turns", "budget", "refused" or "error"
     usage: Usage = field(default_factory=Usage)
     cost_usd: float | None = None  # as the provider reports it, when it does
+
+
+@dataclass(frozen=True)
+class Resume:
+    """What a loop asks its caller for, to carry a task on."""
+
+    # The model ended its turn: what to tell it so that it goes on, or None to stop there.
+    on_end: Callable[[], str | None] = lambda: None
+    # The model refused: the task for a new start on another one (lead.FallbackLoop).
+    again: Callable[[], Awaitable[str]] | None = None
 
 
 ShouldStop = Callable[[], bool]
@@ -64,6 +75,7 @@ class ModelLoop(Protocol):
         limits: Limits,
         should_stop: ShouldStop,
         on_usage: OnUsage,
+        resume: Resume | None = None,
     ) -> LoopResult: ...
 
 

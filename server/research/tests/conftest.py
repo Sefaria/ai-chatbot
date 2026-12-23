@@ -14,7 +14,7 @@ def research_on(settings):
     settings.DEEP_RESEARCH_MODE = "staff"
     settings.DEEP_RESEARCH_STAFF_USER_IDS = [STAFF_ID]
     settings.DEEP_RESEARCH_MAX_SECONDS = 480
-    settings.DEEP_RESEARCH_MIN_MINUTES = 3
+    settings.DEEP_RESEARCH_USUAL_MINUTES = (3, 8)
     settings.DEEP_RESEARCH_MAX_TOOL_CALLS = 40
     settings.DEEP_RESEARCH_MAX_COST_USD = Decimal("2")
     settings.DEEP_RESEARCH_RUNS_PER_USER_PER_DAY = 3
@@ -31,6 +31,12 @@ class CategoryLookups:
 
     async def answer(self):
         return {"primary_category": "Talmud"}
+
+
+@pytest.fixture(autouse=True)
+def no_review_needed(monkeypatch):
+    """A test hands in a report without reviewing it; test_depth*.py asks for the review."""
+    monkeypatch.setattr("research.agent.ResearchAgent.review_required", False)
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +69,7 @@ class SefariaStub:
         self.topics = []
         self.topic_page = {}
         self.entries = []
+        self.names = {}  # what api/name answers
         self.key = ""  # sent as x-api-key, as the real client attaches it
 
     async def answer(self, method, value, *args):
@@ -102,6 +109,9 @@ def sefaria_tools(monkeypatch):
 
         async def _get_json(self, endpoint, params=None):
             return await stub.answer("get_json", stub.topic_page, endpoint, params)
+
+        async def clarify_name_argument(self, name, limit=None, type_filter=None):
+            return await stub.answer("clarify_name", stub.names, name, type_filter)
 
         async def search_in_dictionaries(self, query):
             return await stub.answer("search_in_dictionaries", stub.entries, query)

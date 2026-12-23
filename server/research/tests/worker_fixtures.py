@@ -16,9 +16,13 @@ from research.worker import Worker
 
 MODEL = "claude-sonnet-4-6"
 QUOTE = "מאימתי קורין את שמע בערבין"
-PLAN = ["When it is said", "How late", "Where they differ"]
+POINTS = ["What the Mishnah says", "Who differs"]
+STEPS = [
+    {"title": t, "points": POINTS} for t in ("When it is said", "How late", "Where they differ")
+]
+PLAN = [f"{s['title']}\n- {POINTS[0]}\n- {POINTS[1]}" for s in STEPS]  # as a run stores it
 ASK = {"tool": "submit_plan", "input": {"language": "en", "question": "Include later codes?"}}
-PLANNED = {"tool": "submit_plan", "input": {"language": "en", "plan": PLAN}}
+PLANNED = {"tool": "submit_plan", "input": {"language": "en", "plan": STEPS}}
 FIND = {"tool": "find", "input": {"query": "evening Shema"}}
 READ = {"tool": "read", "input": {"ref": "Berakhot 2a"}}
 

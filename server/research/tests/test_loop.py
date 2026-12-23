@@ -27,7 +27,7 @@ from research.tests.helpers import make_run
 MODEL = "claude-sonnet-4-6"
 LIMITS = Limits(12, Decimal("1.5"))
 TOOLS = ["find", "browse", "read", "links", "resolve", "topic", "dictionary"]
-TOOLS += ["note", "submit_report", "correct_report"]
+TOOLS += ["note", "review", "submit_report", "correct_report"]
 
 
 def research_tools():
@@ -177,8 +177,8 @@ def test_the_summary_of_a_full_context_is_charged():
 
     # The summary's request reads the same conversation, from the prompt cache
     assert [(i, u) for i, _, u in seen] == [
-        ("summary-1", Usage(0, 8_000, 0, 250_000)),
-        ("summary-2", Usage(0, 8_000)),
+        ("summary-1", Usage(0, 16_000, 0, 250_000)),
+        ("summary-2", Usage(0, 16_000)),
     ]
 
 
@@ -283,9 +283,10 @@ def test_the_command_starts_a_worker_that_stops_on_sigterm(settings):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("left,refused", [(140, "time_limit"), (170, None)])
+@pytest.mark.parametrize("left,refused", [(890, "time_limit"), (920, None)])
 def test_the_default_reserve_leaves_time_for_one_real_report(left, refused):
-    """A real run took 93 seconds to write its report."""
-    started = timezone.now() - timedelta(seconds=480 - left)
+    """A long report and its repair take minutes: a real short one took 93 seconds."""
+    started = timezone.now() - timedelta(seconds=5400 - left)
+    run = make_run(started_at=started, limit_seconds=5400)
 
-    assert Budget(make_run(started_at=started)).refusal() == refused
+    assert Budget(run).refusal() == refused

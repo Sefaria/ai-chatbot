@@ -317,9 +317,13 @@ def start(actor, data, run_id):
     run = _own_run(actor, run_id)
     if run.status != ResearchRun.Status.PLAN_READY:
         raise states.WrongState
-    if "plan" in data and data["plan"] != run.plan:  # an edited plan is the person's own text
+    # What was edited is the person's own text
+    edited = data["plan"] if "plan" in data and data["plan"] != run.plan else []
+    if data.get("plan_report") and data["plan_report"] != run.plan_report:
+        edited = [*edited, data["plan_report"]]
+    if edited:
         context = f"Research question: {run.question}\nThe person edited the research plan."
-        _guard(run, "\n".join(data["plan"]), context)
+        _guard(run, "\n".join(edited), context)
     with transaction.atomic():  # the choice as it is at the start, for the whole research
         chosen = list(sources.preference(actor.user_id_candidates))
         model = lead.at_start(run, actor.user_id_candidates)

@@ -107,8 +107,8 @@ async def test_a_long_passage_is_cut_between_segments_and_says_so(search, monkey
 
     assert passage.cut
     assert [len(v.segments) for v in passage.versions] == [1, 1]
-    assert "only the first 1" in render(passage)
-    assert "Read a narrower ref" in render(passage)
+    assert "segments. To see the rest" in render(passage)
+    assert "read the refs after that one" in render(passage)
 
 
 async def test_a_rendered_passage_says_it_is_data(search):

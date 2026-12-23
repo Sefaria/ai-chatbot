@@ -32,6 +32,7 @@ from .base import (
     Entry,
     Hit,
     Link,
+    Links,
     Listing,
     NotFound,
     Passage,
@@ -39,7 +40,10 @@ from .base import (
     Segment,
     TooBroad,
     Version,
+    by_turns,
+    count_works,
     limit_passage,
+    of_work,
 )
 
 logger = logging.getLogger("chat.research")
@@ -63,6 +67,7 @@ MAX_HITS = 30
 MAX_LINK_CATEGORIES = 8
 MAX_COMMENTARY_PAGES = 20  # of 40 links each
 MAX_COMMENTARIES = 20  # of the links shown, when there are more than fit
+MAX_WORK_PAGES = 80  # read through for one work that is no commentary
 TOOLS = {
     "resolve_ref",
     "search_text",
@@ -86,26 +91,6 @@ _LINK_ORDER = (
     "Musar",
     "Responsa",
 )
-# The commentaries most often wanted, which the alphabet would put past the limit.
-_COMMENTATORS = (
-    "Rashi on ",
-    "Tosafot on ",
-    "Ramban on ",
-    "Ibn Ezra on ",
-    "Rashbam on ",
-    "Onkelos ",
-    "Sforno on ",
-    "Radak on ",
-    "Rambam on ",
-    "Bartenura on ",
-    "Rabbeinu Asher on ",
-    "Rif ",
-    "Magen Avraham ",
-    "Turei Zahav on ",
-    "Mishnah Berurah ",
-    "Siftei Kohen on ",
-)
-
 _HEADING = re.compile(r"^#{1,6} (.+)$")
 _ESCAPED = re.compile(r"^\\(?=#|-|=|\*\*|```|~~~)")
 _HEBREW = re.compile("[\u0590-\u05ff]")
@@ -495,53 +480,56 @@ class PageIndexBackend:
     # --- links and resolve ---
 
     @_well_formed
-    async def links(self, ref: str) -> list[Link]:
+    async def links(self, ref: str, work: str = "") -> Links:
         answer = await self._found("get_links", ref=ref)
         if not answer:
             raise NotFound(ref)
-        if answer["pages"] == 1:
-            found = answer["links"]
-        else:
-            found = await self._some_of_each(ref, answer["categories"])
+        whole = answer["pages"] == 1
+        if whole:
+            found = _links(answer["links"])
+            commentaries = _links(x for x in answer["links"] if x.get("type") == "commentary")
+        else:  # too many to show: the commentaries, all of them, then some of each kind
+            commentaries = await self._pages(ref, MAX_COMMENTARY_PAGES, type="commentary")
+        if work:
+            wanted = of_work(commentaries, work)
+            if not wanted:  # a work that is no commentary may be on any page
+                found = found if whole else await self._pages(ref, MAX_WORK_PAGES)
+                wanted = of_work(found, work)
+            found = wanted
+        elif not whole:
+            kinds = await self._some_of_each(ref, answer["categories"])
+            found = by_turns(commentaries)[:MAX_COMMENTARIES] + kinds
         links = {}
         for link in found:
             if len(links) == MAX_LINKS:
                 break
-            kind = ", ".join(filter(None, [link["category"], link.get("type")]))
-            links.setdefault(link["ref"], Link(_string(link["ref"]), kind))
-        return list(links.values())
+            links.setdefault(link.ref, link)
+        return Links(links.values(), count_works(commentaries))
 
-    async def _some_of_each(self, ref: str, counts: dict) -> list[dict]:
-        """Too many links to show: the main commentaries, then some of each kind of text.
-
-        The service lists links in the alphabet's order, so the first ones alone would leave
-        out whole kinds, and the commentaries most often wanted.
-        """
-
+    async def _pages(self, ref: str, most: int, **args) -> list[Link]:
         def page(number: int):
-            return self._call("get_links", ref=ref, type="commentary", page=number)
+            return self._call("get_links", ref=ref, page=number, **args)
 
         first = await page(1)
-        numbers = range(2, min(first["pages"], MAX_COMMENTARY_PAGES) + 1)
+        numbers = range(2, min(first["pages"], most) + 1)
         rest = await asyncio.gather(*map(page, numbers))
-        commentaries = [link for answer in (first, *rest) for link in answer["links"]]
-        commentaries.sort(
-            key=lambda c: next(
-                (i for i, name in enumerate(_COMMENTATORS) if c["ref"].startswith(name)),
-                len(_COMMENTATORS),
-            )
-        )
+        return _links(link for answer in (first, *rest) for link in answer["links"])
 
+    async def _some_of_each(self, ref: str, counts: dict) -> list[Link]:
+        """Some of each kind of text, in turns.
+
+        The service lists links in the alphabet's order, so the first ones alone would leave
+        out whole kinds.
+        """
         order = {category: i for i, category in enumerate(_LINK_ORDER)}
         kinds = sorted(counts, key=lambda c: order.get(c, len(order)))[:MAX_LINK_CATEGORIES]
         groups = [(await self._call("get_links", ref=ref, category=c))["links"] for c in kinds]
-        turns = [
+        return _links(
             group[turn]
             for turn in range(max(map(len, groups), default=0))
             for group in groups
             if turn < len(group)
-        ]
-        return commentaries[:MAX_COMMENTARIES] + turns
+        )
 
     @_well_formed
     async def resolve(self, ref: str) -> Resolved | None:
@@ -550,6 +538,17 @@ class PageIndexBackend:
             return None
         name = _string(answer["ref"])
         return Resolved(name, _string(answer["he_ref"]), ref_url(self.base_url, name))
+
+
+def _links(found) -> list[Link]:
+    return [
+        Link(
+            _string(x["ref"]),
+            ", ".join(filter(None, [x["category"], x.get("type")])),
+            x.get("work") or "",
+        )
+        for x in found
+    ]
 
 
 def _category(item: dict) -> Entry:

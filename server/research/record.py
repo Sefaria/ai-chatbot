@@ -74,6 +74,7 @@ def record(run: ResearchRun) -> dict:
         "answer": run.answer,
         "plan_proposed": run.plan_proposed,
         "plan": run.plan,
+        "plan_report": run.plan_report,
         "title": run.title,
         "model": run.model or settings.DEEP_RESEARCH_MODEL,
         "model_fallback_from": run.model_fallback_from,

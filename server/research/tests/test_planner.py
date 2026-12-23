@@ -13,7 +13,11 @@ from research.tests.helpers import make_run
 pytestmark = pytest.mark.django_db
 
 MODEL = "claude-sonnet-4-6"
-LINES = ["When it is said", "How late", "Where they differ"]
+STEPS = [
+    {"title": t, "points": ["What the Mishnah says", "Who differs"]}
+    for t in ("When it is said", "How late", "Where they differ")
+]
+LINES = [f"{s['title']}\n- What the Mishnah says\n- Who differs" for s in STEPS]
 ECHO = "How do the sources describe the evening Shema?"
 
 
@@ -28,7 +32,7 @@ def plan(*submissions, **fields):
 
 @pytest.mark.parametrize("fields", [{}, {"clarification": "Which period?"}])
 def test_a_plan_is_taken_although_a_question_is_filled_in_too(fields):
-    result, replies = plan({"language": "en", "plan": LINES, "question": ECHO}, **fields)
+    result, replies = plan({"language": "en", "plan": STEPS, "question": ECHO}, **fields)
 
     assert (result.lines, result.question) == (LINES, "")
     assert not replies[0].is_error
@@ -37,15 +41,13 @@ def test_a_plan_is_taken_although_a_question_is_filled_in_too(fields):
 @pytest.mark.parametrize(
     "data,said",
     [
-        ({"plan": LINES}, 'language to "he" or "en"'),
+        ({"plan": STEPS}, 'language to "he" or "en"'),
         ({"language": "en"}, "neither a plan nor a question"),
-        ({"language": "en", "plan": LINES[:2]}, "has 2 lines"),
-        ({"language": "en", "plan": LINES * 2}, "has 6 lines"),
+        ({"language": "en", "plan": STEPS[:2]}, "has 2 steps"),
+        ({"language": "en", "plan": STEPS * 3}, "has 9 steps"),
         ({"language": "en", "plan": "one line"}, "must be a list"),
-        ({"language": "en", "plan": [*LINES, " "]}, "line 4 is empty"),
-        ({"language": "en", "plan": [*LINES, "x" * 201]}, "line 4 is 201 characters"),
-        ({"language": "en", "plan": [*LINES, 4]}, "line 4 is not text"),
-        ({"language": "en", "plan": LINES[:2], "question": ECHO}, "has 2 lines"),
+        ({"language": "en", "plan": [*STEPS, "a line"]}, "Step 4 is not a title with points"),
+        ({"language": "en", "plan": STEPS[:2], "question": ECHO}, "has 2 steps"),
         ({"language": "en", "question": "x" * 401}, "question is 401 characters"),
         ({"language": "en", "question": 4}, "question is not text"),
     ],
@@ -72,18 +74,18 @@ def test_a_refusal_names_the_problem(data, said):
     ],
 )
 def test_the_title_is_taken_and_a_plan_without_one_is_too(extra, title):
-    result, replies = plan({"language": "en", "plan": LINES, **extra})
+    result, replies = plan({"language": "en", "plan": STEPS, **extra})
 
     assert (result.lines, result.title) == (LINES, title)
     assert not replies[0].is_error
 
 
-def test_the_plan_tool_asks_for_a_title_and_short_lines():
+def test_the_plan_tool_asks_for_a_title_and_short_steps():
     properties = _schema(may_ask=False)["properties"]
 
     assert "Send with a plan" in properties["title"]["description"]
-    assert "60 characters" in properties["plan"]["description"]
-    assert "60 characters" in PROMPT.read_text(encoding="utf-8")
+    assert properties["plan"]["items"]["properties"]["title"]["maxLength"] == 90
+    assert "Aim for 60 characters" in PROMPT.read_text(encoding="utf-8")
 
 
 def test_a_second_question_is_refused_as_such():

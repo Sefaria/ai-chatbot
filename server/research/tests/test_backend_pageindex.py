@@ -288,7 +288,7 @@ async def test_parts_past_the_size_limit_are_not_fetched(fake, search, monkeypat
 
     assert passage.cut and len(fake.calls) == 1
     assert [s.ref for s in passage.versions[0].segments] == ["Long 1:1"]
-    assert "only the first 1 segments are shown" in render(passage)
+    assert ", 1 segments. To see the rest" in render(passage)
 
 
 async def test_one_language_and_escaped_lines(fake, search):

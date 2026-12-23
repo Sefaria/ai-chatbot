@@ -13,7 +13,7 @@ from . import record, states
 from .models import ResearchRun
 
 # The report goes into every later turn of its conversation, so its length is capped.
-REPORT_CONTEXT_CHARS = 12_000
+REPORT_CONTEXT_CHARS = 40_000
 _CUT = "[The report is cut here: it is longer than this.]"
 
 

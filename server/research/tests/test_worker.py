@@ -503,7 +503,8 @@ def test_logs_hold_no_research_text(caplog):
     secret = ["Zebrafish", "Quokka", "Narwhal", "Axolotl", "Pangolin", "Okapi"]
     question, asked, line, query, claim, note = (f"{word} text" for word in secret)
     run = new_run(question=question)
-    plan = {"tool": "submit_plan", "input": {"language": "en", "plan": [line, "b", "c"]}}
+    steps = [{"title": t, "points": [line, "b"]} for t in (line, "b", "c")]
+    plan = {"tool": "submit_plan", "input": {"language": "en", "plan": steps}}
     ask = {"tool": "submit_plan", "input": {"language": "en", "question": asked}}
     research = [
         {"tool": "find", "input": {"query": query}},

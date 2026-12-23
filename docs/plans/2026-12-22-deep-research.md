@@ -79,6 +79,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Preview: in the Coolify preview of #398 research is on for everyone signed in, and the worker runs beside gunicorn (`PREVIEW_PR` in `server/scripts/serve.sh`); production keeps a separate process.
 - Redesign (2026-12-23, chosen by Yotam from four directions): one card in the chat carries a run from plan to report, and what it reads collects in it under Sefaria's categories, each with its design-system colour. The report opens over the chat, with a row of sections and a way back. This replaces step 4's inline report, step list and help line.
 - Limits (2026-12-23, Yotam): 30 minutes, 150 tool calls and $10 a run, 10 runs a person a day, after two test runs ended on a limit; $50 a day for the site stays. Before: 8 minutes, 40, $2 and 3.
+- Depth (2026-12-23, asked for: deep research, nothing forced): a plan is steps with questions under them and says what the report will contain; long reads, links by work, a review before the report; effort high; limits are a safety net of 90 minutes, 600 tool calls and $12 a run, $90 a day for the site to begin with. Before: 30 minutes, 150, $10 and $50. A passage is now cut at 52,000 characters, the report reserve is 900 s and $3, planning may take 150 s. No paid run has measured any of it.
 - Redesign: the planner also names the research (`ResearchRun.title`), and each source keeps its primary category (`ResearchSource.category`), looked up beside the read. Without one a source is listed under "Other sources".
 - Report, after Yotam read real ones (2026-12-23): a source is a number in the text that opens it beside the chat, with no boxes or colour marks between the lines; the label on the assistant's own synthesis is gone, and one line at the end says whose wording it is; what was not found and the list of sources open on request; the row of sections is one wide control.
 - Search (2026-12-23, asked for by Yotam): `find` asks PageIndex and Sefaria's semantic search together; topic pages and dictionaries are tools of their own. Each person chooses which are used, on the plan; the Settings tab can use the same endpoint once it is out.
@@ -116,15 +117,15 @@ All requests are POST with the user token in the body, as elsewhere in the API. 
 
 | Path under `/api/v2/research/` | Body | Answer |
 |---|---|---|
-| `capability` | identity | `{enabled, available, runs_left, runs_total, minutes: [min, max]}` |
+| `capability` | identity | `{enabled, available, runs_left, runs_total, minutes: [usual least, usual most]}` |
 | `runs` | identity, `sessionId`, `messageId`, `text`, `locale` | 201 run |
 | `runs/<id>` | identity, `after` (last event seq) | run with new events |
 | `runs/<id>/answer` | identity, `text` or `skip` | run |
-| `runs/<id>/start` | identity, `plan` (optional edited lines) | run |
+| `runs/<id>/start` | identity, `plan` (optional edited steps), `plan_report` (optional) | run |
 | `runs/<id>/stop` | identity | run |
 | `active` | identity, `sessionId` | `{run or null}` |
 
-Run object: `{id, sessionId, messageId, status, question, clarification, plan[], minutes, sourcesRead, startedAt, elapsedSeconds, limitSeconds, stopReason, events[{seq, type, args}], report, reportMessageId, runsLeft}`.
+Run object: `{id, sessionId, messageId, status, question, clarification, plan[], planReport, minutes, sourcesRead, startedAt, elapsedSeconds, limitSeconds, stopReason, events[{seq, type, args}], report, reportMessageId, runsLeft}`.
 
 Event types: `search {query}`, `read {ref, he}`, `links {ref, he}`, `browse {title, he}`, `check {}`, `write {}`, `failed {type}`. The widget words them.
 

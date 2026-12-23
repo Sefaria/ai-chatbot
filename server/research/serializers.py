@@ -10,8 +10,10 @@ from .models import ResearchRun
 from .sources import SEARCHES, SOURCES
 
 MAX_QUESTION_CHARS = 4000
-MAX_PLAN_LINES = 5
-MAX_PLAN_LINE_CHARS = 200
+# A plan line is a step: its title, then a "- " line for each question under it.
+MAX_PLAN_LINES = 8
+MAX_PLAN_LINE_CHARS = 760
+MAX_PLAN_REPORT_CHARS = 600
 MAX_RUN_TITLE_CHARS = 80
 
 
@@ -44,6 +46,9 @@ class StartSerializer(serializers.Serializer):
         min_length=1,
         max_length=MAX_PLAN_LINES,
         required=False,
+    )
+    plan_report = serializers.CharField(
+        max_length=MAX_PLAN_REPORT_CHARS, required=False, allow_blank=True
     )
 
 
@@ -111,6 +116,7 @@ def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
         "title": run.title,
         "clarification": run.clarification or None,
         "plan": run.plan,
+        "planReport": run.plan_report,
         "minutes": limits.minutes_range(run.limit_seconds),
         "sourcesRead": run.sources_read,
         "startedAt": run.started_at.isoformat() if run.started_at else None,

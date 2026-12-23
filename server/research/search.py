@@ -16,7 +16,7 @@ import httpx
 
 from chat.V2.agent.sefaria_client import SefariaClient
 
-from .backends.base import DATA_NOTICE, Hit
+from .backends.base import DATA_NOTICE, NOTHING_IN_WORDS, Hit
 from .ledger import ref_key
 from .quotes import plain_text
 
@@ -31,12 +31,14 @@ MAX_RETRY_PAUSE = 5.0  # the most a "retry-after" is waited for
 CHECK_QUERY = "Sabbath"  # harmless: what a worker asks to see that search by meaning works
 CLIENT_SECONDS = 15  # of one request
 RRF_K = 60
-MAX_FOUND = 15  # places in one answer
-MAX_SNIPPET_CHARS = 200
-MAX_TOPIC_REFS = 15
+MAX_FOUND = 30  # places in one answer
+MEANING_HITS = 15  # asked of search by meaning, which is slow
+MAX_SNIPPET_CHARS = 300
+MAX_TOPIC_REFS = 30
 MAX_DESCRIPTION_CHARS = 600
 MAX_ENTRIES = 8  # of the dictionaries
 MAX_ENTRY_CHARS = 300
+MAX_SUGGESTIONS = 5  # of names, for a ref that is not one
 
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
 
@@ -102,7 +104,7 @@ class SefariaTools:
         # Not the client's semantic_search(): that one always asks for the linked passages
         # too, which the server may spend many seconds gathering. The request goes through
         # the client's connection all the same, so the API key is attached as for chat.
-        body = {"query": query, "result_limit": MAX_FOUND, "include_linked_refs": False}
+        body = {"query": query, "result_limit": MEANING_HITS, "include_linked_refs": False}
         if book:
             body["filters"] = {"index_title": book}
         try:
@@ -143,6 +145,16 @@ class SefariaTools:
             _short(_MARKDOWN_LINK.sub(r"\1", description), MAX_DESCRIPTION_CHARS),
             _main_refs(data.get("refs"), language),
         )
+
+    async def suggest(self, name: str) -> list[str]:
+        """Names of the library close to one that is not a ref."""
+        found = await self.client.clarify_name_argument(name, limit=20, type_filter="ref")
+        keys = [
+            o["key"]
+            for o in found.get("completion_objects", [])
+            if o.get("type") == "ref" and isinstance(o.get("key"), str)
+        ]
+        return list(dict.fromkeys(keys))[:MAX_SUGGESTIONS]
 
     async def dictionary(self, word: str) -> list[DictionaryEntry]:
         found = await self.client.search_in_dictionaries(word)
@@ -256,7 +268,7 @@ def render_found(results: list[tuple[Hit, list[str]]], notes: list[str]) -> str:
         f"{hit.ref} [{', '.join(names)}]: {_short(hit.snippet, MAX_SNIPPET_CHARS)}"
         for hit, names in results
     ]
-    return "\n".join([DATA_NOTICE, *(lines or ["Nothing found."]), *notes])
+    return "\n".join([DATA_NOTICE, *(lines or [NOTHING_IN_WORDS]), *notes])
 
 
 def render_topic(topic: Topic) -> str:

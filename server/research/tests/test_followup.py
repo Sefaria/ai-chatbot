@@ -108,7 +108,7 @@ def test_a_purged_run_loads_nothing(research_on):
 
 def test_a_long_report_is_cut_at_a_paragraph_and_says_so(research_on):
     paragraph = "x" * 999
-    reported("\n\n".join([paragraph] * 20))
+    reported("\n\n".join([paragraph] * 50))
 
     text = context_of()
 

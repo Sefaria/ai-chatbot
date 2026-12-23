@@ -24,14 +24,28 @@ _CLAIM = {
     "refs": ["Berakhot 2a"],
 }
 _FINDING = {"heading": "The time", "items": [_CLAIM]}
-_PLAN = ["When the evening Shema is said", "How late it may be said", "Where they differ"]
+_PLAN = [
+    {"title": title, "points": ["What the Mishnah says", "Who differs"]}
+    for title in ("When the evening Shema is said", "How late it may be said", "Where they differ")
+]
 _TITLE = "The time for the evening Shema"
 SCRIPT = {
-    "plan": [{"tool": "submit_plan", "input": {"language": "en", "title": _TITLE, "plan": _PLAN}}],
+    "plan": [
+        {
+            "tool": "submit_plan",
+            "input": {
+                "language": "en",
+                "title": _TITLE,
+                "plan": _PLAN,
+                "report": ["a comparison of views", "the central passages"],
+            },
+        }
+    ],
     "research": [
         {"tool": "find", "input": {"query": "evening Shema"}},
         {"tool": "read", "input": {"ref": "Berakhot 2a"}},
         {"tool": "note", "input": _FINDING},
+        {"tool": "review", "input": {"lines": [], "not_looked_for": []}},
         {"sleep": 6},  # long enough to watch the steps, or to press Stop
         {
             "tool": "submit_report",

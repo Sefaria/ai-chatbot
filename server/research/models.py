@@ -48,6 +48,8 @@ class ResearchRun(models.Model):
     clarification = models.TextField(blank=True, default="")
     answer = models.TextField(blank=True, default="")
     plan = models.JSONField(default=list)
+    # What the report will contain, as the plan says it: one phrase a line
+    plan_report = models.TextField(blank=True, default="")
     # The plan as the planner gave it: `plan` is what was started, which the person may edit
     plan_proposed = models.JSONField(default=list, blank=True)
     # A short name for the research, from the planner; "" when it gave none
