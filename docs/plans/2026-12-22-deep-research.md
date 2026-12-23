@@ -17,7 +17,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 
 - G1 With the flag off, ordinary chat and the widget are unchanged and no research code runs.
 - G2 An allowed user can ask, answer at most one clarifying question, edit and start a plan, watch real steps, stop, leave and come back.
-- G3 The report cites only passages opened in this run. A quote that is not word for word in its passage is removed, with the claim that rests on it.
+- G3 The report cites only passages opened in this run. A quote that is not word for word in its passage is removed, with the claim that rests on it; one that is almost word for word is replaced by the passage's own words.
 - G4 Code holds the limits: time, tool calls, dollars, runs per user per day, dollars per day for the site, runs at once. They hold on stop, timeout and crash.
 - G5 The research agent receives only the read-only research tools.
 - G6 The interface follows the design system, works in Hebrew and English, at 320 px, by keyboard and with a screen reader.
@@ -70,6 +70,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 6: limits and duplicates are checked before the guardrail call too. A check paid for and then refused by a limit is kept on an empty `failed` run that counts toward the day's dollars only.
 - Step 6: a `messageId` already taken outside the person's own rows is stored under a fresh id and answered like a new one.
 - Step 6: the run keeps no `owner_ids`; the app has one initial migration.
+- After the live runs: a quote item that is almost word for word in the passage it cites shows that passage's own words instead of being removed (`near` in `quotes.py`, with its limits as constants). A changed or dropped negation, a wholly different word, or two places that fit about equally well still remove it. Quoted words inside a claim keep the exact rule. The log holds only the number replaced.
 
 ## Insights
 

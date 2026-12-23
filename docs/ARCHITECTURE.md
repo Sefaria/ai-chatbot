@@ -289,6 +289,10 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
 - Endpoints: `capability`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
   run object per status is in `server/research/tests/fixtures/contract/`.
+- A quote item must be word for word in the passage it cites. One that is almost so (a prefix
+  letter, plene spelling, an abbreviation written out, one word added or dropped) is replaced by
+  the passage's own words. A changed negation, another word, or two places that fit about equally
+  well remove it, as does anything further off. Quoted words inside a claim must be exact.
 - A report with problems gets one repair: the model sends only the corrected items, by id, with
   `correct_report`, and the whole report is checked again. If time or money runs out meanwhile,
   the first report stands without what failed. Research stops early enough to leave

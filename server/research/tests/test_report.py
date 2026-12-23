@@ -1,12 +1,14 @@
 """The report: a strict shape, and nothing in it that the ledger does not bear out."""
 
 import json
+import logging
 import re
 from pathlib import Path
 
 import pytest
 from asgiref.sync import async_to_sync
 
+from research.backends.base import Passage, Segment, Version
 from research.ledger import Ledger
 from research.report import (
     Claim,
@@ -505,3 +507,90 @@ def test_a_hebrew_report_keeps_the_translation_of_an_english_quote(ledger):
     report, _ = checked(ledger, [quote(words, "Berakhot 2a:2", translation=words + " exactly")])
 
     assert items_of(report)[0]["translated_by"] == "assistant"
+
+
+# --- Near matches ---
+
+GEMARA = "אמר רבי יוחנן כל השומר שבת כהלכתה אין מוחלין לו על עונותיו אלא בתשובה גמורה"
+NEARLY = GEMARA.replace("עונותיו", "עוונותיו")
+
+
+def save(ledger, ref, *versions):
+    ledger.save(
+        Passage(
+            ref,
+            ref,
+            [Version(title, "he", "rtl", [Segment(f"{ref}:1", text)]) for title, text in versions],
+            1,
+        )
+    )
+
+
+def test_a_near_quote_takes_the_sources_words_and_keeps_what_rests_on_it(ledger, caplog):
+    save(ledger, "Shabbat 118b", ("Other", "אין כאן דבר"), ("Vilna", GEMARA))
+    logging.getLogger("chat").addHandler(caplog.handler)
+
+    with caplog.at_level(logging.INFO, logger="chat.research"):
+        _, result = submitted(
+            ledger,
+            [
+                quote(NEARLY, "Shabbat 118b", translation="Whoever keeps Shabbat."),
+                claim("On it.", ["Shabbat 118b"]),
+            ],
+            short_answer=[claim("From it.", ["Shabbat 118b"])],
+        )
+    logging.getLogger("chat").removeHandler(caplog.handler)
+    report = result.report.to_dict()
+
+    assert result.problems == [] and result.correctable == set()
+    assert items_of(report)[0] == {
+        "kind": "quote",
+        "text": GEMARA,
+        "ref": "Shabbat 118b",
+        "translation": "Whoever keeps Shabbat.",
+        "translated_by": "assistant",
+    }
+    assert [i["kind"] for i in items_of(report)] == ["quote", "claim"]
+    assert report["short_answer"]
+    assert [s["version"] for s in report["sources"]] == ["Vilna"]
+    assert "research quotes replaced: 1" in caplog.text
+    assert "Shabbat" not in caplog.text and "שבת" not in caplog.text
+
+
+def test_only_the_cited_ref_is_searched(ledger):
+    save(ledger, "Shabbat 118b", ("Vilna", GEMARA))
+
+    report, problems = checked(ledger, [quote(NEARLY, "Berakhot 2a:1")])
+
+    assert report["findings"] == []
+    assert problems
+
+
+def test_a_near_quote_inside_a_claims_prose_is_still_removed(ledger):
+    save(ledger, "Shabbat 118b", ("Vilna", GEMARA))
+
+    report, problems = checked(
+        ledger, [quote(NEARLY, "Shabbat 118b"), claim(f'He says "{NEARLY}".', ["Shabbat 118b"])]
+    )
+
+    assert [i["kind"] for i in items_of(report)] == ["quote"]
+    assert "not word for word" in problems[0]
+
+
+def test_a_hebrew_restatement_of_a_replaced_quote_is_dropped(ledger):
+    save(ledger, "Shabbat 118b", ("Vilna", GEMARA))
+    ledger.run.language = "he"
+
+    report, _ = checked(ledger, [quote(NEARLY, "Shabbat 118b", translation=NEARLY)])
+
+    assert items_of(report)[0]["text"] == GEMARA
+    assert items_of(report)[0]["translation"] == ""
+
+
+def test_a_corrected_quote_that_is_nearly_right_is_replaced_too(ledger):
+    save(ledger, "Shabbat 118b", ("Vilna", GEMARA))
+    report, result = submitted(ledger, [quote("words that are not there", "Shabbat 118b")])
+
+    fixed = correct(report, [{"id": "findings[0].items[0]", "text": NEARLY}], result.correctable)
+
+    assert items_of(check(fixed, ledger).report.to_dict())[0]["text"] == GEMARA

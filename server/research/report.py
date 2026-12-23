@@ -7,6 +7,7 @@ opened refs, and never taken from the model.
 """
 
 import copy
+import logging
 import math
 import re
 from dataclasses import asdict, dataclass, field
@@ -16,7 +17,9 @@ from urllib.parse import quote as url_quote
 from django.utils import timezone
 
 from .ledger import Ledger, Opened, ref_key
-from .quotes import found, inline_quotes, normalise, plain_text
+from .quotes import found, inline_quotes, near, normalise, plain_text
+
+logger = logging.getLogger("chat.research")
 
 MAX_TITLE_CHARS = 200
 MAX_TEXT_CHARS = 4000
@@ -290,15 +293,32 @@ class _Checker:
         self.correctable: set[str] = set()
         self.removed = False  # some item or position did not survive
         self.cited: dict[str, tuple[Opened, int]] = {}  # ref -> (passage, version used)
+        self.replaced = 0  # quotes now in the source's own words
+        self._matched: dict[tuple[str, str], tuple] = {}
 
         # Refs whose only quotes failed support nothing.
         passed, failed = set(), set()
         for item in items:
             if isinstance(item, Quote):
-                opened = ledger.find(item.ref)
-                ok = opened and _in_any(plain_text(item.text), [opened])
-                (passed if ok else failed).add(ref_key(opened.ref if opened else item.ref))
+                opened, match = self._match(item)
+                (passed if match else failed).add(ref_key(opened.ref if opened else item.ref))
         self.unsupported = {f for f in failed if not any(_related(f, p) for p in passed)}
+
+    def _match(self, item: Quote) -> tuple[Opened | None, tuple[str, int] | None]:
+        """The cited passage, and the quote as it is to be shown with the version it is in.
+
+        A quote that is word for word stays as written. One that is almost so becomes the
+        passage's own words. Only the cited ref is searched.
+        """
+        if (key := (item.ref, item.text)) not in self._matched:
+            opened = self.ledger.find(item.ref)
+            text, match = plain_text(item.text), None
+            if opened:
+                texts = [version.text for version in opened.versions]
+                used = next((i for i, t in enumerate(texts) if found(text, t)), None)
+                match = near(text, texts) if used is None else (text, used)
+            self._matched[key] = (opened, match)
+        return self._matched[key]
 
     def _cite(self, opened: Opened, quoted: int | None = None) -> str:
         """Note a source; the version a quote was found in is the one listed."""
@@ -346,16 +366,14 @@ class _Checker:
         return opened
 
     def item(self, item: Item, where: str) -> Item | None:
-        text = plain_text(item.text)
         if not isinstance(item, Quote):
+            text = plain_text(item.text)
             opened = self._supported(text, item.refs, where)
             refs = [self._cite(o) for o in opened]
             return type(item)(text, list(dict.fromkeys(refs))) if refs else None
 
-        opened = self.ledger.find(item.ref)
-        versions = opened.versions if opened else []
-        used = next((i for i, v in enumerate(versions) if found(text, v.text)), None)
-        if used is None:
+        opened, match = self._match(item)
+        if not match:
             fix = (
                 f"it is not word for word in {item.ref}. Copy the words exactly as that passage "
                 'has them, abbreviations and prefixes included; mark an omission with "...".'
@@ -365,7 +383,9 @@ class _Checker:
             )
             self._remove(where, f"Removed a quote from {item.ref}: {fix}")
             return None
-        translation, translated_by = self._translation(item, text, versions, used)
+        text, used = match
+        self.replaced += text != plain_text(item.text)
+        translation, translated_by = self._translation(item, text, opened.versions, used)
         return Quote(text, self._cite(opened, used), translation, translated_by)
 
     def _translation(self, item: Quote, text: str, versions: list, used: int) -> tuple[str, str]:
@@ -463,6 +483,8 @@ def check(report: Report, ledger: Ledger) -> Checked:
         else _NOT_FOUND_PREFIX.get(lang, _NOT_FOUND_PREFIX["en"]) + entry
         for entry in map(plain_text, report.not_found)
     ]
+    if checker.replaced:
+        logger.info("research quotes replaced: %d", checker.replaced)
     sources = checker.sources()
     clean = Report(
         title=plain_text(report.title),
