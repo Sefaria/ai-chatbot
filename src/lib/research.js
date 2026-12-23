@@ -175,7 +175,7 @@ export function hebrewNumber(number) {
  */
 export function labelOf(source, lang) {
   if (lang !== 'he' || !source.he) return source.ref;
-  const place = source.ref.match(/ (\d+[ab]?(?::\d+)*(?:-\d+)?)$/)?.[1].split(':') ?? [];
+  const place = source.ref.match(/ (\d+[ab]?(?::\d+[ab]?)*(?:-\d+)?)$/)?.[1].split(':') ?? [];
   const missing = place.slice(source.he.split(':').length);
   const hebrew = (part) => part.split('-').map((number) => hebrewNumber(+number)).join('-');
   return [source.he, ...missing.map(hebrew)].join(':');

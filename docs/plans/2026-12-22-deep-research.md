@@ -44,8 +44,8 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 1: two more settings, `DEEP_RESEARCH_MIN_MINUTES` (3) and `DEEP_RESEARCH_WORKER_STALE_SECONDS` (60).
 
 - Step 2: the search backend finds by keyword; semantic search is not used, as it needs a key and its answer has no settled shape.
-- Step 2: the ledger also keeps each passage's segments with their refs, so a cited segment or range is checked on its own. A segment's Hebrew ref is its passage's.
-- Step 2: a passage longer than 40,000 characters over both versions is cut between segments; the model is told, and only what it saw is kept.
+- Step 2: the ledger also keeps each passage's segments with their refs, so a cited segment or range is checked on its own. A segment's Hebrew ref is its section's name with its own number; a segment of a passage over several sections has none.
+- Step 2: a passage longer than 20,000 characters over both versions is cut between segments; the model is told, and only what it saw is kept.
 - Step 2: quotation marks inside a claim, around four words or more, are checked like a quote. A disagreement left with one position is removed.
 - Step 2: a translation is credited to a published version only when it is word for word in it, otherwise to the assistant. Each `not_found` entry is prefixed to say it concerns these searches.
 - Step 3: the guardrail runs in the web request (create, answer, edited plan), not in the worker. 422 `not_allowed_question` also carries `message`, the guardrail's public wording.
@@ -55,7 +55,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 3: notes are kept on the run. The saved report has `message_kind` `research_report`, with no change to the chat models. The rolling summary is written by code from the report, without a model call.
 - Step 3: a run cut by a limit is `partial` even with nothing noted; one that fails with nothing read is `failed`, with a short message in history. A report handed in before a limit was hit stays `done`.
 - Step 3: stopped, lost and crashed runs: a lease that ran out is taken up once; a third claim ends the run without a model call. SIGTERM does not count as a crash.
-- Step 3: new settings `DEEP_RESEARCH_MODEL`, `RESEARCH_LOOP`, `RESEARCH_SCRIPT`, `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150; 90 was less than the 93 s a real run took to write its report), `_RESERVE_USD` (0.4), `_PLAN_SECONDS` (60), `_PLAN_TTL_HOURS` (24), `_LEASE_SECONDS` (30), `_POLL_SECONDS` (0.5).
+- Step 3: new settings `DEEP_RESEARCH_MODEL`, `RESEARCH_LOOP`, `RESEARCH_SCRIPT`, `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150; 90 was less than the 93 s a real run took to write its report), `_RESERVE_USD` (2), `_PLAN_SECONDS` (60), `_PLAN_TTL_HOURS` (24), `_LEASE_SECONDS` (30), `_POLL_SECONDS` (0.5).
 - Step 4: research state is in `src/lib/researchSession.svelte.js`, with small `ResearchChip` and `ResearchIcon` components beside the three planned ones.
 - Step 4: step 5 must send `researchRunId` on the question and report messages of a conversation, and `researchStatus` (the run's status) on each history list row; the widget already reads both.
 - Step 4: the report has no thumbs up or down: feedback needs a trace id, and research is not traced.

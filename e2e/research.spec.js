@@ -660,6 +660,61 @@ test('quick changes to where to search end on the last one, also when an early o
   await expect(assistant.searchSwitch('topics')).not.toBeChecked();
 });
 
+/** The first request to save where to search is held until `release`; `sent` has every body. */
+async function holdFirstSave(context) {
+  const all = ['pageindex', 'semantic', 'topics', 'dictionaries'];
+  const held = { sent: [] };
+  const released = new Promise((resolve) => { held.release = resolve; });
+  await context.route('**/api/v2/research/preferences', async (route) => {
+    const body = route.request().postDataJSON();
+    held.sent.push(body);
+    if (held.sent.length === 1) await released;
+    return route.fulfill({ json: { sources: Object.fromEntries(all.map((name) => [name, body.sources.includes(name)])) } });
+  });
+  return held;
+}
+
+test('the next user waits for no save of the previous one', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  const held = await holdFirstSave(context);
+  await assistant.askResearch(QUESTION);
+  await assistant.research.getByRole('button', { name: /^Where to search/ }).click();
+  await assistant.searchSwitch('dictionaries').click();
+  await expect.poll(() => held.sent.length).toBe(1);
+
+  await assistant.setUserId('another-user-token');
+  // The new user's own choice, not the previous one's
+  const choice = assistant.research.getByRole('button', { name: 'Where to search (4 of 4)' });
+  await expect(choice).toBeVisible();
+  if (await choice.getAttribute('aria-expanded') !== 'true') await choice.click();
+  await assistant.searchSwitch('semantic').click();
+  await expect.poll(() => held.sent.at(-1).userId).toBe('another-user-token');
+  expect(held.sent.at(-1).sources).toEqual(['pageindex', 'topics', 'dictionaries']);
+
+  await assistant.researchButton('plan.start').click();
+  await expect(assistant.heading('running.title')).toBeVisible();
+  expect(server.bodies('start').map((body) => body.userId)).toEqual(['another-user-token']);
+});
+
+test('what the previous user had not sent yet is never sent as the next one', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  const held = await holdFirstSave(context);
+  await assistant.askResearch(QUESTION);
+  await assistant.research.getByRole('button', { name: /^Where to search/ }).click();
+  // One save on its way, one queued behind it, and a Start waiting for both
+  await assistant.searchSwitch('dictionaries').click();
+  await assistant.searchSwitch('topics').click();
+  await assistant.researchButton('plan.start').click();
+  await expect.poll(() => held.sent.length).toBe(1);
+
+  await assistant.setUserId('another-user-token');
+  await expect.poll(() => server.bodies('capability').at(-1).userId).toBe('another-user-token');
+  held.release();
+  await page.waitForTimeout(1000);
+  expect(held.sent).toHaveLength(1);
+  expect(server.bodies('start')).toEqual([]);
+});
+
 test('a server that gives no choice of sources shows none', async ({ page, context }) => {
   const { assistant } = await setUp(page, context, { capability: { sources: undefined } });
   await assistant.askResearch(QUESTION);

@@ -339,7 +339,7 @@ def test_markdown_speaks_the_language_of_the_report(ledger):
 
     assert "## מקורות" in text
     assert "דוח חלקי" in text
-    assert "[ברכות ב׳ א](https://www.sefaria.org/Berakhot.2a.1)" in text
+    assert "[ברכות ב׳ א:א׳](https://www.sefaria.org/Berakhot.2a.1)" in text
 
 
 def test_markdown_escapes_what_the_model_wrote(ledger):

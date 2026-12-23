@@ -177,7 +177,7 @@ async def test_what_was_read_bears_out_quotes(search):
         ledger = Ledger(make_run())
         ledger.save(passage)
         segment = ledger.find("Berakhot 2a:1")
-        assert segment.he_ref == "ברכות ב׳ א"
+        assert segment.he_ref == "ברכות ב׳ א:א׳"
         assert any(found("מאימתי קורין את שמע בערבין", v.text) for v in segment.versions)
         assert ledger.find("Berakhot 2a:1-2")
         assert ledger.find("ברכות ב׳ א")

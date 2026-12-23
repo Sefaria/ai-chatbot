@@ -248,3 +248,8 @@ test('a line of a page has its own Hebrew name', () => {
   assert.equal(labelOf({ ref: 'Genesis 1:26', he: 'בראשית א׳' }, 'en'), 'Genesis 1:26');
   assert.deepEqual([15, 16, 115, 246, 7, 500].map(hebrewNumber), ['ט״ו', 'ט״ז', 'קט״ו', 'רמ״ו', 'ז׳', 'ת״ק']);
 });
+
+test('a line of a Zohar page is not merged with the page\'s other lines', () => {
+  const name = (ref) => labelOf({ ref, he: 'זוהר א׳:ט״ו א' }, 'he');
+  assert.equal(name('Zohar 1:15a:5'), 'זוהר א׳:ט״ו א:ה׳');
+});

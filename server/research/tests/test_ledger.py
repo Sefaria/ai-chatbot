@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from asgiref.sync import async_to_sync
 
-from research.backends.base import NotFound, Passage
+from research.backends.base import NotFound, Passage, Segment, Version
 from research.category import Categories
 from research.ledger import Ledger
 from research.models import ResearchRun
@@ -65,7 +65,7 @@ def test_finds_a_passage_a_segment_and_a_range(passages):
     assert whole.ref == "Berakhot 2a"
     assert [v.language for v in whole.versions] == ["he", "en"]
     assert segment.ref == "Berakhot 2a:2"
-    assert segment.he_ref == "ברכות ב׳ א"
+    assert segment.he_ref == "ברכות ב׳ א:ב׳"
     assert segment.versions[1].text == "And the Sages say: Until midnight."
     assert span.ref == "Berakhot 2a:2-3"
     assert span.versions[1].text.startswith("And the Sages")
@@ -184,3 +184,75 @@ def test_links_use_the_sefaria_of_the_run():
     assert Ledger(make_run()).base_url == "https://www.sefaria.org"
     run = make_run(sefaria_base_url="https://www.sefaria.org.il/")
     assert Ledger(run).base_url == "https://www.sefaria.org.il"
+
+
+def opened(he_ref, ref, *segment_refs):
+    """A ledger holding one passage, its segments with these refs."""
+    ledger = Ledger(make_run())
+    segments = [Segment(r, "מילים") for r in segment_refs]
+    ledger.save(Passage(ref, he_ref, [Version("", "he", "rtl", segments)], len(segments), False))
+    return ledger
+
+
+@pytest.mark.parametrize(
+    "ref, he_ref, segments, cited, expected",
+    [
+        # A page or chapter: the segment's name is the section's and its own number
+        ("Berakhot 2a", "ברכות ב׳ א", ["Berakhot 2a:3"], "Berakhot 2a:3", "ברכות ב׳ א:ג׳"),
+        (
+            "Genesis 1",
+            "בראשית א׳",
+            ["Genesis 1:15", "Genesis 1:16"],
+            "Genesis 1:15-16",
+            "בראשית א׳:ט״ו-ט״ז",
+        ),
+        # A range inside one section
+        (
+            "Ketubot 105a:7-9",
+            "כתובות ק״ה א:ז׳-ט׳",
+            ["Ketubot 105a:7", "Ketubot 105a:8", "Ketubot 105a:9"],
+            "Ketubot 105a:8",
+            "כתובות ק״ה א:ח׳",
+        ),
+        ("Zohar 1:15a", "זוהר א׳:ט״ו א", ["Zohar 1:15a:5"], "Zohar 1:15a:5", "זוהר א׳:ט״ו א:ה׳"),
+        # A hyphen in a book's Hebrew title is not a range
+        ("Book 2", "ספר אבן-עזרא ב׳", ["Book 2:4"], "Book 2:4", "ספר אבן-עזרא ב׳:ד׳"),
+        (
+            "Book 2:4-5",
+            "ספר אבן-עזרא ב׳:ד׳-ה׳",
+            ["Book 2:4", "Book 2:5"],
+            "Book 2:5",
+            "ספר אבן-עזרא ב׳:ה׳",
+        ),
+        # A single segment keeps the name it came with
+        ("Genesis 1:1", "בראשית א׳:א׳", ["Genesis 1:1"], "Genesis 1:1", "בראשית א׳:א׳"),
+        # More than one section: the name of the whole is not the segment's, so it has none
+        (
+            "Berakhot 2a-2b",
+            "ברכות ב׳ א-ברכות ב׳ ב",
+            ["Berakhot 2a:3", "Berakhot 2b:3"],
+            "Berakhot 2b:3",
+            "",
+        ),
+        ("Genesis 1-2", "בראשית א׳-בראשית ב׳", ["Genesis 1:3", "Genesis 2:3"], "Genesis 2:3", ""),
+        (
+            "Genesis 1:31-2:2",
+            "בראשית א׳:ל״א-בראשית ב׳:ב׳",
+            ["Genesis 1:31", "Genesis 2:1", "Genesis 2:2"],
+            "Genesis 2:1",
+            "",
+        ),
+    ],
+)
+def test_a_cited_segment_has_its_own_hebrew_name_or_none(ref, he_ref, segments, cited, expected):
+    assert opened(he_ref, ref, *segments).find(cited).he_ref == expected
+
+
+def test_a_segment_takes_its_name_from_whichever_read_gives_one():
+    ledger = opened("ברכות ב׳ א-ברכות ב׳ ב", "Berakhot 2a-2b", "Berakhot 2a:3", "Berakhot 2b:3")
+    segments = [Segment("Berakhot 2a:3", "מילים")]
+    ledger.save(
+        Passage("Berakhot 2a", "ברכות ב׳ א", [Version("", "he", "rtl", segments)], 1, False)
+    )
+
+    assert ledger.find("Berakhot 2a:3").he_ref == "ברכות ב׳ א:ג׳"

@@ -7,7 +7,7 @@ What the service does not tell: the title of a text's version. A passage comes a
 heading for each ref and under it one line of Hebrew or Aramaic and one of English, so the
 versions here have a language and a direction and no title.
 
-One connection serves a run and is closed with it. A call that does not get through is tried
+A run keeps a few connections, one for each call while it lasts, and closes them. A call that does not get through is tried
 again on a new connection (the service restarts daily), within TOTAL_SECONDS. The token goes
 into the Authorization header only, and no message here holds it, the address, a query or a ref.
 """
@@ -270,9 +270,14 @@ class PageIndexBackend:
         self._busy: set[_Connection] = set()
         self._closing: set[asyncio.Task] = set()
         self._slots = asyncio.Semaphore(CONCURRENT_CALLS)
+        self._closes = 0  # a call that began before the last close() keeps and opens nothing
 
     async def close(self) -> None:
-        for connection in [*self._idle, *self._busy]:
+        self._closes += 1
+        # One still connecting is left to its call: closed now, it would open all the same.
+        opened = [connection for connection in self._busy if connection.open]
+        self._busy.difference_update(opened)
+        for connection in [*self._idle, *opened]:
             self._drop(connection)
         self._idle.clear()
         await asyncio.gather(*self._closing)
@@ -283,7 +288,7 @@ class PageIndexBackend:
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
 
-    async def _send(self, tool: str, args: dict) -> tuple[str, bool]:
+    async def _send(self, tool: str, args: dict, closes: int) -> tuple[str, bool]:
         """(text, is it an error) of one tool call, retried while it does not get through."""
         if not self.url:
             raise BackendError("PAGEINDEX_MCP_URL is not set")
@@ -291,12 +296,16 @@ class PageIndexBackend:
         deadline = loop.time() + TOTAL_SECONDS
         delays = list(RETRY_DELAYS)
         while True:
+            if self._closes != closes:
+                raise BackendError("the backend was closed")
             connection = self._idle.pop() if self._idle else _Connection(self.url, self._token)
             self._busy.add(connection)
             answered = False
             try:
                 async with asyncio.timeout(min(CALL_SECONDS, max(deadline - loop.time(), 0))):
                     client = await connection.connected()
+                    if self._closes != closes:
+                        raise BackendError("the backend was closed")
                     result = await client.call_tool_mcp(tool, args)
                 text = result.content[0].text
                 answered = True
@@ -304,21 +313,24 @@ class PageIndexBackend:
             except Exception as exc:
                 why = connection.why(exc)
                 final = connection.wire.too_large or connection.wire.status in (401, 403)
+                final = final or self._closes != closes
                 if final or not delays or loop.time() + delays[0] >= deadline:
                     logger.warning("pageindex tool=%s failed: %s", tool, why)
                     raise BackendError(why) from None
             finally:
-                self._busy.discard(connection)
-                if answered:
-                    self._idle.append(connection)
-                else:
-                    self._drop(connection)
+                if connection in self._busy:  # else close() has closed it
+                    self._busy.remove(connection)
+                    if answered and self._closes == closes:
+                        self._idle.append(connection)
+                    else:
+                        self._drop(connection)
             await asyncio.sleep(delays.pop(0))
 
     async def _call(self, tool: str, **args) -> dict:
         args = {k: v[:MAX_ARGUMENT_CHARS] if isinstance(v, str) else v for k, v in args.items()}
+        closes = self._closes  # read before the wait for a slot
         async with self._slots:
-            text, is_error = await self._send(tool, args)
+            text, is_error = await self._send(tool, args, closes)
         if is_error:
             if text.startswith("name a chapter"):
                 raise TooBroad(tool)

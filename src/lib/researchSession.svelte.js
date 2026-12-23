@@ -80,6 +80,8 @@ export function createResearch(host) {
     requested = '';
     followed = null;
     looked.clear();
+    // The next user never waits behind a save of this one
+    choice = saved = saving = null;
   }
 
   /** Once per user. A failure, or anything but `enabled`, means no chip. */
@@ -324,7 +326,10 @@ export function createResearch(host) {
     skip: (runId) => answer(runId, { skip: true }),
     // After a choice of sources still on its way: the run takes them when it starts
     start: async (runId, plan) => {
+      const mine = epoch;
       await saving;
+      // Not sent as another user
+      if (mine !== epoch) return null;
       return act(runId, () => api().start(runId, plan));
     },
     /** Where research searches: { name: on }, or null when the server gives no choice. */
@@ -339,8 +344,9 @@ export function createResearch(host) {
       change({ ...(choice ?? capability.sources), [name]: on });
       const asked = choice;
       // One after another, so that the last choice is also the last one saved
-      const request = Promise.resolve(saving).then(() =>
-        api().preferences(Object.keys(asked).filter((key) => asked[key])));
+      // Still unsent when the user changes: never sent, as api() would send it as the new one
+      const request = Promise.resolve(saving).then(() => (mine !== epoch ? {}
+        : api().preferences(Object.keys(asked).filter((key) => asked[key]))));
       saving = request.then(() => {}, () => {});
       let kept;
       try {

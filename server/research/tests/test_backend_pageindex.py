@@ -144,6 +144,80 @@ async def test_a_call_given_up_from_outside_leaves_the_next_one_a_sound_connecti
     assert not search._busy and not search._idle
 
 
+@pytest.fixture
+def made(monkeypatch):
+    """Every connection the backend makes, with how often it was closed."""
+    made = []
+
+    class Counted(pageindex._Connection):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.closes = 0
+            made.append(self)
+
+        async def close(self):
+            self.closes += 1
+            await super().close()
+
+    monkeypatch.setattr(pageindex, "_Connection", Counted)
+    return made
+
+
+def assert_all_closed_once(search, made):
+    assert not search._idle and not search._busy
+    assert [c.closes for c in made] == [1] * len(made)
+    assert not any(c.client.is_connected() for c in made)
+
+
+@pytest.mark.parametrize("calls", [1, 6], ids=["one", "more than run at once"])
+async def test_close_keeps_no_connection_of_a_call_still_connecting(fake, search, made, calls):
+    import asyncio
+
+    running = [asyncio.create_task(search.read("Genesis 1:1")) for _ in range(calls)]
+    await asyncio.sleep(0)
+    await search.close()
+    await asyncio.gather(*running, return_exceptions=True)
+    await asyncio.sleep(0.1)
+
+    assert len(made) <= pageindex.CONCURRENT_CALLS
+    assert_all_closed_once(search, made)
+    # A call made after it works as before
+    assert (await search.read("Genesis 1:1")).ref == "Genesis 1:1"
+    assert len(search._idle) == 1
+
+
+async def test_close_keeps_no_connection_of_a_call_in_flight(fake, search, made, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(pageindex, "CALL_SECONDS", 2)
+    fake.answer("resolve_ref", {"query": "Slow 1"}, {"ref": "Slow 1", "he_ref": "x"})
+    running = asyncio.create_task(search.resolve("Slow 1"))
+    while not fake.calls:
+        await asyncio.sleep(0.01)
+    await search.close()
+    await asyncio.gather(running, return_exceptions=True)
+    await search.close()
+
+    assert len(made) == 1
+    assert_all_closed_once(search, made)
+
+
+async def test_no_new_connection_is_made_for_a_retry_after_close(fake, search, made, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(pageindex, "RETRY_DELAYS", (0.3, 0.3, 0.3))
+    fake.stop()
+    running = asyncio.create_task(search.read("Genesis 1:1"))
+    while not made or not made[0].closes:  # the first attempt has failed
+        await asyncio.sleep(0.01)
+    await search.close()
+
+    with pytest.raises(BackendError):
+        await running
+    assert len(made) == 1
+    assert_all_closed_once(search, made)
+
+
 # --- Bad answers ---
 
 

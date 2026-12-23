@@ -304,8 +304,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   never uses one backend in the other's place.
   - `pageindex` (default): the [sefaria-pageindex](https://github.com/Sefaria/sefaria-pageindex)
     service, an MCP server over streamable HTTP at `PAGEINDEX_MCP_URL`, with `PAGEINDEX_TOKEN` in
-    the Authorization header only. One connection per run; a call that does not get through is
-    retried on a new one within 60 s (the service restarts daily), then the model is told the
+    the Authorization header only. A run keeps a small pool of connections, one for each call while
+    it lasts; a call that does not get through is retried on another within 60 s (the service restarts daily), then the model is told the
     library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
   - `sefaria`: the Sefaria API.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all
@@ -326,10 +326,11 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - PageIndex gives no version titles: a passage has its Hebrew or Aramaic and its English text,
   reports leave the version out, and a translation found in it is labelled as from the library.
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
-  passage opened) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
+  passage opened), `ResearchPreference` (each
+  person's choice of where to search) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
 - The planner also names the run (`title`, "" if it gave none). Each source carries its book's
   Sefaria primary category (`category`): the `sefaria` backend's read gives it, otherwise
-  `category.py` asks once per book beside the read, for at most 2 s, and "" stands for unknown.
+  `category.py` asks once per book beside the read, for at most 3 s, and "" stands for unknown.
 - History carries `researchRunId` on a run's messages and `researchStatus` on list rows. Deleting
   a conversation deletes its research; the emptied run row stays for the daily limits.
   `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report

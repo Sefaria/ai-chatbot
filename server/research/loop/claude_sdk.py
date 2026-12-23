@@ -60,11 +60,12 @@ def _usage(data: dict | None, before: Usage | None = None) -> Usage:
 
 def _shortened(message: SystemMessage) -> Usage | None:
     """What it cost, about, when the CLI put a summary in place of a full context. It reports no
-    usage for that call, though its own total and its budget include it."""
+    usage for that call, though its own total and its budget include it. The call reads the
+    conversation from the prompt cache, so it is priced as that."""
     if message.subtype != "compact_boundary":
         return None
     read = (message.data.get("compact_metadata") or {}).get("pre_tokens")
-    return Usage(read if isinstance(read, int) else 0, SUMMARY_TOKENS)
+    return Usage(0, SUMMARY_TOKENS, 0, read if isinstance(read, int) else 0)
 
 
 class _Open:

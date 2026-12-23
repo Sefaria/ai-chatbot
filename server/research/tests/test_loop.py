@@ -175,9 +175,10 @@ def test_the_summary_of_a_full_context_is_charged():
     other = SystemMessage(subtype="init", data={})
     _, seen = run_loop(FakeClient([other, full, odd]))
 
-    assert [(i, u.input_tokens, u.output_tokens) for i, _, u in seen] == [
-        ("summary-1", 250_000, 8_000),
-        ("summary-2", 0, 8_000),
+    # The summary's request reads the same conversation, from the prompt cache
+    assert [(i, u) for i, _, u in seen] == [
+        ("summary-1", Usage(0, 8_000, 0, 250_000)),
+        ("summary-2", Usage(0, 8_000)),
     ]
 
 

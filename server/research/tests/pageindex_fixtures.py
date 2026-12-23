@@ -74,6 +74,10 @@ class FakePageIndex:
                 import anyio
 
                 await anyio.sleep(30)
+            if "Slow 1" in args.values():
+                import anyio
+
+                await anyio.sleep(0.5)
             text, is_error = self.answers.get(
                 call_key(params.name, args), (f"no fixture for {params.name}", True)
             )

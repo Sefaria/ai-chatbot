@@ -36,6 +36,53 @@ def ref_key(ref: str) -> str:
     return " ".join(re.sub(r"[_.:]", " ", ref.replace("–", "-")).casefold().split())
 
 
+_HEBREW_NUMBERS = tuple(
+    zip(
+        (400, 300, 200, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1),
+        "תשרקצפעסנמלכיטחזוהדגבא",
+        strict=True,
+    )
+)
+
+
+def _hebrew_number(number: int) -> str:
+    """7 → ז׳, 26 → כ״ו, 15 → ט״ו (as hebrewNumber in the widget)."""
+    letters = ""
+    for value, letter in _HEBREW_NUMBERS:
+        while number >= value:
+            letters += letter
+            number -= value
+    letters = letters.replace("יה", "טו").replace("יו", "טז")
+    return f"{letters[:-1]}״{letters[-1]}" if len(letters) > 1 else f"{letters}׳"
+
+
+def _section_he(source: ResearchSource, section: str) -> str:
+    """The Hebrew name of `section`, when the opened passage's name tells it, else ""."""
+    key = ref_key(section)
+    if key == ref_key(source.ref):
+        return source.he_ref
+    # A range of lines inside it: its name is the section's, then ":ז׳-ט׳"
+    within = re.fullmatch(r"(.*):\d+[-–]\d+", source.ref)
+    if within and key == ref_key(within[1]):
+        name, _, last = source.he_ref.rpartition(":")
+        if re.search("[-–]", last):
+            return name
+    return ""
+
+
+def _he_name(source: ResearchSource, segment_ref: str, end: str | None) -> str:
+    """The Hebrew name of one segment, or of a range from it to number `end`, else "".
+    The passage's name is never given to a part of it: parts would share a name."""
+    if end is None and ref_key(segment_ref) == ref_key(source.ref):
+        return source.he_ref
+    section, _, number = segment_ref.rpartition(":")
+    name = _section_he(source, section) if section and number.isdigit() else ""
+    if not name:
+        return ""
+    last = f"-{_hebrew_number(int(end))}" if end else ""
+    return f"{name}:{_hebrew_number(int(number))}{last}"
+
+
 class Ledger:
     def __init__(self, run: ResearchRun):
         self.run = run
@@ -94,21 +141,26 @@ class Ledger:
             wanted = [ref]
         keys = [ref_key(w) for w in wanted]
 
-        matches = {}  # (version, language) -> (source, {key: (segment ref, text)})
+        matches = {}  # (version, language) -> (sources by key, {key: (segment ref, text)})
         for source in self.sources():
             for segment_ref, text in source.segments:
                 segment_key = ref_key(segment_ref)
                 if segment_key in keys:
                     version = (source.version_title, source.language)
-                    matches.setdefault(version, (source, {}))[1][segment_key] = (segment_ref, text)
+                    holders, texts = matches.setdefault(version, ({}, {}))
+                    holders.setdefault(segment_key, []).append(source)
+                    texts[segment_key] = (segment_ref, text)
 
         versions, name, he_ref, category = [], "", "", ""
-        for (title, language), (source, segments) in matches.items():
+        for (title, language), (holders, segments) in matches.items():
             if len(segments) != len(set(keys)):
                 continue
             versions.append(OpenedVersion(title, language, "\n".join(segments[k][1] for k in keys)))
-            name, he_ref = segments[keys[0]][0], source.he_ref
-            category = category or source.category
+            name = segments[keys[0]][0]
+            # A line read twice (alone, in a page) takes the name of the read that has one
+            for source in holders[keys[0]]:
+                he_ref = he_ref or _he_name(source, name, span[3] if span else None)
+                category = category or source.category
             if span:
                 name = f"{name}-{span[3]}"
         return Opened(name, he_ref, versions, category) if versions else None
