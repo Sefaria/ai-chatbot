@@ -28,6 +28,7 @@ from .base import (
     count_works,
     limit_passage,
     of_work,
+    source_only,
 )
 
 MAX_COMMENTARIES = 20  # of the links shown, when there are more than fit
@@ -125,7 +126,7 @@ class SefariaBackend:
             raise NotFound(str(data["error"]))
         return data
 
-    async def read(self, ref: str) -> Passage:
+    async def read(self, ref: str, translation: bool = True) -> Passage:
         # get_text() asks for one version and drops the Hebrew ref and the direction.
         data = await self._get("api/v3/texts", ref, {"version": ["source", "translation"]})
         name = data.get("ref") or ref
@@ -154,6 +155,9 @@ class SefariaBackend:
             raise NotFound(ref)
 
         total = max(len(v.segments) for v in versions)
+        left_out = False
+        if not translation:
+            versions, left_out = source_only(versions)
         versions, kept = limit_passage(versions, MAX_PASSAGE_CHARS)
         return Passage(
             name,
@@ -162,6 +166,7 @@ class SefariaBackend:
             total,
             cut=kept < total,
             category=category_name(data.get("primary_category")),
+            translation_left_out=left_out,
         )
 
     async def links(self, ref: str, work: str = "") -> Links:
