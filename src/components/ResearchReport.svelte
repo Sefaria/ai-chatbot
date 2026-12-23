@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { _, locale } from '../i18n/index.js';
-  import { distinct, labelOf, numberSources, refLink } from '../lib/research.js';
+  import { PAGEINDEX_GUIDE, distinct, labelOf, numberSources, refLink } from '../lib/research.js';
   import { tooltip } from '../lib/tooltip.js';
   import ResearchIcon from './ResearchIcon.svelte';
   import ResearchSources from './ResearchSources.svelte';
@@ -131,7 +131,7 @@
     {/each}
   </nav>
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="scroller" bind:this={scroller} onscroll={scrolled} onclick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onLink?.(e); }}>
+  <div class="scroller" bind:this={scroller} onscroll={scrolled} onclick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('[data-plain-link]')) onLink?.(e); }}>
     <article class="report research-text" {lang} dir={lang === 'he' ? 'rtl' : 'ltr'} aria-labelledby={titleId}>
       <header>
         <h3 id={titleId} tabindex="-1" data-research-heading dir="auto">{report.title}</h3>
@@ -182,6 +182,10 @@
         {@render fold('sources', word('report.sources', { count: distinct(sources, lang).length }), allSources)}
       </div>
       <p class="research-meta">{word('report.method')}</p>
+      {#if report.stats.pageindex}
+        <p class="research-meta after">{word('report.pageindex')}
+          <a href={PAGEINDEX_GUIDE} target="_blank" rel="noopener noreferrer" data-plain-link>{word('report.pageindex.link')}</a></p>
+      {/if}
     </article>
   </div>
 </div>
@@ -214,6 +218,8 @@
   .scroller { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .report { max-width: 65ch; margin-inline: auto; padding: var(--spacing-2xlarge); display: flex; flex-direction: column; gap: var(--spacing-2xlarge); }
   .report > :global(*) { min-width: 0; margin: 0; }
+  /* Close under the line before it */
+  .report > p.after { margin-block-start: calc(var(--spacing-small) - var(--spacing-2xlarge)); }
   header { display: flex; flex-direction: column; gap: var(--spacing-xsmall); }
   section { display: flex; flex-direction: column; gap: var(--spacing-medium); }
   h3, h4, h5, p, blockquote { margin: 0; }

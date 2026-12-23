@@ -101,6 +101,8 @@ def test_a_whole_run(fake, language, category_lookups):
     source = done.report["sources"][0]
     assert (source["ref"], source["he"], source["version"]) == ("Berakhot 2a", "ברכות ב׳ א", "")
     assert source["url"] == "https://www.sefaria.org/Berakhot.2a"
+    # The saved report says so itself: the setting can change after it
+    assert done.report["stats"]["pageindex"] is True
     if language == "en":
         assert exact["translation"] and exact["translated_by"] == ""
     assert TOKEN not in str(done.report) + str([e.args for e in done.events.all()])

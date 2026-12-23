@@ -294,6 +294,8 @@
     "assistant.research.report.nav.disagreements": "Disputes",
     "assistant.research.report.sources": "Sources ({count})",
     "assistant.research.report.method": "The wording is the assistant's. Quotes are word for word from their source. A number opens the source.",
+    "assistant.research.report.pageindex": "Searched with PageIndex, Sefaria's open search through the books' tables of contents.",
+    "assistant.research.report.pageindex.link": "How it works, and how to use it in your own Claude",
     "assistant.research.choice.title": "Where to search ({on} of {all})",
     "assistant.research.choice.help": "Your choice is kept for the next researches too.",
     "assistant.research.choice.error": "Your choice could not be saved. Please try again.",

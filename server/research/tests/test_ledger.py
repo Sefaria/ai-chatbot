@@ -248,6 +248,24 @@ def test_a_cited_segment_has_its_own_hebrew_name_or_none(ref, he_ref, segments, 
     assert opened(he_ref, ref, *segments).find(cited).he_ref == expected
 
 
+@pytest.mark.parametrize(
+    "he_ref, expected",
+    [
+        ("בראשית א׳:ט״ו", "בראשית א׳:ט״ו-ט״ז"),
+        # A name that does not end with the line's number can't be made into a range's
+        ("בראשית א׳, פסוק ראשון", ""),
+    ],
+)
+def test_a_range_of_lines_read_one_by_one_is_named_from_the_first(he_ref, expected):
+    ledger = opened(he_ref, "Genesis 1:15", "Genesis 1:15")
+    segments = [Segment("Genesis 1:16", "מילים")]
+    ledger.save(
+        Passage("Genesis 1:16", "בראשית א׳:ט״ז", [Version("", "he", "rtl", segments)], 1, False)
+    )
+
+    assert ledger.find("Genesis 1:15-16").he_ref == expected
+
+
 def test_a_segment_takes_its_name_from_whichever_read_gives_one():
     ledger = opened("ברכות ב׳ א-ברכות ב׳ ב", "Berakhot 2a-2b", "Berakhot 2a:3", "Berakhot 2b:3")
     segments = [Segment("Berakhot 2a:3", "מילים")]

@@ -5,9 +5,11 @@
 import { test, expect } from '@playwright/test';
 import { mockChatServer } from './support/mockChatServer.js';
 import { mockResearchServer } from './support/mockResearchServer.js';
+import { readFileSync } from 'node:fs';
 import { AssistantPage, t } from './pages/assistantPage.js';
 
 const QUESTION = 'How do the sources describe the evening Shema?';
+const he = JSON.parse(readFileSync(new URL('../src/i18n/locales/he.json', import.meta.url), 'utf-8'));
 
 async function setUp(page, context, options) {
   await mockChatServer(context);
@@ -143,6 +145,50 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   await expect(assistant.input).toBeEnabled();
   await expect(assistant.researchChip).toHaveAttribute('aria-pressed', 'false');
   await assistant.ask('And the morning Shema?');
+});
+
+/** The report of a run whose library was PageIndex says so. */
+async function pageindexReport(page, context, changes) {
+  const { server, assistant } = await running(page, context);
+  const { report } = (server.now('done'), server.run);
+  server.now('done', { report: { ...report, ...changes, stats: { ...report.stats, pageindex: true } } });
+  await assistant.readReport();
+  return assistant;
+}
+
+for (const lang of ['en', 'he']) {
+  test(`a report searched with PageIndex ends by saying so, with a guide (${lang})`, async ({ page, context }) => {
+    const assistant = await pageindexReport(page, context, { lang });
+    const line = assistant.report.locator('> p').last();
+    const word = lang === 'he' ? (key) => he[key] : t;
+    await expect(line).toContainText(word('assistant.research.report.pageindex'));
+    const link = line.getByRole('link', { name: word('assistant.research.report.pageindex.link') });
+    await expect(link).toHaveAttribute('href', 'https://github.com/Sefaria/sefaria-pageindex/blob/main/docs/connect-to-claude.md');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+}
+
+test('the guide opens as an ordinary link, not the way a source does', async ({ page, context }) => {
+  await context.route('https://github.com/**', (route) => route.fulfill({ body: 'guide' }));
+  const assistant = await pageindexReport(page, context);
+  // A source link is taken over by the widget, which calls window.open itself
+  await page.evaluate(() => {
+    window.opened = [];
+    window.open = (url) => window.opened.push(url);
+  });
+  const popup = page.waitForEvent('popup');
+  await assistant.report.getByRole('link', { name: t('assistant.research.report.pageindex.link') }).click();
+  await popup;
+  expect(await page.evaluate(() => window.opened)).toEqual([]);
+});
+
+test('a report that does not say it used PageIndex has no such line', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  server.now('done');
+  await assistant.readReport();
+  await expect(assistant.report).toContainText(t('assistant.research.report.method'));
+  await expect(assistant.report).not.toContainText('PageIndex');
 });
 
 test('text from the model is shown as text', async ({ page, context }) => {
@@ -709,9 +755,16 @@ test('what the previous user had not sent yet is never sent as the next one', as
 
   await assistant.setUserId('another-user-token');
   await expect.poll(() => server.bodies('capability').at(-1).userId).toBe('another-user-token');
+  const answered = page.waitForResponse('**/api/v2/research/preferences');
   held.release();
-  await page.waitForTimeout(1000);
-  expect(held.sent).toHaveLength(1);
+  await (await answered).finished();
+  // The page has its answer, so anything queued is sent by now: it would reach the server
+  // before this save of the new user's own
+  const choice = assistant.research.getByRole('button', { name: /^Where to search/ });
+  if (await choice.getAttribute('aria-expanded') !== 'true') await choice.click();
+  await assistant.searchSwitch('semantic').click();
+  await expect.poll(() => held.sent.at(-1).sources).toEqual(['pageindex', 'topics', 'dictionaries']);
+  expect(held.sent.map((body) => body.userId)).toEqual(['test-user-token', 'another-user-token']);
   expect(server.bodies('start')).toEqual([]);
 });
 

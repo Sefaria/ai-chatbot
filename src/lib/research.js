@@ -126,6 +126,9 @@ export function viewOf(run) {
   };
 }
 
+/** What a report searched with PageIndex links to. */
+export const PAGEINDEX_GUIDE = 'https://github.com/Sefaria/sefaria-pageindex/blob/main/docs/connect-to-claude.md';
+
 // Sefaria's main categories in the library's order, each with its design-system colour
 const CATEGORIES = [
   ['Tanakh', 'tanakh', '--category-tanakh-teal'],
@@ -175,9 +178,13 @@ export function hebrewNumber(number) {
  */
 export function labelOf(source, lang) {
   if (lang !== 'he' || !source.he) return source.ref;
-  const place = source.ref.match(/ (\d+[ab]?(?::\d+[ab]?)*(?:-\d+)?)$/)?.[1].split(':') ?? [];
+  const place = source.ref.match(/ (\d+[ab]?(?::\d+[ab]?)*(?:-\d+[ab]?)?)$/)?.[1].split(':') ?? [];
   const missing = place.slice(source.he.split(':').length);
-  const hebrew = (part) => part.split('-').map((number) => hebrewNumber(+number)).join('-');
+  // A folio is its number and its amud: 15a is ט״ו א
+  const hebrew = (part) => part.split('-').map((number) => {
+    const amud = { a: ' א', b: ' ב' }[number.at(-1)];
+    return amud ? hebrewNumber(+number.slice(0, -1)) + amud : hebrewNumber(+number);
+  }).join('-');
   return [source.he, ...missing.map(hebrew)].join(':');
 }
 

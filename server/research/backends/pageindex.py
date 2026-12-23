@@ -260,6 +260,8 @@ def _segments(ref: str, text: str) -> list[tuple[str, str, str]]:
 
 
 class PageIndexBackend:
+    is_pageindex = True  # a report of what it searched says so
+
     def __init__(self, url: str, token: str = "", base_url: str = ""):
         """`base_url` is the run's Sefaria, for links to what was read."""
         self.url, self._token = url, token

@@ -253,3 +253,10 @@ test('a line of a Zohar page is not merged with the page\'s other lines', () => 
   const name = (ref) => labelOf({ ref, he: 'זוהר א׳:ט״ו א' }, 'he');
   assert.equal(name('Zohar 1:15a:5'), 'זוהר א׳:ט״ו א:ה׳');
 });
+
+test('a folio the Hebrew name lacks is written as its number and amud', () => {
+  const name = (ref) => labelOf({ ref, he: 'זוהר א׳' }, 'he');
+  assert.equal(name('Zohar 1:15a:5'), 'זוהר א׳:ט״ו א:ה׳');
+  assert.equal(name('Zohar 1:15b'), 'זוהר א׳:ט״ו ב');
+  assert.equal(name('Zohar 1:15a-15b'), 'זוהר א׳:ט״ו א-ט״ו ב');
+});

@@ -76,11 +76,16 @@ def _he_name(source: ResearchSource, segment_ref: str, end: str | None) -> str:
     if end is None and ref_key(segment_ref) == ref_key(source.ref):
         return source.he_ref
     section, _, number = segment_ref.rpartition(":")
-    name = _section_he(source, section) if section and number.isdigit() else ""
-    if not name:
+    if not (section and number.isdigit()):
         return ""
-    last = f"-{_hebrew_number(int(end))}" if end else ""
-    return f"{name}:{_hebrew_number(int(number))}{last}"
+    first = _hebrew_number(int(number))
+    if ref_key(segment_ref) == ref_key(source.ref):
+        # A range from a line read alone: its name, when that ends with the line's number
+        name = source.he_ref if source.he_ref.rpartition(":")[2] == first else ""
+    else:
+        name = _section_he(source, section)
+        name = f"{name}:{first}" if name else ""
+    return f"{name}-{_hebrew_number(int(end))}" if name and end else name
 
 
 class Ledger:

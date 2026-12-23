@@ -79,6 +79,7 @@ def test_happy_path_from_question_to_saved_report():
     assert done.events.get(type="read").args["category"] == "Talmud"
     assert {s.category for s in done.sources.all()} == {"Talmud"}
     assert {s["category"] for s in done.report["sources"]} == {"Talmud"}
+    assert "pageindex" not in done.report["stats"]  # its library is the Sefaria API
     message = answer_message(run)
     assert (message.role, message.message_kind, message.status) == (
         "assistant",

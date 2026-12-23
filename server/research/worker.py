@@ -329,6 +329,9 @@ class Worker:
             to, reason, report = S.FAILED, "error", None
 
         if report:
+            # Kept on the report: the setting can change after it is saved
+            if getattr(agent.backend, "is_pageindex", False):
+                report.stats["pageindex"] = True
             add_event(run.id, "write")
         message_id = self._save_message(run, report)
         states.move(

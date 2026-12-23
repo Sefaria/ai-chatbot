@@ -293,6 +293,8 @@
     "assistant.research.report.nav.disagreements": "מחלוקות",
     "assistant.research.report.sources": "מקורות ({count})",
     "assistant.research.report.method": "הניסוח הוא של העוזר. הציטוטים מובאים מילה במילה מן המקור. לחיצה על מספר פותחת את המקור.",
+    "assistant.research.report.pageindex": "החיפוש נעשה ב־PageIndex, החיפוש הפתוח של ספריא דרך תוכני העניינים של הספרים.",
+    "assistant.research.report.pageindex.link": "איך זה עובד, ואיך להשתמש בו ב־Claude שלכם",
     "assistant.research.choice.title": "איפה לחפש ({on} מתוך {all})",
     "assistant.research.choice.help": "הבחירה נשמרת גם למחקרים הבאים.",
     "assistant.research.choice.error": "הבחירה לא נשמרה. אפשר לנסות שוב.",
