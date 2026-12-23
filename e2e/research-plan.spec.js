@@ -68,7 +68,9 @@ test('a step opens on a press, and one control opens or closes all', async ({ pa
 });
 
 test('an old plan of short lines reads as before, with nothing to open', async ({ page, context }) => {
-  const { assistant } = await setUp(page, context, { changes: null });
+  // A run from before plans had questions or a line on the report
+  const old = { plan: ['The Mishnah', 'The Talmud', 'The codes'], planReport: undefined };
+  const { assistant } = await setUp(page, context, { changes: old });
   await expect(assistant.research.getByRole('listitem')).toHaveCount(3);
   await expect(assistant.research.locator('.steps [aria-expanded]')).toHaveCount(0);
   await expect(assistant.researchButton('plan.open_all')).toHaveCount(0);
