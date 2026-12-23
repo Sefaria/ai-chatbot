@@ -408,6 +408,15 @@ def test_a_library_failure_is_shown_and_the_research_goes_on():
     assert reload(other).status == S.DONE
 
 
+def test_a_ref_the_library_does_not_know_asks_for_its_spelling():
+    queued()
+    w = worker(research=[{"tool": "read", "input": {"ref": "Nowhere 1"}}, READ, submit()])
+
+    w.run_once()
+
+    assert "spelling" in w.loop.replies[0][1].text
+
+
 def test_two_workers_and_one_run():
     run = queued()
     first, second = worker(), worker()

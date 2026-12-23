@@ -199,7 +199,11 @@ class ResearchAgent:
             try:
                 return ToolReply(await action(**values))
             except NotFound:
-                return ToolReply("There is no such text in the library.", is_error=True)
+                return ToolReply(
+                    "There is no such text in the library under that spelling. Check the book "
+                    "and part names against a ref a tool gave you.",
+                    is_error=True,
+                )
             except Exception as exc:
                 # The type only: messages of HTTP errors hold the query or the ref.
                 logger.warning(

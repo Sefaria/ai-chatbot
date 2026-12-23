@@ -5,6 +5,7 @@ import pytest
 from research.agent import PROMPT, ResearchAgent
 from research.budget import Budget
 from research.models import ResearchRun
+from research.report import check, parse
 
 PROMPT_TEXT = " ".join(PROMPT.read_text(encoding="utf-8").split())
 
@@ -20,6 +21,10 @@ def schemas():
         "correct_report",
         "a Hebrew quote has no translation",
         "Each short answer item says one thing",
+        "share a numbering",
+        "as in the ref you read",
+        "Not looked for in these searches:",
+        "לא נבדק בחיפושים אלה:",
     ],
 )
 def test_the_research_prompt_says(said):
@@ -31,3 +36,17 @@ def test_the_translation_field_says_when_to_leave_it_out():
     quote = schemas()["submit_report"]["properties"]["short_answer"]["items"]["oneOf"][1]
 
     assert "Empty for a Hebrew quote" in quote["properties"]["translation"]["description"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entry",
+    ["Not looked for in these searches: a later code.", "לא נבדק בחיפושים אלה: ערוך השולחן"],
+)
+def test_what_was_not_looked_for_is_not_called_not_found(entry):
+    from research.ledger import Ledger
+    from research.tests.helpers import make_run
+
+    report = parse({"title": "T", "short_answer": [], "findings": [], "not_found": [entry]})
+
+    assert check(report, Ledger(make_run(language="he"))).report.not_found == [entry]
