@@ -79,7 +79,7 @@
     {@render again(!run.report)}
   </div>
   {#if run.report && showFound}
-    <div class="lc-response-package research-run"><ResearchReport report={run.report} banner={view.banner} base={research.sefariaBase} /></div>
+    <div class="lc-response-package research-run"><ResearchReport report={run.report} banner={view.banner} limitMinutes={run.minutes[1]} base={research.sefariaBase} /></div>
   {/if}
 {/snippet}
 
@@ -162,7 +162,7 @@
       {@render note('assistant.research.plan.expired')}
       <div class="research-actions">{@render again(true)}</div>
     {:else if kind === 'report' && run.report}
-      <ResearchReport report={run.report} banner={view.banner} base={research.sefariaBase}
+      <ResearchReport report={run.report} banner={view.banner} limitMinutes={run.minutes[1]} base={research.sefariaBase}
         date={entry.restored ? run.startedAt : null} />
     {/if}
   </div>

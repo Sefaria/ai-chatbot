@@ -103,9 +103,17 @@ const KINDS = {
   partial: 'report'
 };
 
+const LIMITS = ['time_limit', 'tool_limit', 'cost_limit'];
+
+/** Why a report is partial, by the name of its `partial.*` string: which limit, when that is known. */
+function bannerOf({ report, stopReason }) {
+  if (!report?.partial) return null;
+  return report.partial_reason === 'limit' && LIMITS.includes(stopReason) ? stopReason : report.partial_reason;
+}
+
 /** What to show for a run, and what the text box is for meanwhile. */
 export function viewOf(run) {
-  const { status, report } = run;
+  const { status } = run;
   let composer = 'open';
   if (BUSY.includes(status)) composer = 'busy';
   if (status === 'needs_answer') composer = 'answer';
@@ -113,7 +121,7 @@ export function viewOf(run) {
   return {
     kind: KINDS[status] ?? status,
     composer,
-    banner: report?.partial ? report.partial_reason : null
+    banner: bannerOf(run)
   };
 }
 

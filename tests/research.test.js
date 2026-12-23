@@ -21,7 +21,10 @@ test('every contract run object has a view, with the composer the state needs', 
     const view = viewOf(contract(name));
     assert.deepEqual([name, view.kind, view.composer], [name, kind, composer]);
   }
-  assert.equal(viewOf(contract('partial')).banner, 'limit');
+  for (const reason of ['time_limit', 'tool_limit', 'cost_limit']) {
+    assert.equal(viewOf({ ...contract('partial'), stopReason: reason }).banner, reason);
+  }
+  assert.equal(viewOf({ ...contract('partial'), stopReason: 'other' }).banner, 'limit');
   assert.equal(viewOf(contract('stopped')).banner, 'stopped');
   assert.equal(viewOf(contract('done')).banner, null);
 });

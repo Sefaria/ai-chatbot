@@ -6,7 +6,7 @@
 
   // Everything from the model is rendered as text. `banner`: why the report is partial, or null.
   // `date`: set when seen again, not watched.
-  let { report, banner = null, date = null, base = undefined } = $props();
+  let { report, banner = null, limitMinutes = 0, date = null, base = undefined } = $props();
 
   let sourcesOpen = $state(false);
   let lang = $derived(report.lang === 'he' ? 'he' : 'en');
@@ -63,7 +63,7 @@
 {#if banner}
   <p class="report-banner">
     <ResearchIcon name="info" size={16} />
-    {$_(`assistant.research.partial.${banner}`)}
+    {$_(`assistant.research.partial.${banner}`, { values: { max: limitMinutes } })}
   </p>
 {/if}
 <article class="report" {lang} dir={lang === 'he' ? 'rtl' : 'ltr'} aria-labelledby={titleId}>

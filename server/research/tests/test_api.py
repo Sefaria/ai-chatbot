@@ -410,3 +410,14 @@ def test_logs_hold_no_text(caplog):
         post(f"runs/{created['id']}/stop")
 
     assert "private question" not in caplog.text
+
+
+def test_the_minutes_shown_follow_the_time_setting(settings):
+    settings.DEEP_RESEARCH_MAX_SECONDS = 720
+    settings.DEEP_RESEARCH_MAX_TOOL_CALLS = 60
+
+    assert post("capability").json()["minutes"] == [3, 12]
+    run = create().json()
+    assert run["minutes"] == [3, 12]
+    row = ResearchRun.objects.get(pk=run["id"])
+    assert (row.limit_seconds, row.limit_tool_calls) == (720, 60)

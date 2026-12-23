@@ -18,18 +18,28 @@ from typing import NamedTuple
 MARKS = "\"'`׳״‘’‚‛“”„‟«»"
 MIN_INLINE_WORDS = 4
 CUT = re.compile(r"\[\s*(?:\.\.\.|…)\s*\]|\.\.\.|…")
+_POINTS = "\u0591-\u05bd\u05bf-\u05c7"  # vowels and cantillation, without the maqaf
+
+
+def _straight(mark: str) -> re.Pattern:
+    """Quotes that open and close with " or with ״, which inside a word are gershayim.
+
+    Prefix letters may be attached to the opening one (ש"..."), unless what follows makes it an
+    abbreviation: a single letter (כ"ד), or the inflected דו"חות and שו"תים.
+    """
+    prefix = (
+        rf"(?![ושדהכלבמ]*(?:דו{mark}ח|שו{mark}ת))(?:[ושדהכלבמ][{_POINTS}]*){{1,3}}"
+        rf"(?={mark}(?![א-ת](?![\w'׳’{_POINTS}])))"
+    )
+    inside = rf"[^{mark}\n]*?(?:(?<=[\w{_POINTS}]){mark}(?=\w)[^{mark}\n]*?)*"
+    return re.compile(rf"(?<![^\s(\[\-—:־])(?:{prefix})?{mark}(?=\S)({inside})(?<=\S){mark}(?!\w)")
+
+
 INLINE = (
     re.compile(r"“([^“”]+)”"),
     re.compile(r"«([^«»]+)»"),
     re.compile(r"„([^„“]+)“"),
-    # Straight quotes and ״, which inside a word are gershayim. Prefix letters may be attached to
-    # the opening one (ש"..."), unless one letter follows it: that is an abbreviation (כ"ד).
-    re.compile(
-        r"(?<![^\s(\[\-—:])"
-        r"(?:(?:[ושדהכלבמ][\u0591-\u05bd\u05bf-\u05c7]*){1,3}"
-        r"(?=[\"״](?![א-ת](?![\w'׳’\u0591-\u05bd\u05bf-\u05c7]))))?"
-        r"[\"״](?=\S)([^\"״\n]*?(?:(?<=\w)[\"״](?=\w)[^\"״\n]*?)*)(?<=\S)[\"״](?!\w)"
-    ),
+    *(_straight(mark) for mark in '"״'),
 )
 
 # Limits of near matching. In two real runs the near misses it takes scored 0.971 to 0.997 (a

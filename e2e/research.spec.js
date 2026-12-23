@@ -252,12 +252,22 @@ test('a stop that cannot be confirmed says so and can be tried again', async ({ 
   await expect(assistant.researchButton('stop')).toBeEnabled();
 });
 
-test('a run that reached its limit shows the partial report straight away', async ({ page, context }) => {
-  const { server, assistant } = await running(page, context);
-  server.now('partial');
-  await expect(assistant.research).toContainText(t('assistant.research.partial.limit'));
-  await expect(assistant.report).toBeVisible();
-});
+for (const [stopReason, lang, says] of [
+  ['time_limit', 'en', 'the research reached its time limit (12 minutes) before'],
+  ['tool_limit', 'en', 'the research used all its searches and readings before'],
+  ['cost_limit', 'en', 'the research reached its cost limit before'],
+  ['time_limit', 'he', 'המחקר הגיע למגבלת הזמן (12 דקות) לפני'],
+  ['tool_limit', 'he', 'המחקר ניצל את כל החיפושים והקריאות שלו לפני'],
+  ['cost_limit', 'he', 'המחקר הגיע למגבלת העלות לפני']
+]) {
+  test(`a run that reached its ${stopReason} shows the partial report and names the limit (${lang})`, async ({ page, context }) => {
+    const { server, assistant } = await running(page, context);
+    if (lang === 'he') await assistant.setInterfaceLanguage('he');
+    server.now('partial', { stopReason, minutes: [3, 12] });
+    await expect(assistant.research).toContainText(says);
+    await expect(assistant.report).toBeVisible();
+  });
+}
 
 test('a failed run says so', async ({ page, context }) => {
   const { server, assistant } = await running(page, context);

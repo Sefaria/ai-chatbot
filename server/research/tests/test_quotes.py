@@ -107,6 +107,31 @@ def test_an_abbreviation_does_not_open_a_quote(prose):
     assert inline_quotes(prose) == []
 
 
+@pytest.mark.parametrize(
+    "prose",
+    [
+        'לפי הדו"חות שהוגשו, החכמים אמרו ש"זמן של רחמים" הוא.',
+        'בדו"חות ובשו"תים רבים נאמר ש"רחמים" גדולים',
+    ],
+)
+def test_an_inflected_abbreviation_does_not_swallow_the_words_after_it(prose):
+    assert inline_quotes(prose) == []
+
+
+@pytest.mark.parametrize(
+    "prose,quote",
+    [
+        ('נאמר "אמר לו הרב ״לך לשלום״ והלך לביתו" שם', "אמר לו הרב ״לך לשלום״ והלך לביתו"),
+        ('נאמר "כך פירש רַשִׁ״י את הפסוק הזה" שם', "כך פירש רַשִׁ״י את הפסוק הזה"),
+        ('נאמר "כך פירש רַשִׁ"י את הפסוק הזה" שם', 'כך פירש רַשִׁ"י את הפסוק הזה'),
+        ('אמרו ש־"כל אדם חייב בדבר הזה"', "כל אדם חייב בדבר הזה"),
+        ("אמרו ה־״כל אדם חייב בדבר הזה״", "כל אדם חייב בדבר הזה"),
+    ],
+)
+def test_inline_quotes_with_marks_inside_or_after_a_maqaf(prose, quote):
+    assert quote in inline_quotes(prose)
+
+
 def test_an_abbreviation_does_not_hide_the_quote_after_it():
     prose = 'בש"ס כתוב "זמן של רחמים גדולים" וכן בכ"ד מקומות'
     assert inline_quotes(prose) == ["זמן של רחמים גדולים"]
