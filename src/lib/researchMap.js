@@ -38,12 +38,23 @@ const searchTools = (args) => (args.searches ?? []).map(({ name, engine, hits, f
   ...(everywhere && { everywhere })
 }));
 
-function stepFrom({ seq, type, args }) {
-  const step = { id: `s${seq}`, seq, kind: type, tools: [], results: args.results ?? [], passages: [] };
+/** Gives a ref with no Hebrew name the one its passage came with, when that very ref was opened. */
+function hebrewNames(events) {
+  const known = new Map(events.filter(({ type, args }) => type === 'read' && args?.he)
+    .map(({ args }) => [refKey(args.ref), args.he]));
+  return (ref, he) => he || known.get(refKey(ref));
+}
+
+function stepFrom({ seq, type, args }, named) {
+  const step = { id: `s${seq}`, seq, kind: type, tools: [], results: [], passages: [] };
+  step.results = (args.results ?? []).map((result) => {
+    const he = named(result.ref, result.he);
+    return he ? { ...result, he } : result;
+  });
   if (type === 'search') {
     return { ...step, query: args.query, tools: searchTools(args), heldTo: args.in ?? null };
   }
-  if (type === 'links') return { ...step, title: args.ref, he: args.he, hits: args.hits, from: args.from };
+  if (type === 'links') return { ...step, title: args.ref, he: named(args.ref, args.he), hits: args.hits, from: args.from };
   // A topic page is browsed too, and says so by its search
   if (args.searches) return { ...step, kind: 'topic', title: args.title, he: args.he, query: args.query, tools: searchTools(args) };
   return { ...step, title: args.title, he: args.he, hits: args.hits, from: args.from };
@@ -60,6 +71,8 @@ export function researchMap(run) {
   const recorded = events.some(({ args = {} }) => args.searches || args.results || args.from !== undefined);
   const grouped = recorded && events.some(({ args = {} }) => lineOf(args, plan));
   const cited = run.report?.sources?.map((source) => source.ref) ?? null;
+
+  const named = hebrewNames(events);
 
   const groups = new Map();
   const group = (number) => {
@@ -117,7 +130,7 @@ export function researchMap(run) {
     openedBlock = null;
     const step = failed
       ? { id: `s${seq}`, seq, kind: 'failed', what: args.type, tools: [], results: [], passages: [] }
-      : stepFrom(event);
+      : stepFrom(event, named);
     bySeq.set(seq, step);
     group(number).steps.push(step);
   }
