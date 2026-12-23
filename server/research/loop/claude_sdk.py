@@ -23,7 +23,9 @@ from claude_agent_sdk import (
     ResultMessage,
     SystemMessage,
     TextBlock,
+    ThinkingBlock,
     ToolAnnotations,
+    ToolUseBlock,
     create_sdk_mcp_server,
     tool,
 )
@@ -33,6 +35,7 @@ from django.conf import settings
 from .base import (
     Limits,
     LoopResult,
+    Observer,
     OnUsage,
     Resume,
     ShouldStop,
@@ -73,6 +76,20 @@ def _usage(data: dict | None, before: Usage | None = None) -> Usage:
         data.get("cache_creation_input_tokens") or before.cache_creation_tokens,
         data.get("cache_read_input_tokens") or before.cache_read_tokens,
     )
+
+
+def _observe(message: AssistantMessage, observer: Observer) -> None:
+    if not message.message_id or message.model == "<synthetic>":
+        return
+    observer.message_start(message.message_id, message.model, message.usage or {})
+    for block in message.content:
+        if isinstance(block, TextBlock):
+            observer.block(message.message_id, "text", block.text)
+        elif isinstance(block, ThinkingBlock):
+            observer.block(message.message_id, "thinking", block.thinking)
+        elif isinstance(block, ToolUseBlock):
+            called = {"id": block.id, "name": block.name, "input": block.input}
+            observer.block(message.message_id, "tool", called)
 
 
 def _log_refusal(category: str) -> None:
@@ -168,8 +185,11 @@ class ClaudeSDKLoop:
                             if isinstance(message, StreamEvent):
                                 details = message.event.get("delta", {}).get("stop_details")
                                 category = (details or {}).get("category") or category
-                                streaming = await self._stream(message.event, streaming, on_usage)
+                                streaming = await self._stream(
+                                    message.event, streaming, on_usage, limits.observer
+                                )
                             elif isinstance(message, AssistantMessage):
+                                _observe(message, limits.observer)
                                 if message.message_id and message.usage:
                                     await on_usage(
                                         message.message_id, message.model, _usage(message.usage)
@@ -181,6 +201,9 @@ class ClaudeSDKLoop:
                                 if shortened := _shortened(message):
                                     summary = f"summary-{uuid.uuid4().hex}"
                                     await on_usage(summary, self.model, shortened)
+                                    limits.observer.compacted(
+                                        message.data.get("compact_metadata") or {}, shortened
+                                    )
                             elif isinstance(message, ResultMessage):
                                 result.usage = _usage(message.usage)
                                 # The session's total may be cumulative: never added up
@@ -210,12 +233,15 @@ class ClaudeSDKLoop:
             finally:
                 if result.ended == "refused":
                     _log_refusal(category)
+                    limits.observer.refused(category)
                     if category == "reasoning_extraction":
                         result.ended = "error"  # no other model is tried
                 if streaming:
                     # Cut off mid-message: the API still bills what was written.
                     written = max(streaming.usage.output_tokens, streaming.chars // 2)
                     usage = replace(streaming.usage, output_tokens=written)
+                    cut = {"output_tokens": written}
+                    limits.observer.message_end(streaming.id, cut, estimated=True)
                     await on_usage(streaming.id, streaming.model, usage)
         return result
 
@@ -234,12 +260,18 @@ class ClaudeSDKLoop:
                 await asyncio.wait_for(client.interrupt(), INTERRUPT_SECONDS)
             raise
 
-    async def _stream(self, event: dict, streaming: _Open | None, on_usage: OnUsage):
+    async def _stream(
+        self, event: dict, streaming: _Open | None, on_usage: OnUsage, observer: Observer
+    ):
         kind = event.get("type")
         if kind == "message_start":
             message = event.get("message", {})
             streaming = _Open(message.get("id"), message.get("model"), _usage(message.get("usage")))
+            observer.message_start(streaming.id, streaming.model, message.get("usage") or {})
             await on_usage(streaming.id, streaming.model, streaming.usage)
+        elif kind == "message_stop":
+            observer.message_stop()
+            return None
         elif not streaming:
             return None
         elif kind == "content_block_delta":
@@ -248,6 +280,8 @@ class ClaudeSDKLoop:
             streaming.chars += sum(len(delta.get(part) or "") for part in parts)
         elif kind == "message_delta":
             streaming.usage = _usage(event.get("usage"), streaming.usage)
+            stop_reason = event.get("delta", {}).get("stop_reason")
+            observer.message_end(streaming.id, event.get("usage"), stop_reason)
             await on_usage(streaming.id, streaming.model, streaming.usage)
             return None
         return streaming

@@ -5,6 +5,7 @@ whole feature locally with RESEARCH_LOOP=scripted.
 The script is {"plan": [step, ...], "research": [step, ...]}. A step has any of:
 "tool" and "input", "text", "sleep" (seconds), "usage" (token counts), "model", and, from
 Python only, "call" (an async function). "end_turn" is a turn that ends without a tool call.
+"compact" (the tokens before) is the context being shortened.
 "api_error" ends the run as a refused API call does.
 """
 
@@ -28,6 +29,15 @@ from .base import (
 from .refusal import ApiResult
 
 DEFAULT_USAGE = {"input_tokens": 100, "output_tokens": 50}
+
+
+def _as_api(usage: Usage) -> dict:
+    return {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cache_creation_input_tokens": usage.cache_creation_tokens,
+        "cache_read_input_tokens": usage.cache_read_tokens,
+    }
 
 
 class ScriptedLoop:
@@ -75,12 +85,28 @@ class ScriptedLoop:
                     continue
                 if "api_error" in step:
                     return ApiResult(text, "error", api_status=step["api_error"])
+                message_id, model = f"{prefix}-{number}", step.get("model", self.model)
+                if "compact" in step:
+                    cut = Usage(0, 16_000, 0, step["compact"])
+                    await on_usage(message_id, model, cut)
+                    limits.observer.compacted({"pre_tokens": step["compact"]}, cut)
+                    continue
                 usage = Usage(**step.get("usage", DEFAULT_USAGE))
-                await on_usage(f"{prefix}-{number}", step.get("model", self.model), usage)
+                limits.observer.message_start(message_id, model, _as_api(usage))
+                await on_usage(message_id, model, usage)
                 if should_stop():
                     raise Stopped
                 if "sleep" in step:
                     await unless_stopped(asyncio.sleep(step["sleep"]), should_stop)
+                said = step.get("text")
+                limits.observer.block(message_id, "text", said)
+                if "tool" in step:
+                    called = {"id": f"{message_id}-tool", "name": step["tool"]}
+                    called["input"] = step.get("input", {})
+                    limits.observer.block(message_id, "tool", called)
+                stop_reason = "tool_use" if "tool" in step else "end_turn"
+                limits.observer.message_end(message_id, stop_reason=stop_reason)
+                limits.observer.message_stop()
                 if "call" in step:
                     await unless_stopped(step["call"](), should_stop)
                 if "tool" in step:

@@ -36,11 +36,37 @@ class Usage:
     cache_read_tokens: int = 0
 
 
+class Observer:
+    """What a loop says of its messages, to whoever watches it (trace.py). This one ignores
+    it all. `usage` is as the API names it; a later one adds to the earlier."""
+
+    def message_start(self, message_id: str, model: str, usage: dict) -> None: ...
+
+    def block(self, message_id: str, kind: str, value) -> None:
+        """One whole "text", "thinking" or "tool" ({id, name, input}) of a message."""
+
+    def message_end(
+        self,
+        message_id: str,
+        usage: dict | None = None,
+        stop_reason: str | None = None,
+        estimated: bool = False,
+    ) -> None: ...
+
+    def message_stop(self) -> None:
+        """Nothing more will be said of the messages that have ended."""
+
+    def compacted(self, details: dict, usage: "Usage") -> None: ...
+
+    def refused(self, category: str) -> None: ...
+
+
 @dataclass(frozen=True)
 class Limits:
     max_turns: int
     max_cost_usd: Decimal
     effort: str = ""  # how much the model thinks; "" for DEEP_RESEARCH_EFFORT
+    observer: Observer = field(default=Observer(), compare=False)
 
 
 @dataclass
