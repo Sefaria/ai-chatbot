@@ -331,10 +331,10 @@ RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
 # Kept back from a run's limits for writing the report and correcting it. A real run took 93
 # seconds to write its report.
 DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
-    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "150")
+    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "300")
 )
 DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "2"))
-DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "60"))
+DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "90"))
 # A question not answered or a plan not started expires after this long
 DEEP_RESEARCH_PLAN_TTL_HOURS = int(os.environ.get("DEEP_RESEARCH_PLAN_TTL_HOURS", "24"))
 # A claimed run is another worker's to take after this long without a heartbeat

@@ -63,6 +63,7 @@ class SefariaStub:
         self.topics = []
         self.topic_page = {}
         self.entries = []
+        self.names = {}  # what api/name answers
 
     async def answer(self, method, value, *args):
         self.calls.append((method, args))
@@ -99,6 +100,9 @@ def sefaria_tools(monkeypatch):
 
         async def _get_json(self, endpoint, params=None):
             return await stub.answer("get_json", stub.topic_page, endpoint, params)
+
+        async def clarify_name_argument(self, name, limit=None, type_filter=None):
+            return await stub.answer("clarify_name", stub.names, name, type_filter)
 
         async def search_in_dictionaries(self, query):
             return await stub.answer("search_in_dictionaries", stub.entries, query)

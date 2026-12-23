@@ -75,6 +75,7 @@ _CONTENT = {
     "clarification": "",
     "answer": "",
     "plan": [],
+    "plan_report": "",
     "title": "",
     "notes": [],
     "report": None,

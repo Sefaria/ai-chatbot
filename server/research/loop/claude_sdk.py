@@ -33,6 +33,7 @@ SERVER = "research"
 # A whole passage must reach the model: the ledger holds what it was shown.
 MAX_RESULT_CHARS = 200_000
 INTERRUPT_SECONDS = 2
+MAX_OUTPUT_TOKENS = 64_000  # of one turn, thinking included: a long report needs the room
 SUMMARY_TOKENS = 8_000  # written when the CLI shortens a full context, about
 _ENDINGS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget"}
 
@@ -102,7 +103,7 @@ class ClaudeSDKLoop:
             max_budget_usd=float(limits.max_cost_usd),
             include_partial_messages=True,
             thinking={"type": "adaptive"},
-            effort=settings.DEEP_RESEARCH_EFFORT,
+            effort=limits.effort or settings.DEEP_RESEARCH_EFFORT,
             # The CLI's own messages can quote the research, so they are dropped.
             stderr=lambda line: None,
             env={
@@ -112,6 +113,7 @@ class ClaudeSDKLoop:
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "MAX_MCP_OUTPUT_TOKENS": str(MAX_RESULT_CHARS),
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
             },
         )
 

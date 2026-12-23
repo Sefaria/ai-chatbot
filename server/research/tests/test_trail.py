@@ -35,7 +35,7 @@ class Library(Words):
     async def browse(self, path=""):
         return Listing("Ruth", "רות", [Entry("Ruth 1:1", "", "רות א׳:א׳")], is_book=True)
 
-    async def links(self, ref):
+    async def links(self, ref, work=""):
         return [Link("Exodus 2:2", "Tanakh")]
 
 

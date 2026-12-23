@@ -219,14 +219,19 @@ class Worker:
         watch = Watch(self, run, budget)
         watch.deadline = time.monotonic() + settings.DEEP_RESEARCH_PLAN_SECONDS
         plan = None
+        backend = None  # for the planner's looks
         if run.attempt <= MAX_ATTEMPTS and not budget.exceeded():
             try:
+                backend = self.backend_factory(run.sefaria_base_url)
                 async with watch.watching():
-                    plan = await make_plan(run, self.loop, budget, watch.should_stop)
+                    plan = await make_plan(run, self.loop, budget, watch.should_stop, backend)
             except DatabaseError:
                 raise
             except Exception as exc:
                 logger.error("research run=%s planning error=%s", run.id, type(exc).__name__)
+            finally:
+                if backend:
+                    await backend.close()
         if watch.reason == "shutdown" and not plan:
             await sync_to_async(self.give_back)(run)
         elif watch.reason not in ("stop", "lost"):
@@ -249,6 +254,7 @@ class Worker:
                 run.id,
                 S.PLAN_READY,
                 plan=plan.lines,
+                plan_report=plan.report,
                 title=plan.title,
                 language=plan.language,
                 **free,

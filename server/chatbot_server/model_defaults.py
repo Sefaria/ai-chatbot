@@ -11,7 +11,7 @@ AGENT_TEMPERATURE = 0.7
 
 # Deep research (server/research). Its own model: it does not follow the chat agent's.
 RESEARCH_MODEL = "claude-sonnet-5-6"
-RESEARCH_EFFORT = "medium"
+RESEARCH_EFFORT = "high"
 
 # The topic appetizer uses the same model as the main agent by default.
 APPETIZER_MODEL = AGENT_MODEL

@@ -17,15 +17,20 @@ from .base import (
     Entry,
     Hit,
     Link,
+    Links,
     Listing,
     NotFound,
     Passage,
     Resolved,
     Segment,
     Version,
+    by_turns,
+    count_works,
     limit_passage,
+    of_work,
 )
 
+MAX_COMMENTARIES = 20  # of the links shown, when there are more than fit
 _ADDRESS = re.compile(r" (\d+[ab]?(?::\d+)*)$")
 _RANGE = re.compile(r"^(.* \d+[ab]?(?::\d+)*):(\d+)-\d+$")
 
@@ -159,14 +164,24 @@ class SefariaBackend:
             category=category_name(data.get("primary_category")),
         )
 
-    async def links(self, ref: str) -> list[Link]:
+    async def links(self, ref: str, work: str = "") -> Links:
         data = await self._get("api/links", ref, {"with_text": "0"})
         links = {
-            link.get("sourceRef"): Link(link["sourceRef"], link.get("category", ""))
+            link["sourceRef"]: Link(
+                link["sourceRef"], link.get("category", ""), link.get("index_title") or ""
+            )
             for link in data
             if link.get("sourceRef")
         }
-        return list(links.values())[:MAX_LINKS]
+        found = list(links.values())
+        commentaries = [link for link in found if link.category == "Commentary"]
+        if work:
+            found = of_work(found, work)
+        elif len(found) > MAX_LINKS:  # the commentaries first, in turn
+            others = [link for link in found if link.category != "Commentary"]
+            turns = by_turns(commentaries)
+            found = turns[:MAX_COMMENTARIES] + others + turns[MAX_COMMENTARIES:]
+        return Links(found[:MAX_LINKS], count_works(commentaries))
 
     async def resolve(self, ref: str) -> Resolved | None:
         data = await self.client.strict_resolve_ref(ref)

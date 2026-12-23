@@ -30,6 +30,7 @@ MAX_TOPIC_REFS = 15
 MAX_DESCRIPTION_CHARS = 600
 MAX_ENTRIES = 8  # of the dictionaries
 MAX_ENTRY_CHARS = 300
+MAX_SUGGESTIONS = 5  # of names, for a ref that is not one
 
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
 
@@ -107,6 +108,16 @@ class SefariaTools:
             _short(_MARKDOWN_LINK.sub(r"\1", description), MAX_DESCRIPTION_CHARS),
             _main_refs(data.get("refs"), language),
         )
+
+    async def suggest(self, name: str) -> list[str]:
+        """Names of the library close to one that is not a ref."""
+        found = await self.client.clarify_name_argument(name, limit=20, type_filter="ref")
+        keys = [
+            o["key"]
+            for o in found.get("completion_objects", [])
+            if o.get("type") == "ref" and isinstance(o.get("key"), str)
+        ]
+        return list(dict.fromkeys(keys))[:MAX_SUGGESTIONS]
 
     async def dictionary(self, word: str) -> list[DictionaryEntry]:
         found = await self.client.search_in_dictionaries(word)

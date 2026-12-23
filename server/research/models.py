@@ -48,6 +48,8 @@ class ResearchRun(models.Model):
     clarification = models.TextField(blank=True, default="")
     answer = models.TextField(blank=True, default="")
     plan = models.JSONField(default=list)
+    # What the report will contain, as the plan says it: one phrase a line
+    plan_report = models.TextField(blank=True, default="")
     # A short name for the research, from the planner; "" when it gave none
     title = models.CharField(max_length=100, blank=True, default="")
     # What it searches with (sources.py), as the person had chosen when it was started;

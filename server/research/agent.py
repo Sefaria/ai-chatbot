@@ -5,6 +5,7 @@ Every passage it reads goes into the run's ledger in full, every step the person
 recorded as an event, and the report is checked against the ledger before it is accepted.
 """
 
+import contextlib
 import json
 import logging
 import re
@@ -16,7 +17,7 @@ from django.conf import settings
 from django.db.models import Max
 
 from .absent import absent_works
-from .backends.base import NotFound, SearchBackend, TooBroad, render
+from .backends.base import DATA_NOTICE, NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
 from .category import Categories
 from .ledger import Ledger
@@ -203,6 +204,8 @@ _CORRECTIONS = _object(
 
 
 class ResearchAgent:
+    review_required = True  # the report is sent back once when no review came before it
+
     def __init__(
         self, run: ResearchRun, backend: SearchBackend, loop: ModelLoop, budget: Budget
     ) -> None:
@@ -218,11 +221,13 @@ class ResearchAgent:
         self._submitted: Report | None = None  # that submission as it came, to correct
         self._correctable: set[str] = set()
         self._returned = False
+        self._reviewed = False  # reviewed, or already asked to
+        self._held: Report | None = None  # a report sent before the review
 
     @property
     def report(self) -> Report | None:
         """The checked report the model handed in, if it did."""
-        return self._accepted or self._cleaned
+        return self._accepted or self._cleaned or self._held
 
     @property
     def in_repair(self) -> Report | None:
@@ -256,8 +261,13 @@ class ResearchAgent:
         parts = [f"Question:\n{run.question}"]
         if run.clarification and run.answer:
             parts.append(f"You asked: {run.clarification}\nTheir answer: {run.answer}")
-        lines = "\n".join(f"{n}. {line}" for n, line in enumerate(run.plan, start=1))
+        lines = "\n".join(
+            f"{n}. " + line.replace("\n", "\n   ") for n, line in enumerate(run.plan, start=1)
+        )
         parts.append(f"Approved plan:\n{lines}")
+        if run.plan_report:
+            contents = "\n".join(f"- {x}" for x in run.plan_report.splitlines() if x.strip())
+            parts.append(f"The report should contain:\n{contents}")
         if opened := self.ledger.opened():
             parts.append(
                 "An earlier attempt was interrupted. Continue from it, within what is left. "
@@ -328,9 +338,17 @@ class ResearchAgent:
             self._research_tool(
                 "links",
                 "The texts tied to a ref, by kind: the commentaries on it, its sources, parallels "
-                "and later works that cite it. Gives up to 60 refs to read, not their text. It "
-                "finds the commentary that disputes a passage when a word search does not.",
-                _object(("ref",), ref=_REF),
+                "and later works that cite it. Gives up to 60 refs to read, not their text, after "
+                "a line that counts the commentaries here by work. It finds the commentary that "
+                "disputes a passage when a word search does not.",
+                _object(
+                    ("ref",),
+                    ref=_REF,
+                    work=_text(
+                        "Only the links to this work, for example 'Shem Tov on Guide for the "
+                        "Perplexed'."
+                    ),
+                ),
                 self._links,
             ),
             self._research_tool(
@@ -347,6 +365,32 @@ class ResearchAgent:
                 "and the report is then built from them.",
                 _FINDING,
                 self._note,
+            ),
+            Tool(
+                "review",
+                "Before the report: check the research against the plan. Say for each plan line "
+                "what is established and what is still open, and what an expert reader would "
+                "object to. The answer counts what was opened for each line. submit_report needs "
+                "one review.",
+                _object(
+                    ("lines", "objections"),
+                    lines={
+                        "type": "array",
+                        "items": _object(
+                            ("plan_line", "established", "open"),
+                            plan_line={"type": "integer"},
+                            established=_STRING,
+                            open=_STRING,
+                        ),
+                        "description": "One entry for each line of the approved plan.",
+                    },
+                    objections={
+                        "type": "array",
+                        "items": _STRING,
+                        "description": "What an expert reader would object to or miss.",
+                    },
+                ),
+                self._review,
             ),
             Tool(
                 "submit_report",
@@ -533,11 +577,12 @@ class ResearchAgent:
         await self._event("read", args)
         return render(passage)
 
-    async def _links(self, ref: str) -> str:
-        links = await self.backend.links(ref)
+    async def _links(self, ref: str, work: str) -> str:
+        links = await self.backend.links(ref, work=work)
         opened = await sync_to_async(self.ledger.find)(ref)
         args = {
             "ref": ref,
+            **({"work": work} if work else {}),
             "he": opened.he_ref if opened else "",
             **self.trail.came_from(ref),
             "hits": len(links),
@@ -546,8 +591,16 @@ class ResearchAgent:
         return render(links)
 
     async def _resolve(self, ref: str) -> str:
-        resolved = await self.backend.resolve(ref)
-        return f"{resolved.ref} ({resolved.he_ref})" if resolved else "There is no such ref."
+        if resolved := await self.backend.resolve(ref):
+            return f"{resolved.ref} ({resolved.he_ref})"
+        close = []
+        try:
+            close = await self.sefaria.suggest(ref)
+        except Exception as exc:
+            logger.warning("research run=%s suggest error=%s", self.run.id, type(exc).__name__)
+        if not close:
+            return "There is no such ref."
+        return f"There is no such ref. {DATA_NOTICE}\nClose names: {'; '.join(close)}"
 
     async def _note(self, data: dict) -> ToolReply:
         try:
@@ -561,9 +614,51 @@ class ResearchAgent:
         await sync_to_async(rows.update)(notes=self.run.notes)
         return ToolReply("Saved.")
 
+    def _opened_by_line(self) -> tuple[dict, dict, int]:
+        """The passages and the looks at links of each plan line, over every attempt."""
+        passages, linked, unnamed = {}, {}, set()
+        events = ResearchEvent.objects.filter(run_id=self.run.id, type__in=("read", "links"))
+        for type_, args in events.values_list("type", "args"):
+            line = args.get("planLine")
+            if type_ == "links":
+                linked[line] = linked.get(line, 0) + 1
+            elif line:
+                passages.setdefault(line, set()).add(args["ref"])
+            else:
+                unnamed.add(args["ref"])
+        return passages, linked, len(unnamed)
+
+    async def _review(self, data: dict) -> ToolReply:
+        """Code says what was opened, the model judges. Any call is a review: what it sends is
+        not checked, and nothing here requires a number of anything."""
+        self._reviewed = True
+        passages, linked, unnamed = await sync_to_async(self._opened_by_line)()
+        rows = []
+        for number, step in enumerate(self.run.plan, start=1):
+            opened, times = len(passages.get(number, ())), linked.get(number, 0)
+            rows.append(
+                f"{number}. {step.splitlines()[0]}: {opened} passage{'s' * (opened != 1)} "
+                f"opened, links looked up {times} time{'s' * (times != 1)}."
+            )
+        if unnamed:
+            rows.append(f"Opened with no plan_line: {unnamed}.")
+        rows.append(
+            "If something central is still open or an objection stands, go on with it. "
+            "Then call submit_report."
+            if self.budget.refusal() is None
+            else "Submit the report."
+        )
+        return ToolReply("\n".join(rows))
+
     async def _submit(self, data: dict) -> ToolReply:
         if self._accepted:
             return ToolReply("Already submitted.")
+        if self.review_required and not self._reviewed and self.budget.refusal() is None:
+            self._reviewed = True  # asked once only
+            # Kept: a run that ends before it is sent again still has a checked report
+            with contextlib.suppress(ReportError):
+                self._held = (await sync_to_async(check)(parse(data), self.ledger)).report
+            return ToolReply("Call review first, then submit_report again.", is_error=True)
         await self._event("check")
         try:
             report = parse(data)

@@ -40,6 +40,7 @@ class Usage:
 class Limits:
     max_turns: int
     max_cost_usd: Decimal
+    effort: str = ""  # how much the model thinks; "" for DEEP_RESEARCH_EFFORT
 
 
 @dataclass
