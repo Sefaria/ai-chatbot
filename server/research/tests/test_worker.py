@@ -559,7 +559,7 @@ def test_a_report_handed_in_stays_complete_when_the_money_then_runs_out():
 
 
 def test_steps_are_named_as_the_widget_names_them():
-    run = queued()
+    run = queued(search_sources=["pageindex"])  # no other search to answer in its place
 
     def unreachable_search(base_url):
         search = library(base_url)

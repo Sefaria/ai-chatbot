@@ -7,6 +7,7 @@ recorded as an event, and the report is checked against the ledger before it is 
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from asgiref.sync import sync_to_async
@@ -19,8 +20,21 @@ from .ledger import Ledger
 from .loop.base import Limits, LoopResult, ModelLoop, ShouldStop, Tool, ToolReply
 from .models import ResearchEvent, ResearchRun
 from .report import Report, ReportError, check, correct, parse, parse_finding
+from .search import (
+    SefariaTools,
+    merge,
+    render_entries,
+    render_found,
+    render_topic,
+    together,
+)
+from .sources import DICTIONARIES, MEANING, TOPICS, WORDS, enabled
 
 PROMPT = Path(__file__).parent / "prompts" / "research.md"
+# A part of the prompt that is there only when the sources it names are on.
+_ONLY_IF = re.compile(r"<!-- if ([a-z ]+) -->\n(.*?)<!-- end -->\n", re.DOTALL)
+# The event of a tool that failed: the widget knows these types only.
+_FAILED_AS = {"find": "search", "dictionary": "search", "topic": "browse"}
 MAX_NOTES = 40
 # Turns beyond the tool calls: notes, the report, its repair and the closing word.
 EXTRA_TURNS = 20
@@ -33,6 +47,15 @@ def add_event(run_id, type: str, args: dict | None = None) -> None:
     """One step the person can see."""
     last = ResearchEvent.objects.filter(run_id=run_id).aggregate(n=Max("seq"))["n"] or 0
     ResearchEvent.objects.create(run_id=run_id, seq=last + 1, type=type, args=args or {})
+
+
+def system_prompt(sources: tuple[str, ...]) -> str:
+    """The research prompt, naming only what this run has."""
+
+    def part(match: re.Match) -> str:
+        return match[2] if set(match[1].split()) <= set(sources) else ""
+
+    return _ONLY_IF.sub(part, PROMPT.read_text(encoding="utf-8"))
 
 
 def _object(required: tuple, **properties) -> dict:
@@ -48,6 +71,28 @@ def _text(description: str) -> dict:
 
 
 _REF = _text('A ref as the tools spell it, for example "Berakhot 2a:3".')
+# How find is described and asked, by which of the two searches are on.
+_FIND = {
+    (True, True): (
+        "Search the library two ways at once, by its words (Hebrew, Aramaic or English) and by "
+        "meaning. Gives one list of up to 15 places, each with its ref, a snippet and which "
+        "search found it. The word search needs terms a source would use; the search by meaning "
+        "also takes a plain statement of an idea.",
+        "A few words the passage would hold, or a short statement of the idea.",
+    ),
+    (True, False): (
+        "Search the words of the library, in Hebrew, Aramaic or English. Gives up to 10 places, "
+        "each with its ref and a snippet. It matches words, so ask in the terms a source would "
+        "use; the same question in another language finds other places.",
+        "A few words the passage itself would hold.",
+    ),
+    (False, True): (
+        "Search the library by meaning, in English or Hebrew. Gives up to 15 places, each with "
+        "its ref and a snippet. It finds passages about an idea even where they use other "
+        "words, so state the idea plainly.",
+        "A short statement of the idea looked for.",
+    ),
+}
 _ITEMS = {
     "type": "array",
     "items": {
@@ -116,6 +161,8 @@ class ResearchAgent:
         self.run, self.backend, self.loop, self.budget = run, backend, loop, budget
         self.ledger = Ledger(run)
         self.categories = Categories(run.sefaria_base_url)
+        self.sefaria = SefariaTools(run.sefaria_base_url)
+        self.sources = enabled(run.search_sources)
         self.limit_hit: str | None = None  # the limit that refused a research call
         self._accepted: Report | None = None
         self._cleaned: Report | None = None  # a first submission that had problems
@@ -135,7 +182,7 @@ class ResearchAgent:
 
     async def research(self, should_stop: ShouldStop) -> LoopResult:
         language = "Hebrew" if self.run.language == "he" else "English"
-        system = PROMPT.read_text(encoding="utf-8")
+        system = system_prompt(self.sources)
         system = system.replace("{language}", language)
         system = system.replace("{max_tool_calls}", str(self.run.limit_tool_calls))
         try:
@@ -150,6 +197,7 @@ class ResearchAgent:
             )
         finally:
             await self.categories.close()
+            await self.sefaria.close()
         await self.budget.reconcile(result.cost_usd)
         return result
 
@@ -169,16 +217,43 @@ class ResearchAgent:
             parts.append("Your notes so far:\n" + json.dumps(run.notes, ensure_ascii=False))
         return "\n\n".join(parts)
 
+    def _switchable_tools(self) -> list[Tool]:
+        """The tools the person may switch off."""
+        tools = []
+        if TOPICS in self.sources:
+            tools.append(
+                self._research_tool(
+                    "topic",
+                    "The Sefaria topic page that best matches a few words: its description and "
+                    "the main refs to read. Use it for a subject that has a name, such as a "
+                    "concept, a person, a holiday or a law, to reach its central sources. The "
+                    "description is written about the topic and is never a source to quote.",
+                    _object(("query",), query=_text("The name of the subject, in a few words.")),
+                    self._topic,
+                )
+            )
+        if DICTIONARIES in self.sources:
+            tools.append(
+                self._research_tool(
+                    "dictionary",
+                    "Up to 8 short entries from the reference dictionaries, such as Jastrow, BDB "
+                    "and Klein, for one word. Use it when the meaning, root or usage of a word "
+                    "bears on the question; to look for passages use find.",
+                    _object(("word",), word=_text("One Hebrew or Aramaic word, or a term.")),
+                    self._dictionary,
+                )
+            )
+        return tools
+
     def tools(self) -> list[Tool]:
+        find, query = _FIND[WORDS in self.sources, MEANING in self.sources]
         return [
             self._research_tool(
                 "find",
-                "Search the words of the library, in Hebrew, Aramaic or English. Gives up to 10 "
-                "places, each with its ref and a snippet. It matches words, so ask in the terms a "
-                "source would use; the same question in another language finds other places.",
+                find,
                 _object(
                     ("query",),
-                    query=_text("A few words the passage itself would hold."),
+                    query=_text(query),
                     book=_text("Search only in this book or part of the library."),
                 ),
                 self._find,
@@ -214,6 +289,7 @@ class ResearchAgent:
                 _object(("ref",), ref=_REF),
                 self._resolve,
             ),
+            *self._switchable_tools(),
             Tool(
                 "note",
                 "Save a short finding with its refs. Notes are kept if the research is cut off, "
@@ -266,17 +342,53 @@ class ResearchAgent:
                 logger.warning(
                     "research run=%s tool=%s error=%s", self.run.id, name, type(exc).__name__
                 )
-                await self._event("failed", {"type": "search" if name == "find" else name})
+                await self._event("failed", {"type": _FAILED_AS.get(name, name)})
                 return ToolReply("The library could not answer. Try another way.", is_error=True)
 
-        return Tool(name, description, schema, call)
+        return Tool(name, description, schema, call, read_only=True)
 
     async def _event(self, type_: str, args: dict | None = None) -> None:
         await sync_to_async(add_event)(self.run.id, type_, args)
 
     async def _find(self, query: str, book: str) -> str:
         await self._event("search", {"query": query})
-        return render(await self.backend.find(query, book=book))
+        # Search by meaning can be held to one book, not to a part of the library.
+        category = "/" in book
+        searches, notes = {}, []
+        if WORDS in self.sources:
+            searches["words"] = self.backend.find(query, book=book)
+        if MEANING in self.sources:
+            if category and searches:
+                notes.append(
+                    f"Search by meaning takes one book, not a category: only the word search "
+                    f"looked in {book}."
+                )
+            else:
+                searches["meaning"] = self.sefaria.by_meaning(query, book="" if category else book)
+                if category:
+                    notes.append(
+                        "Search by meaning takes one book, not a category: it searched the "
+                        "whole library."
+                    )
+        found, silent = await together(searches)
+        notes += [f"The search by {name} did not answer this time." for name in silent]
+        if book and not category and dict(found).get("meaning") == []:
+            notes.append(
+                f"Search by meaning found nothing in {book}. It does not cover every book, so "
+                "this does not show that the book lacks it."
+            )
+        return render_found(merge(found), notes)
+
+    async def _topic(self, query: str) -> str:
+        topic = await self.sefaria.topic(query, self.run.language)
+        if not topic:
+            return "No topic matches these words."
+        await self._event("browse", {"title": topic.title, "he": topic.he_title})
+        return render_topic(topic)
+
+    async def _dictionary(self, word: str) -> str:
+        await self._event("search", {"query": word})
+        return render_entries(await self.sefaria.dictionary(word))
 
     async def _browse(self, path: str) -> str:
         listing = await self.backend.browse(path)

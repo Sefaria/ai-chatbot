@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from . import limits
 from .models import ResearchRun
+from .sources import SEARCHES, SOURCES
 
 MAX_QUESTION_CHARS = 4000
 MAX_PLAN_LINES = 5
@@ -42,6 +43,19 @@ class StartSerializer(serializers.Serializer):
         max_length=MAX_PLAN_LINES,
         required=False,
     )
+
+
+class PreferenceSerializer(serializers.Serializer):
+    """`sources` to save them; without it the request only asks what they are."""
+
+    sources = serializers.ListField(
+        child=serializers.ChoiceField(choices=SOURCES), required=False, max_length=20
+    )
+
+    def validate_sources(self, value):
+        if not set(value) & set(SEARCHES):
+            raise serializers.ValidationError(f"Keep at least one of {' and '.join(SEARCHES)}.")
+        return value
 
 
 class ActiveSerializer(serializers.Serializer):

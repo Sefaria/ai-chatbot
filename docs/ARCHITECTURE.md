@@ -287,7 +287,7 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 
 - A run goes `planning` -> `needs_answer`? -> `plan_ready` -> `queued` -> `running` and ends
   `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
-- Endpoints: `capability`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
+- Endpoints: `capability`, `preferences`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
   run object per status is in `server/research/tests/fixtures/contract/`.
 - A quote item must be word for word in the passage it cites. One that is almost so (a prefix
   letter, plene spelling, an abbreviation written out) is replaced by the passage's own words. An
@@ -308,6 +308,18 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
     retried on a new one within 60 s (the service restarts daily), then the model is told the
     library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
   - `sefaria`: the Sefaria API.
+- What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all
+  on by default): `pageindex` (the backend's word search, under either backend), `semantic`,
+  `topics` and `dictionaries`; one of the first two stays on. It is copied to the run
+  (`search_sources`) when the run is started; empty means all. Reading, browsing, links and
+  resolving always come from the backend, so the worker needs it in every case.
+  - `find` asks the enabled searches at once and merges them by reciprocal rank (k = 60), one
+    line per ref, at most 15. With both on, each has 8 s; one that is slow or fails is named in
+    the answer and the other stands. Search by meaning (`/api/knn-search`) needs
+    `SEFARIA_API_KEY`; without it that search always fails. It can be held to one book, not to
+    a category.
+  - `topic` and `dictionary` (`search.py`) exist only when switched on, and the prompt names
+    them only then. Their answers are leads: only a passage that was read can be cited.
 - While there is no address, or the service does not answer or refuses the token, the worker
   logs why, takes no run that needs the library and does not count as available, so research
   shows as unavailable. A stopped run is still ended.

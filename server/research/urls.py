@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path("capability", views.capability, name="research_capability"),
+    path("preferences", views.preferences, name="research_preferences"),
     path("runs", views.create_run, name="research_create_run"),
     path("runs/<str:run_id>", views.run_status, name="research_run_status"),
     path("runs/<str:run_id>/answer", views.answer, name="research_answer"),

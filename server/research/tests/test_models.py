@@ -42,11 +42,13 @@ def test_code_from_before_a_column_was_added_can_still_insert():
         cursor.execute(
             "SELECT table_name, column_default FROM information_schema.columns WHERE "
             "(table_name, column_name) IN (('research_researchrun', 'title'), "
-            "('research_researchsource', 'category')) ORDER BY table_name"
+            "('research_researchsource', 'category'), "
+            "('research_researchrun', 'search_sources')) ORDER BY table_name, column_name"
         )
         defaults = cursor.fetchall()
 
     assert [(table, default.split("::")[0]) for table, default in defaults] == [
+        ("research_researchrun", "'[]'"),
         ("research_researchrun", "''"),
         ("research_researchsource", "''"),
     ]

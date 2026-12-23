@@ -40,7 +40,8 @@ def _sdk_tool(spec: Tool):
         reply = await spec.run(args)
         return {"content": [{"type": "text", "text": reply.text}], "is_error": reply.is_error}
 
-    annotations = ToolAnnotations(maxResultSizeChars=MAX_RESULT_CHARS)
+    # The CLI runs calls of one turn at once only for tools marked read-only.
+    annotations = ToolAnnotations(readOnlyHint=spec.read_only, maxResultSizeChars=MAX_RESULT_CHARS)
     return tool(spec.name, spec.description, spec.schema, annotations=annotations)(handler)
 
 

@@ -51,8 +51,12 @@ ALL_PATHS = [
     ("capability", {}),
     ("runs", {"sessionId": "s", "messageId": "m", "text": "q"}),
     ("active", {"sessionId": "s"}),
+    ("preferences", {"sources": ["semantic"]}),
     *run_paths(UNKNOWN_RUN),
 ]
+
+
+ALL_SOURCES = {"pageindex": True, "semantic": True, "topics": True, "dictionaries": True}
 
 
 def assert_error(response, status, code):
@@ -149,6 +153,7 @@ def test_capability():
         "runs_left": 3,
         "runs_total": 3,
         "minutes": [3, 8],
+        "sources": ALL_SOURCES,
     }
 
     ResearchWorker.objects.create(worker_id="w", seen_at=timezone.now())

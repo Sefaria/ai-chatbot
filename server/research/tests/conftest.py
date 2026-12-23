@@ -1,5 +1,7 @@
+import json
 from decimal import Decimal
 
+import httpx
 import pytest
 
 from research.tests.helpers import SECRET, STAFF_ID
@@ -48,3 +50,61 @@ def category_lookups(monkeypatch):
 
     monkeypatch.setattr("research.category.SefariaClient", Client)
     return lookups
+
+
+class SefariaStub:
+    """Stands in for Sefaria's own tools: no test reaches the network. A test sets what each
+    answers: a value, an exception to raise, or an async function."""
+
+    def __init__(self):
+        self.calls = []  # (method, args)
+        self.base_urls = []
+        self.meaning = {"results": []}  # or an HTTP status, as a number
+        self.topics = []
+        self.topic_page = {}
+        self.entries = []
+
+    async def answer(self, method, value, *args):
+        self.calls.append((method, args))
+        if isinstance(value, BaseException):
+            raise value
+        return await value() if callable(value) else value
+
+    def asked(self, method):
+        return [args for name, args in self.calls if name == method]
+
+
+@pytest.fixture(autouse=True)
+def sefaria_tools(monkeypatch):
+    stub = SefariaStub()
+
+    class Client:
+        def __init__(self, base_url=None, timeout=None):
+            stub.base_urls.append(base_url)
+            self.base_url = base_url or "https://www.sefaria.org"
+
+        async def _get_client(self):
+            async def handle(request):
+                body = json.loads(request.content)
+                url = str(request.url)
+                value = await stub.answer("semantic_search", stub.meaning, url, body)
+                if isinstance(value, int):
+                    return httpx.Response(value, json={"error": "no"})
+                return httpx.Response(200, json=value)
+
+            return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+        async def search_topics(self, query, limit=5, pool=None):
+            return await stub.answer("search_topics", stub.topics, query, pool)
+
+        async def _get_json(self, endpoint, params=None):
+            return await stub.answer("get_json", stub.topic_page, endpoint, params)
+
+        async def search_in_dictionaries(self, query):
+            return await stub.answer("search_in_dictionaries", stub.entries, query)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr("research.search.SefariaClient", Client)
+    return stub

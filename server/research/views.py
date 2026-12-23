@@ -24,13 +24,14 @@ from chat.V2.services import create_or_get_session, save_user_message
 from chat.V2.services.session_service import SessionOwnershipError
 from chat.V2.views import _authenticate_actor_or_response
 
-from . import limits, planner, states
+from . import limits, planner, sources, states
 from .access import research_allowed
 from .models import ResearchRun
 from .serializers import (
     ActiveSerializer,
     AnswerSerializer,
     CreateRunSerializer,
+    PreferenceSerializer,
     RunStatusSerializer,
     StartSerializer,
     run_payload,
@@ -134,8 +135,18 @@ def capability(actor, data):
             "runs_left": limits.runs_left(actor.user_id_candidates),
             "runs_total": settings.DEEP_RESEARCH_RUNS_PER_USER_PER_DAY,
             "minutes": limits.minutes_range(settings.DEEP_RESEARCH_MAX_SECONDS),
+            "sources": sources.as_flags(sources.preference(actor.user_id_candidates)),
         }
     )
+
+
+@research_endpoint(PreferenceSerializer)
+def preferences(actor, data):
+    """What the person's research searches with; saved first when `sources` was sent."""
+    if "sources" in data:
+        sources.save_preference(actor.user_id, data["sources"])
+    chosen = sources.preference(actor.user_id_candidates)
+    return Response({"sources": sources.as_flags(chosen)})
 
 
 def _check_new_run(actor, data) -> None:
@@ -278,7 +289,9 @@ def start(actor, data, run_id):
     if "plan" in data and data["plan"] != run.plan:  # an edited plan is the person's own text
         context = f"Research question: {run.question}\nThe person edited the research plan."
         _guard(run, "\n".join(data["plan"]), context)
-    run = _reactivate(run, ResearchRun.Status.QUEUED, **data)
+    with transaction.atomic():  # the choice as it is at the start, for the whole research
+        chosen = list(sources.preference(actor.user_id_candidates))
+        run = _reactivate(run, ResearchRun.Status.QUEUED, search_sources=chosen, **data)
     return _run_response(actor, run)
 
 

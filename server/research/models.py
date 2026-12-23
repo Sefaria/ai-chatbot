@@ -50,6 +50,9 @@ class ResearchRun(models.Model):
     plan = models.JSONField(default=list)
     # A short name for the research, from the planner; "" when it gave none
     title = models.CharField(max_length=100, blank=True, default="")
+    # What it searches with (sources.py), as the person had chosen when it was started;
+    # empty until then, and on an older run, which means all. ("sources" is the passages it read.)
+    search_sources = models.JSONField(default=list, blank=True)
     language = models.CharField(max_length=2)
     locale = models.CharField(max_length=10, blank=True, default="")
     # The Sefaria the person asked from; the worker has no request to read it from.
@@ -143,6 +146,14 @@ class ResearchSource(models.Model):
                 fields=["run", "ref", "version_title", "language"], name="research_source_version"
             )
         ]
+
+
+class ResearchPreference(models.Model):
+    """What a person's next research runs search with."""
+
+    user_id = models.CharField(max_length=100, unique=True)  # as on ResearchRun
+    sources = models.JSONField(default=list)
+    updated_at = models.DateTimeField(auto_now=True)
 
 
 class ResearchWorker(models.Model):

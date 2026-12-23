@@ -25,6 +25,7 @@ class Tool:
     description: str
     schema: dict  # JSON Schema of the input
     run: Callable[[dict], Awaitable[ToolReply]]
+    read_only: bool = False  # may run beside other such calls
 
 
 @dataclass(frozen=True)

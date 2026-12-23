@@ -273,3 +273,50 @@ def test_a_restart_in_mid_run_does_not_show(fake):
 
     assert reload(run).sources_read == 2
     assert "failed" not in [e.type for e in reload(run).events.all()]
+
+
+MEANING = {"results": [{"ref": "Berakhot 4b:1", "text": "The Sages made a fence."}]}
+
+
+def found_by(worker) -> str:
+    return next(reply.text for name, reply in worker.loop.replies if name == "find")
+
+
+def test_a_run_searches_by_the_words_and_by_the_meaning(sefaria_tools):
+    sefaria_tools.meaning = MEANING
+    run = queued()
+    worker = scripted()
+
+    worker.run_once()
+
+    assert reload(run).status == S.DONE
+    text = found_by(worker)
+    assert "[words]" in text and "Berakhot 4b:1 [meaning]: The Sages made a fence." in text
+    assert [e.type for e in reload(run).events.all()].count("search") == 1
+
+
+def test_a_word_search_that_hangs_leaves_the_meaning_and_the_reading(
+    fake, sefaria_tools, monkeypatch
+):
+    monkeypatch.setattr("research.search.SEARCH_SECONDS", 0.3)
+    sefaria_tools.meaning = MEANING
+
+    async def hang():
+        fake.mode = "hang"
+
+    async def recover():
+        fake.mode = ""
+
+    run = queued()
+    script = [
+        {"call": hang},
+        {"tool": "find", "input": {"query": "evening Shema"}},
+        {"call": recover},
+        {"tool": "read", "input": {"ref": "Berakhot 2a"}},
+    ]
+    worker = scripted(script)
+
+    worker.run_once()
+
+    assert "[meaning]" in found_by(worker) and "did not answer" in found_by(worker)
+    assert reload(run).sources_read == 1

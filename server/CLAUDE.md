@@ -65,6 +65,7 @@ what chat history needs (`history.py`). See `docs/ARCHITECTURE.md`.
 | `/api/admin/reload-prompts` | POST | Reload prompts (header `X-Admin-Token` = `ADMIN_API_TOKEN`; 403 otherwise) |
 | `/api/health` | GET | Health check |
 | `/api/v2/research/...` | POST | Deep research; 404 when off or not allowed |
+| `/api/v2/research/preferences` | POST | What research searches with; `sources` (list) saves it |
 
 ## Commands
 
