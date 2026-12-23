@@ -110,3 +110,10 @@ test('an event sent again once completed replaces the one seen before', () => {
   // A late answer from before it was completed does not undo it
   assert.deepEqual(mergeRun(merged, first).events[0], done);
 });
+
+test('the map words a plan line by its first line', () => {
+  const plan = mapped.plan.map((step) => `${step}\n- a question under it`);
+  const map = researchMap({ ...mapped, plan });
+  assert.deepEqual(map.plan, mapped.plan);
+  assert.equal(line(map, 'l1').text, mapped.plan[0]);
+});

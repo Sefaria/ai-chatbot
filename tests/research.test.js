@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
-  parsePlan, clock, refLink, groupSources, hebrewNumber, isLastSearch, labelOf, numberSources, readSoFar, withResearchRuns, historyStatusKey
+  parsePlan, planText, splitStep, firstLine, modelChoice, modelName, clock, refLink, groupSources, hebrewNumber, isLastSearch, labelOf, numberSources, readSoFar, withResearchRuns, historyStatusKey
 } from '../src/lib/research.js';
 
 const contract = (name) => JSON.parse(readFileSync(
@@ -72,11 +72,56 @@ test('only changes of state are announced', () => {
   assert.equal(announcementFor(null, 'done', true), null);
 });
 
-test('an edited plan is one step a line, up to 5 lines of 200 characters', () => {
-  assert.deepEqual(parsePlan(' one \n\n two '), { lines: ['one', 'two'] });
+const depth = JSON.parse(readFileSync(new URL('../e2e/support/depthPlans.json', import.meta.url), 'utf-8'));
+
+test('a step is its title and the questions under it; an old step is its title alone', () => {
+  assert.deepEqual(splitStep('Title\n- one\n- two'), { title: 'Title', points: ['one', 'two'] });
+  assert.deepEqual(splitStep('When the Shema may be said'), { title: 'When the Shema may be said', points: [] });
+  assert.equal(firstLine('Title\n- one'), 'Title');
+  assert.equal(firstLine('Title'), 'Title');
+});
+
+test('the edit text reads back as the steps it was written from', () => {
+  for (const { plan, planReport } of Object.values(depth)) {
+    assert.deepEqual(parsePlan(planText(plan), planReport), { lines: plan, report: planReport });
+  }
+  const old = contract('plan_ready').plan;
+  assert.deepEqual(parsePlan(planText(old)), { lines: old, report: '' });
+});
+
+test('a line that starts with a dash or a bullet belongs to the step above it', () => {
+  assert.deepEqual(parsePlan(' one \n\n - a\n–b\n  • c\ntwo ', ' x \n\n y '),
+    { lines: ['one\n- a\n- b\n- c', 'two'], report: 'x\ny' });
+  // With no step above it, it is one, so that nothing typed is lost
+  assert.deepEqual(parsePlan('- alone\n- under'), { lines: ['alone\n- under'], report: '' });
+  // A dash alone is nothing yet
+  assert.deepEqual(parsePlan('one\n- '), { lines: ['one'], report: '' });
+});
+
+test('the edited plan has the limits of the server, and says which was passed', () => {
   assert.deepEqual(parsePlan(' \n '), { error: 'empty' });
-  assert.deepEqual(parsePlan('a\nb\nc\nd\ne\nf'), { error: 'long' });
-  assert.deepEqual(parsePlan('x'.repeat(201)), { error: 'long' });
+  const steps = (count) => Array.from({ length: count }, (_, i) => `s${i}`).join('\n');
+  assert.equal(parsePlan(steps(8)).lines.length, 8);
+  assert.deepEqual(parsePlan(steps(9)), { error: 'many', count: 9 });
+  // The title, a line break and "- " count, as the server counts them
+  const step = (length) => `ok\n${'t'.repeat(10)}\n- ${'x'.repeat(length - 13)}`;
+  assert.equal(parsePlan(step(760)).lines[1].length, 760);
+  assert.deepEqual(parsePlan(step(761)), { error: 'long', step: 2, count: 761 });
+  assert.equal(parsePlan('a', 'x'.repeat(600)).report.length, 600);
+  assert.deepEqual(parsePlan('a', 'x'.repeat(601)), { error: 'report', count: 601 });
+});
+
+test('the models to choose from come with names, and none without a choice', () => {
+  const two = { models: ['claude-opus-5-6', 'claude-sonnet-5-6'], model: 'claude-opus-5-6' };
+  assert.deepEqual(modelChoice(two), {
+    models: [{ id: 'claude-opus-5-6', name: 'Opus 5.6', family: 'opus' }, { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', family: 'sonnet' }],
+    model: 'claude-opus-5-6'
+  });
+  assert.equal(modelChoice({ models: [{ id: 'm1', name: 'One' }, { id: 'm2', name: 'Two' }], model: 'm2' }).models[1].name, 'Two');
+  assert.equal(modelChoice({}), null);
+  assert.equal(modelChoice({ models: ['claude-opus-5-6'], model: 'claude-opus-5-6' }), null);
+  assert.equal(modelName('claude-haiku-5-5'), 'Haiku 5.5');
+  assert.equal(modelName('something-else'), 'something-else');
 });
 
 test('elapsed time and ref links', () => {

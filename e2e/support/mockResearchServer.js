@@ -46,8 +46,13 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
 
     if (action === 'capability') return route.fulfill({ json: server.capability });
     if (action === 'preferences') {
-      const sources = Object.fromEntries(Object.keys(server.capability.sources).map((name) => [name, body.sources.includes(name)]));
-      return route.fulfill({ json: { sources } });
+      // As the real server: what was sent is kept, and both are told
+      const { capability } = server;
+      if (body.sources) {
+        capability.sources = Object.fromEntries(Object.keys(capability.sources).map((name) => [name, body.sources.includes(name)]));
+      }
+      if (body.model) capability.model = body.model;
+      return route.fulfill({ json: { sources: capability.sources, models: capability.models, model: capability.model } });
     }
     if (action === 'create') {
       server.ids = { sessionId: body.sessionId, messageId: body.messageId, question: body.text };

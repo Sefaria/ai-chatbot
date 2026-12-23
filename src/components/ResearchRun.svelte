@@ -1,6 +1,6 @@
 <script>
   import { _, locale } from '../i18n/index.js';
-  import { clock, distinct, readSoFar, stepOf, viewOf } from '../lib/research.js';
+  import { clock, distinct, firstLine, modelName, readSoFar, stepOf, viewOf } from '../lib/research.js';
   import { hasMap } from '../lib/researchMap.js';
   import Accordion from './Accordion.svelte';
   import ProgressTrail from './ProgressTrail.svelte';
@@ -67,6 +67,18 @@
   <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(text, { values })}</span></p>
 {/snippet}
 
+<!-- A plan takes some seconds: what happens meanwhile, and the shape of what is coming -->
+{#snippet planning()}
+  <div class="research-run" aria-live="off">
+    {@render busy('assistant.research.planning.title')}
+    <p class="research-meta">{$_('assistant.research.planning.body')}</p>
+    <div class="research-coming" aria-hidden="true">
+      {#each [1, 2, 3] as number (number)}<span><i></i><b></b></span>{/each}
+    </div>
+    <p class="research-meta">{$_('assistant.research.planning.after')}</p>
+  </div>
+{/snippet}
+
 <!-- The card's heading is the research's title; `state` says in words what it is doing -->
 {#snippet heading(state, hidden = true)}
   <h3 tabindex="-1" data-research-heading dir="auto" aria-describedby={hidden ? undefined : `${id}-state`}>
@@ -102,12 +114,12 @@
 
 {#snippet plan()}
   <Accordion title={$_('assistant.research.plan.show')} expanded={showPlan} onToggle={() => (showPlan = !showPlan)}>
-    <ol class="plan-lines">{#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}</ol>
+    <ol class="plan-lines">{#each run.plan as step, index (index)}<li dir="auto">{firstLine(step)}</li>{/each}</ol>
   </Accordion>
 {/snippet}
 
 {#if research.isPending(item.messageId)}
-  <div class="research-run" aria-live="off">{@render busy('assistant.research.planning.title')}</div>
+  {@render planning()}
 {:else if item.error}
   <div class="research-run research-card">
     <h3 class="sr-only" tabindex="-1" data-research-heading>{$_('assistant.research.mode')}</h3>
@@ -124,7 +136,7 @@
     </div>
   </div>
 {:else if run && kind === 'planning'}
-  <div class="research-run" aria-live="off">{@render busy('assistant.research.planning.title')}</div>
+  {@render planning()}
 {:else if run && kind !== 'cancelled'}
   <!-- aria-live off: the list is a log, and steps must not be read out one by one -->
   <div class="research-run research-card" class:lc-response-package={kind === 'report'} aria-live="off">
@@ -137,7 +149,8 @@
       </div>
     {:else if kind === 'plan'}
       {@render heading('assistant.research.plan.title')}
-      <ResearchPlan {run} total={research.total} sources={research.sources} onSource={research.setSource} onStart={(lines) => research.start(run.id, lines)}
+      <ResearchPlan {run} total={research.total} sources={research.sources} onSource={research.setSource}
+        models={research.models} onModel={research.setModel} onStart={(changes) => research.start(run.id, changes)}
         onCancel={() => research.stop(run.id)} />
     {:else if kind === 'queued'}
       {@render heading('assistant.research.queued.title', false)}
@@ -206,6 +219,12 @@
           {$_('assistant.research.report.card', { values: { count: distinct(run.report.sources, run.report.lang).length, min: run.report.stats.minutes } })}
         </p>
       {/if}
+      {#if run.model}
+        <p class="research-meta">
+          {$_(run.modelFallbackFrom ? 'assistant.research.report.model.instead' : 'assistant.research.report.model',
+            { values: { model: modelName(run.model), from: run.modelFallbackFrom && modelName(run.modelFallbackFrom) } })}
+        </p>
+      {/if}
       {#if view.banner}{@render info(`assistant.research.partial.${view.banner}`, { max: run.minutes[1] })}{/if}
       <div class="research-actions">
         {@render open('assistant.research.report.open')}
@@ -227,8 +246,9 @@
     padding: var(--spacing-large); background: var(--surface-page);
     border: var(--border-width-thin) solid var(--border-default); border-radius: var(--radius-large);
   }
-  .research-run :global(p) { margin: 0; text-wrap: pretty; }
-  h3 { margin: 0; font-size: var(--lc-font-size-lg); line-height: 1.35; font-weight: 600; text-wrap: balance; outline: none; }
+  /* No balancing or pretty wrapping: lines are filled, or Hebrew leaves one side of the card empty */
+  .research-run :global(p) { margin: 0; }
+  h3 { margin: 0; font-size: var(--lc-font-size-lg); line-height: 1.35; font-weight: 600; outline: none; }
   h3.research-meta { font-weight: 400; }
   h3.research-busy { display: flex; align-items: center; gap: var(--spacing-small); font-size: var(--lc-font-size); font-weight: 400; }
   .research-state { margin-block-start: calc(-1 * var(--spacing-small)); font-weight: 500; }
@@ -236,6 +256,17 @@
   .research-failed .research-state { color: var(--feedback-error-text); }
   .research-run :global(.research-meta) { color: var(--text-secondary); font-size: var(--lc-font-size-sm); }
   .plan-lines { margin: 0; padding-inline-start: 20px; }
+  .research-coming { display: flex; flex-direction: column; gap: var(--spacing-medium); }
+  .research-coming span { display: flex; align-items: center; gap: var(--spacing-small); }
+  .research-coming i, .research-coming b {
+    display: block; block-size: 10px; border-radius: var(--radius-full); background: var(--surface-highlighted);
+    animation: research-coming 1.8s ease-in-out infinite;
+  }
+  .research-coming i { flex: none; block-size: 22px; inline-size: 22px; }
+  .research-coming b { inline-size: 75%; }
+  .research-coming span:nth-child(2) b { inline-size: 60%; }
+  .research-coming span:nth-child(3) b { inline-size: 68%; }
+  @keyframes research-coming { 50% { opacity: 0.45; } }
   .research-time {
     display: grid; grid-template-columns: auto auto; justify-content: space-between; row-gap: var(--spacing-xsmall);
     color: var(--text-secondary); font-size: var(--lc-font-size-sm); font-variant-numeric: tabular-nums;
@@ -269,5 +300,8 @@
     outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall);
   }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .bar span { transition: none; }
+    .research-coming i, .research-coming b { animation: none; }
+  }
 </style>

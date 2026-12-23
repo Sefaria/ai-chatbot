@@ -3,6 +3,7 @@
  * Only what the events record is linked (server/research/trail.py); a run from before it
  * recorded that is laid out in the order of time.
  */
+import { firstLine } from './research.js';
 
 const STEPS = ['search', 'read', 'links', 'browse'];
 
@@ -53,7 +54,8 @@ const lineOf = (args, plan) => (args.planLine >= 1 && args.planLine <= plan.leng
 
 export function researchMap(run) {
   const events = [...run.events].sort((a, b) => a.seq - b.seq);
-  const plan = run.plan ?? [];
+  // A plan line is a step's title; its questions are read on the plan
+  const plan = (run.plan ?? []).map(firstLine);
   // An old run's events hold the query, or the ref, and nothing about what led to what
   const recorded = events.some(({ args = {} }) => args.searches || args.results || args.from !== undefined);
   const grouped = recorded && events.some(({ args = {} }) => lineOf(args, plan));

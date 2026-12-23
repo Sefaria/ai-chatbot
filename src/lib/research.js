@@ -9,8 +9,10 @@ const ENDED = ['done', 'partial', 'stopped', 'failed', 'cancelled', 'expired'];
 const ORDER = { queued: 1, running: 2, stopping: 3 };
 const SEFARIA_URL = 'https://www.sefaria.org';
 const SEFARIA_ORIGINS = [SEFARIA_URL, 'https://www.sefaria.org.il'];
-const MAX_PLAN_LINES = 5;
-const MAX_PLAN_LINE_CHARS = 200;
+// As the server has them (serializers.py)
+export const MAX_PLAN_STEPS = 8;
+export const MAX_STEP_CHARS = 760;
+export const MAX_REPORT_CHARS = 600;
 
 export const isEnded = (status) => ENDED.includes(status);
 
@@ -34,11 +36,13 @@ export function researchApi(apiBaseUrl, userId) {
 
   return {
     capability: () => post('capability'),
-    preferences: (sources) => post('preferences', { sources }),
+    // { sources } or { model }
+    preferences: (body) => post('preferences', body),
     create: (body) => post('runs', body),
     status: (runId, after, signal) => post(`runs/${runId}`, { after }, signal),
     answer: (runId, body) => post(`runs/${runId}/answer`, body),
-    start: (runId, plan) => post(`runs/${runId}/start`, plan ? { plan } : {}),
+    // `changes`: { plan, plan_report } of an edited plan
+    start: (runId, changes = {}) => post(`runs/${runId}/start`, changes),
     stop: (runId) => post(`runs/${runId}/stop`),
     sheet: (runId) => post(`runs/${runId}/sheet`),
     active: (sessionId) => post('active', { sessionId })
@@ -276,14 +280,66 @@ export function announcementFor(previous, status, restored = false) {
   return ANNOUNCED[status] ?? null;
 }
 
-/** The edit box: one step a line. */
-export function parsePlan(text) {
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (!lines.length) return { error: 'empty' };
-  if (lines.length > MAX_PLAN_LINES || lines.some((line) => line.length > MAX_PLAN_LINE_CHARS)) {
-    return { error: 'long' };
+// What starts a question under a step, in the edit box and in a stored step
+const POINT = /^[-–•]\s*/;
+
+/** A step is one string: its title, then a "- " line for each question under it. */
+export function splitStep(step) {
+  const [title, ...points] = step.split('\n');
+  return { title, points: points.map((point) => point.replace(POINT, '')) };
+}
+
+/** What a step is called wherever it is one line: progress, the map. */
+export const firstLine = (step) => step.split('\n', 1)[0];
+
+/** The edit box's text, with an empty line between steps. */
+export const planText = (plan) => plan.join('\n\n');
+
+const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean);
+
+/**
+ * The two edit boxes as what is sent: { lines, report }. A line starts a step, unless it starts
+ * with a dash or a bullet. Else { error }, with the step and the count that passed a limit.
+ */
+export function parsePlan(text, reportText = '') {
+  const steps = [];
+  for (const line of linesOf(text)) {
+    const under = POINT.test(line);
+    const words = line.replace(POINT, '');
+    if (!words) continue;
+    // A question with no step above it is one, so that nothing typed is lost
+    if (under && steps.length) steps.at(-1).push(`- ${words}`);
+    else steps.push([words]);
   }
-  return { lines };
+  const lines = steps.map((step) => step.join('\n'));
+  if (!lines.length) return { error: 'empty' };
+  if (lines.length > MAX_PLAN_STEPS) return { error: 'many', count: lines.length };
+  const long = lines.findIndex((line) => line.length > MAX_STEP_CHARS);
+  if (long >= 0) return { error: 'long', step: long + 1, count: lines[long].length };
+  const report = linesOf(reportText).join('\n');
+  if (report.length > MAX_REPORT_CHARS) return { error: 'report', count: report.length };
+  return { lines, report };
+}
+
+/** "claude-opus-5-6" → "Opus 5.6"; anything else as it is. */
+export function modelName(id) {
+  const [, family, major, minor] = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?/) ?? [];
+  return family ? `${family[0].toUpperCase()}${family.slice(1)} ${[major, minor].filter(Boolean).join('.')}` : id;
+}
+
+/**
+ * The server's choice of the lead model as { models: [{ id, name, family }], model: id }, or null
+ * when there is none to make. The one place that reads its shape: `models` holds ids.
+ */
+export function modelChoice({ models, model } = {}) {
+  if (!models || models.length < 2) return null;
+  return {
+    models: models.map((entry) => {
+      const { id, name } = typeof entry === 'string' ? { id: entry } : entry;
+      return { id, name: name ?? modelName(id), family: id.match(/opus|sonnet|haiku/)?.[0] ?? null };
+    }),
+    model
+  };
 }
 
 export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
