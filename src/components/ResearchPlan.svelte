@@ -1,28 +1,55 @@
 <script>
   import { tick } from 'svelte';
   import { _ } from '../i18n/index.js';
-  import { parsePlan } from '../lib/research.js';
+  import { leadModel, parsePlan, planText, splitStep } from '../lib/research.js';
   import ResearchChoice from './ResearchChoice.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
 
-  // `onStart(lines)` resolves to an error code, or null. `lines` is undefined when unchanged.
-  let { run, total, sources = null, onSource, onStart, onCancel } = $props();
+  // `onStart(changes)` resolves to an error code, or null. `changes` is { plan, plan_report } of
+  // an edited plan, and nothing when it is unchanged.
+  let { run, total, sources = null, onSource, models = null, onModel, onStart, onCancel } = $props();
   let id = $props.id();
   let editId = `${id}-edit`;
+  let reportId = `${id}-report`;
   let errorId = `${id}-edit-error`;
 
   let editing = $state(false);
   let draft = $state('');
+  let reportDraft = $state('');
   let starting = $state(false);
   let error = $state('');
   let notice = $state('');
   let editButton = $state(null);
+  // The steps whose questions are shown, by number: the first one to begin with
+  let opened = $state({ 0: true });
+
+  let steps = $derived(run.plan.map(splitStep));
+  let foldable = $derived(steps.flatMap((step, index) => (step.points.length ? [index] : [])));
+  let allOpen = $derived(foldable.every((index) => opened[index]));
+  let report = $derived((run.planReport ?? '').split('\n').filter(Boolean));
+  // A server with no such field would drop what is typed there
+  let takesReport = $derived(run.planReport !== undefined);
+
+  // A limit that was passed is said as it is typed; an empty plan only once it is sent
+  let passed = $derived.by(() => {
+    const parsed = editing ? parsePlan(draft, reportDraft) : {};
+    return parsed.error && parsed.error !== 'empty' ? parsed : null;
+  });
+  let failure = $derived(passed ?? (error ? { error } : null));
+  let inReport = $derived(failure?.error === 'report');
 
   const ERRORS = {
     empty: 'assistant.research.edit.error.empty',
+    many: 'assistant.research.edit.error.many',
     long: 'assistant.research.edit.error.long',
+    report: 'assistant.research.edit.error.report',
     not_allowed_question: 'assistant.research.edit.error.blocked'
   };
+
+  function toggleAll() {
+    const next = !allOpen;
+    for (const index of foldable) opened[index] = next;
+  }
 
   function focusEnd(node) {
     node.focus();
@@ -30,7 +57,8 @@
   }
 
   function edit() {
-    draft = run.plan.join('\n');
+    draft = planText(run.plan);
+    reportDraft = run.planReport ?? '';
     error = '';
     editing = true;
   }
@@ -52,16 +80,19 @@
   // aria-disabled, not disabled: focus stays on the button until the block goes
   async function start() {
     if (starting) return;
-    let lines;
+    let changes;
     if (editing) {
-      const parsed = parsePlan(draft);
-      error = parsed.error ?? '';
-      if (error) return;
-      lines = parsed.lines;
+      const parsed = parsePlan(draft, reportDraft);
+      error = parsed.error === 'empty' ? 'empty' : '';
+      if (parsed.error) return;
+      const { lines } = parsed;
+      if (planText(lines) !== planText(run.plan) || (takesReport && parsed.report !== run.planReport)) {
+        changes = { plan: lines, ...(takesReport && { plan_report: parsed.report }) };
+      }
     }
     starting = true;
     notice = '';
-    const code = await onStart(lines);
+    const code = await onStart(changes);
     starting = false;
     if (code === 'not_allowed_question') {
       if (!editing) edit();
@@ -72,24 +103,74 @@
   }
 </script>
 
+{#snippet problem()}
+  <p id={errorId} class="research-error">
+    <ResearchIcon name="info" />{$_(ERRORS[failure.error], { values: { step: failure.step, count: failure.count } })}
+  </p>
+{/snippet}
+
+{#snippet title(step, index)}
+  <span class="number" aria-hidden="true">{index + 1}</span><span class="title">{step.title}</span>
+{/snippet}
+
 <div class="research-plan">
   {#if editing}
-    <label class="research-meta" for={editId}>{$_('assistant.research.edit.label')}</label>
-    <textarea id={editId} dir="auto" rows="6" bind:value={draft} onkeydown={onKeydown}
-      aria-invalid={!!error} aria-describedby={error ? errorId : undefined} use:focusEnd></textarea>
-    {#if error}
-      <p id={errorId} class="research-error"><ResearchIcon name="info" />{$_(ERRORS[error])}</p>
+    <div class="field">
+      <label for={editId}>{$_('assistant.research.edit.label')}</label>
+      <p id={`${editId}-help`} class="research-meta">{$_('assistant.research.edit.help')}</p>
+      <textarea id={editId} dir="auto" rows="14" bind:value={draft} onkeydown={onKeydown} oninput={() => (error = '')}
+        aria-invalid={!!failure && !inReport}
+        aria-describedby={failure && !inReport ? `${errorId} ${editId}-help` : `${editId}-help`} use:focusEnd></textarea>
+      {#if failure && !inReport}{@render problem()}{/if}
+    </div>
+    {#if takesReport}
+      <div class="field">
+        <label for={reportId}>{$_('assistant.research.plan.report')}</label>
+        <p id={`${reportId}-help`} class="research-meta">{$_('assistant.research.edit.report.help')}</p>
+        <textarea id={reportId} dir="auto" rows="6" bind:value={reportDraft} onkeydown={onKeydown}
+          aria-invalid={inReport} aria-describedby={inReport ? `${errorId} ${reportId}-help` : `${reportId}-help`}></textarea>
+        {#if inReport}{@render problem()}{/if}
+      </div>
     {/if}
   {:else}
-    <ol role="list" class="steps">
-      {#each run.plan as line, index (index)}<li dir="auto"><span class="number" aria-hidden="true">{index + 1}</span><span>{line}</span></li>{/each}
-    </ol>
+    <div class="outline">
+      {#if foldable.length > 1}
+        <button type="button" class="research-link all" onclick={toggleAll}>
+          {$_(allOpen ? 'assistant.research.plan.close_all' : 'assistant.research.plan.open_all')}
+        </button>
+      {/if}
+      <ol role="list" class="steps" dir="auto">
+        {#each steps as step, index (index)}
+          <li>
+            {#if step.points.length}
+              <button type="button" class="step" aria-expanded={!!opened[index]}
+                aria-controls={opened[index] ? `${id}-step-${index}` : undefined} onclick={() => (opened[index] = !opened[index])}>
+                {@render title(step, index)}<ResearchIcon name="down" size={16} />
+              </button>
+              {#if opened[index]}
+                <ul id={`${id}-step-${index}`} class="points">
+                  {#each step.points as point, at (at)}<li>{point}</li>{/each}
+                </ul>
+              {/if}
+            {:else}
+              <div class="step">{@render title(step, index)}</div>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+    </div>
+    {#if report.length}
+      <div class="field">
+        <h4>{$_('assistant.research.plan.report')}</h4>
+        <ul class="report-holds" dir="auto">{#each report as phrase, at (at)}<li>{phrase}</li>{/each}</ul>
+      </div>
+    {/if}
     <p class="research-meta">
       {$_('assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}
       {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}
-  {#if sources && !editing}<ResearchChoice {sources} onChange={onSource} />{/if}
+  {#if (sources || models) && !editing}<ResearchChoice {sources} {models} lead={leadModel(run, models?.model)} onChange={onSource} {onModel} />{/if}
   {#if notice}
     <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}
@@ -110,21 +191,43 @@
 
 <style>
   .research-plan { display: flex; flex-direction: column; gap: var(--spacing-large); }
-  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--spacing-medium); }
-  .steps li { display: flex; gap: var(--spacing-small); align-items: flex-start; }
+  /* Start is the main thing here: a row of its own */
+  .research-actions > .primary { flex: 1 0 100%; }
+  .outline { display: flex; flex-direction: column; }
+  .outline > .all { align-self: flex-end; padding-inline-end: 0; font-size: var(--lc-font-size-sm); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--spacing-xsmall); }
+  .step {
+    display: flex; gap: var(--spacing-small); align-items: flex-start; width: 100%; min-height: var(--lc-send-size);
+    box-sizing: border-box; padding: var(--spacing-xsmall) 0; line-height: 22px;
+  }
+  button.step {
+    background: none; border: 0; border-radius: var(--lc-radius-sm); cursor: pointer; text-align: start;
+    color: var(--text-primary); font-family: var(--lc-font); font-size: var(--lc-font-size);
+  }
+  @media (hover: hover) { button.step:hover { background: var(--surface-hover); } }
+  .title { flex: 1; min-width: 0; font-weight: 600; }
+  .step :global(svg) { margin-block-start: 3px; color: var(--text-secondary); transition: transform 0.15s ease; }
+  .step[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
   .number {
     flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-full);
     background: var(--surface-highlighted); color: var(--action-primary); font-size: 12px; font-weight: 600; line-height: 1;
   }
-  label { margin-block-end: calc(-1 * var(--spacing-small)); }
+  .points, .report-holds { margin: 0; line-height: 1.6; }
+  /* The questions start where their title does: past the number */
+  .points { padding-block-end: var(--spacing-small); padding-inline-start: calc(22px + var(--spacing-small) + 1em); }
+  .points li + li, .report-holds li + li { margin-block-start: var(--spacing-2xsmall); }
+  .report-holds { padding-inline-start: 1.25em; }
+  .field { display: flex; flex-direction: column; gap: var(--spacing-xsmall); }
+  h4, label { margin: 0; font-size: var(--lc-font-size); font-weight: 600; }
   textarea {
     box-sizing: border-box; width: 100%; padding: 10px 14px; resize: vertical;
     border: var(--border-width-thin) solid var(--border-strong); border-radius: var(--lc-radius-sm);
     background: var(--surface-page); color: var(--text-primary);
     font-family: var(--lc-font); font-size: var(--lc-font-size); line-height: 1.7;
   }
-  textarea:focus-visible { outline: var(--border-width-thin) solid var(--border-strong); outline-offset: 0; }
+  textarea:focus-visible { outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall); }
   textarea[aria-invalid='true'] { border-color: var(--feedback-error-border); }
   :global(.mode-fullscreen) textarea { font-size: 16px; }
   .research-error { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--feedback-error-text); font-size: var(--lc-font-size-sm); }
+  @media (prefers-reduced-motion: reduce) { .step :global(svg) { transition: none; } }
 </style>

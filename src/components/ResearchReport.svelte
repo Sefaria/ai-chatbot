@@ -237,8 +237,6 @@
   header { display: flex; flex-direction: column; gap: var(--spacing-xsmall); }
   section { display: flex; flex-direction: column; gap: var(--spacing-medium); }
   h3, h4, h5, p, blockquote { margin: 0; }
-  h3, h4, h5 { text-wrap: balance; }
-  p { text-wrap: pretty; }
   h3 { font-size: calc(var(--lc-font-size-lg) * 1.3); line-height: 1.25; font-weight: 700; }
   h4 { font-size: calc(var(--lc-font-size-lg) * 1.1); line-height: 1.3; font-weight: 700; }
   h5 { font-size: var(--lc-font-size-lg); line-height: 1.35; font-weight: 600; }
@@ -246,7 +244,10 @@
   h5:not(:first-of-type) { margin-block-start: var(--spacing-medium); }
   .short { padding: var(--spacing-large); border-radius: var(--radius-medium); background: var(--surface-highlighted); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--spacing-large); }
+  /* A quote is set in a little, the same on both sides; on a phone, where width is scarce, less */
   blockquote { display: flex; flex-direction: column; gap: var(--spacing-xsmall); padding-inline: var(--spacing-large); }
+  :global(.mode-fullscreen) blockquote { padding-inline: var(--spacing-xsmall); }
+  :global(.mode-fullscreen) .short { padding: var(--spacing-medium); }
   .quoted { font-size: 1.25em; line-height: 1.6; }
   .quoted:lang(he) { font-family: var(--hebrew-serif-font-family, 'Taamey Frank', 'Frank Ruhl Libre', serif); }
   .quoted:lang(en) { font-family: var(--english-serif-font-family, Georgia, serif); font-size: 1.1em; }

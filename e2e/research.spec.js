@@ -226,9 +226,11 @@ test('the plan can be edited before it starts', async ({ page, context }) => {
   await assistant.planEditor.fill('');
   await assistant.researchButton('edit.start').click();
   await expect(assistant.researchText('edit.error.empty')).toBeVisible();
-  await assistant.planEditor.fill('1\n2\n3\n4\n5\n6');
+  // Said as it is typed, and Start sends nothing
+  await assistant.planEditor.fill('1\n2\n3\n4\n5\n6\n7\n8\n9');
+  await expect(assistant.research).toContainText('There are 9 steps. The most is 8.');
   await assistant.researchButton('edit.start').click();
-  await expect(assistant.researchText('edit.error.long')).toBeVisible();
+  expect(server.bodies('start')).toEqual([]);
 
   // Escape discards, without closing the panel
   await assistant.planEditor.press('Escape');
@@ -505,7 +507,8 @@ test('the whole journey by keyboard', async ({ page, context }) => {
   await page.keyboard.type(QUESTION);
   await page.keyboard.press('Enter');
 
-  // The disabled text box hands focus to the plan's heading
+  // The disabled text box hands focus to the plan's heading, not the one of the wait before it
+  await expect(assistant.researchButton('plan.start')).toBeVisible();
   await expect(assistant.researchHeading).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(assistant.research.getByRole('button', { name: /^Where to search/ })).toBeFocused();
@@ -793,7 +796,8 @@ test('the chip and the plan editor make their own element ids', async ({ page, c
   await expect(assistant.planEditor).not.toHaveAttribute('id', 'lc-research-edit');
   await assistant.planEditor.fill('');
   await assistant.researchButton('edit.start').click();
-  await expect(assistant.planEditor).toHaveAccessibleDescription(t('assistant.research.edit.error.empty'));
+  await expect(assistant.planEditor).toHaveAccessibleDescription(
+    `${t('assistant.research.edit.error.empty')} ${t('assistant.research.edit.help')}`);
   await expect(assistant.planEditor).not.toHaveAttribute('aria-describedby', 'lc-research-edit-error');
 });
 

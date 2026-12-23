@@ -8,7 +8,8 @@ import { get } from 'svelte/store';
 import { _ } from '../i18n/index.js';
 import { generateMessageId } from './session.js';
 import {
-  announcementFor, isEnded, isSefariaUrl, lastSeq, mergeRun, pollRun, researchApi, researchItem, viewOf, withResearchRuns
+  announcementFor, isEnded, isSefariaUrl, lastSeq, mergeRun, modelChoice, pollRun, researchApi, researchItem, viewOf,
+  withResearchRuns
 } from './research.js';
 import { hasMap } from './researchMap.js';
 
@@ -37,9 +38,9 @@ export function createResearch(host) {
   const places = new Map();
   // The run whose research map is open, and what opened it
   let mapping = $state(null);
-  // Where to search: the choice as shown, and as the server last had it
-  let choice = null;
-  let saved = null;
+  // Where to search and the lead model: each as last asked, and as the server last had it
+  let asked = {};
+  let saved = {};
   let saving = null;
   let requested = '';
   let followed = null;
@@ -98,7 +99,9 @@ export function createResearch(host) {
     sheets = {};
     refused = {};
     // The next user never waits behind a save of this one
-    choice = saved = saving = null;
+    asked = {};
+    saved = {};
+    saving = null;
   }
 
   /** Once per user. A failure, or anything but `enabled`, means no chip. */
@@ -111,7 +114,8 @@ export function createResearch(host) {
       const result = await api().capability();
       if (mine === epoch && result.enabled === true) {
         capability = result;
-        choice = saved = result.sources ?? null;
+        saved = { sources: result.sources, model: result.model };
+        asked = { ...saved };
       }
     } catch {
       // Not offered
@@ -313,6 +317,34 @@ export function createResearch(host) {
     return url;
   }
 
+  /**
+   * Show `value` as this person's `field` and save it with `body`. False when it could not be
+   * saved: what the server still has is then shown again, or `before`.
+   */
+  async function keep(field, value, body, before) {
+    const mine = epoch;
+    const show = (next) => {
+      asked[field] = next;
+      capability[field] = next && typeof next === 'object' ? { ...next } : next;
+    };
+    show(value);
+    const chosen = asked[field];
+    // One after another, so that the last choice is also the last one saved
+    // Still unsent when the user changes: never sent, as api() would send it as the new one
+    const request = Promise.resolve(saving).then(() => (mine !== epoch ? {} : api().preferences(body)));
+    saving = request.then(() => {}, () => {});
+    let kept;
+    try {
+      kept = (await request)[field];
+    } catch {
+      // Kept as it was: what is on the server now is what to show
+    }
+    if (mine !== epoch) return true;
+    if (kept !== undefined) saved[field] = kept;
+    if (asked[field] === chosen) show(saved[field] ?? before);
+    return kept !== undefined;
+  }
+
   const answer = async (runId, body) => {
     const sessionId = host.sessionId();
     if (body.text) host.setDraft(sessionId, '');
@@ -388,40 +420,23 @@ export function createResearch(host) {
 
     skip: (runId) => answer(runId, { skip: true }),
     // After a choice of sources still on its way: the run takes them when it starts
-    start: async (runId, plan) => {
+    start: async (runId, changes) => {
       const mine = epoch;
       await saving;
       // Not sent as another user
       if (mine !== epoch) return null;
-      return act(runId, () => api().start(runId, plan));
+      return act(runId, () => api().start(runId, changes));
     },
     /** Where research searches: { name: on }, or null when the server gives no choice. */
     get sources() { return capability?.sources ?? null; },
     /** Switch one on or off, for this person from now on. False when it could not be saved. */
-    async setSource(name, on) {
-      const mine = epoch;
-      const change = (chosen) => {
-        choice = chosen;
-        capability.sources = { ...chosen };
-      };
-      change({ ...(choice ?? capability.sources), [name]: on });
-      const asked = choice;
-      // One after another, so that the last choice is also the last one saved
-      // Still unsent when the user changes: never sent, as api() would send it as the new one
-      const request = Promise.resolve(saving).then(() => (mine !== epoch ? {}
-        : api().preferences(Object.keys(asked).filter((key) => asked[key]))));
-      saving = request.then(() => {}, () => {});
-      let kept;
-      try {
-        ({ sources: kept } = await request);
-      } catch {
-        // Kept as it was: what is on the server now is what to show
-      }
-      if (mine !== epoch) return true;
-      if (kept) saved = kept;
-      if (choice === asked) change(saved ?? { ...asked, [name]: !on });
-      return !!kept;
+    setSource(name, on) {
+      const next = { ...(asked.sources ?? capability.sources), [name]: on };
+      return keep('sources', next, { sources: Object.keys(next).filter((key) => next[key]) }, { ...next, [name]: !on });
     },
+    /** The choice of the lead model (lib/research.js modelChoice), or null. */
+    get models() { return modelChoice(capability ?? {}); },
+    setModel: (id) => keep('model', id, { model: id }, capability.model),
 
     /** Stop, or Cancel before it started: the question then goes back to the text box. */
     async stop(runId = currentItem()?.runId) {

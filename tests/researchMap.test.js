@@ -110,3 +110,24 @@ test('an event sent again once completed replaces the one seen before', () => {
   // A late answer from before it was completed does not undo it
   assert.deepEqual(mergeRun(merged, first).events[0], done);
 });
+
+test('a result or a link that was opened takes the Hebrew name the passage came with', () => {
+  const events = [
+    { seq: 1, type: 'search', args: { query: 'a', searches: [], results: [
+      { ref: 'Taanit 7a:2' }, { ref: 'Ruth 1:1', he: 'רות א׳:א׳' }, { ref: 'Ruth 2:2' }] } },
+    { seq: 2, type: 'links', args: { ref: 'Taanit 7a:2', he: '', results: [], from: null } },
+    { seq: 3, type: 'read', args: { ref: 'Taanit 7a:2', he: 'תענית ז׳ א:ב׳', from: { seq: 1 } } }
+  ];
+  const map = researchMap({ events });
+  assert.deepEqual(step(map, 's1').results.map((result) => result.he), ['תענית ז׳ א:ב׳', 'רות א׳:א׳', undefined]);
+  assert.equal(step(map, 's2').he, 'תענית ז׳ א:ב׳');
+  // The run's own events are left as they came
+  assert.equal(events[0].args.results[0].he, undefined);
+});
+
+test('the map words a plan line by its first line', () => {
+  const plan = mapped.plan.map((step) => `${step}\n- a question under it`);
+  const map = researchMap({ ...mapped, plan });
+  assert.deepEqual(map.plan, mapped.plan);
+  assert.equal(line(map, 'l1').text, mapped.plan[0]);
+});
