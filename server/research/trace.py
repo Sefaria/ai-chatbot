@@ -149,6 +149,8 @@ def _cost(model: str, usage: Usage):
 class _Watch(Observer):
     """What one model loop says of its messages, made into rows."""
 
+    records = True
+
     def __init__(self, trace: Trace, model: str):
         self.trace, self.model = trace, model
         self.turns: dict[str, dict] = {}  # open ones, by message id

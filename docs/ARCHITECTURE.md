@@ -407,22 +407,23 @@ the plan as proposed and as started, model, sources, every step, the refs of the
 (not their text), the report, what the checks replaced or removed, cost, tokens, time, stop
 reason, commit, and whether a follow-up was asked or a source sheet made (the trace is then sent
 again, also when that happens while it is being sent). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
-Under each trace's root span is the run's **process**, to find what to optimise (`trace.py`,
-table `ResearchTrace`): a child span for each turn of the model (tokens by kind, with cache writes
-by 5 min and 1 h when the API says, cost by the pricing file, stop reason, text, thinking text if
-any, the tools it called), each tool call of the planner and the research (whole input, the first
-4,000 characters of the answer, error, duration; for `find` the seconds and hits of each search),
-each compaction of the context (tokens before and after, estimated cost) and each model loop
-(model, effort, limits, how it ended, refusal category, the provider's cost, "go on" reminders).
-A tool span sits under the turn that asked for it, when that can be told. A turn's context is as
-full as its input, cache read and cache write together. A turn cut off by a stop has an estimated
-output (`estimated`). Thinking text is empty unless the API returns it, which by default it does
-not. Braintrust adds up the tokens and cost of all spans, so the root span's metrics hold only
-what no child has (the guardrail, a provider's higher figure); the run's whole cost and tokens are
-in its metadata. Spans are sent in requests of about 3 MB, with ids made from the run and the
-row's `seq`, so sending again replaces them. Rows are written only for a run that is to be
-recorded, beside the work and after each call has answered: a write that fails is logged (type
-only) and the research goes on. So production, with the setting empty, keeps no process.
+Under each trace's root span is the run's **process**, to find what to optimise (`trace.py`, table
+`ResearchTrace`): a child span for each turn of the model (tokens by kind, with cache writes by 5
+min and 1 h when the API says, cost by the pricing file, stop reason, text, thinking text if any,
+the tools it called), each tool call of the planner and the research (whole input, the first 4,000
+characters of the answer, error, duration; for `find` the seconds and hits of each search), each
+compaction of the context (tokens before and after, estimated cost) and each model loop (model,
+effort, limits, how it ended, refusal category, the provider's cost, "go on" reminders). A tool span
+sits under the turn that asked for it, when that can be told. A turn's context is as full as its
+input, cache read and cache write together. A turn cut off by a stop has an estimated output
+(`estimated`). A recorded run asks the API for summarized thinking, which goes to the turn's row and
+nowhere else; other runs ask as before. Braintrust adds up the tokens and cost of all spans, so the
+root span's metrics hold only what no child has (the guardrail, a provider's higher figure); the
+run's whole cost and tokens are in its metadata. Spans are sent in requests of about 3 MB, with ids
+made from the run and the row's `seq`, so sending again replaces them. Rows are written only for a
+run that is to be recorded, beside the work and after each call has answered: a write that fails is
+logged (type only) and the research goes on. So production, with the setting empty, keeps no
+process.
 
 The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
 status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`

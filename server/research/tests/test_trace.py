@@ -21,6 +21,7 @@ from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
+from chat.models import ChatMessage
 from research import trace
 from research.budget import price
 from research.loop.base import Limits, Tool, ToolReply, Usage
@@ -351,3 +352,81 @@ def test_no_key_is_in_a_row(recording, monkeypatch):
 
     held = json.dumps(list(ResearchTrace.objects.values_list("data", flat=True)))
     assert BRAINTRUST_KEY not in held and "an-anthropic-test-key" not in held
+
+
+def test_a_recorded_run_asks_for_its_thinking_and_no_other_does():
+    asked = []
+    for mark in ("pending", ""):
+        client = FakeClient([])
+        loop = trace.traced(ClaudeSDKLoop(MODEL, client), make_run(trace=mark), "research")
+
+        async def go(loop=loop):
+            await loop.run("S.", "T.", [], Limits(5, Decimal(1)), lambda: False, None)
+
+        async_to_sync(go)()
+        asked.append(client.options.thinking)
+
+    assert asked == [{"type": "adaptive", "display": "summarized"}, {"type": "adaptive"}]
+
+
+SUMMARY = "A summary of the reasoning"
+
+
+def test_the_thinking_reaches_only_the_turn_row(recording, caplog, monkeypatch):
+    client = FakeClient(
+        [
+            START,
+            event("content_block_delta", delta={"type": "thinking_delta", "thinking": SUMMARY}),
+            assistant(ThinkingBlock(SUMMARY, "sig")),
+            assistant(TextBlock("I stop here.")),
+            END,
+            event("message_stop"),
+            ResultMessage("success", 1, 1, False, 1, "s"),
+        ]
+    )
+    results = []
+    real = ClaudeSDKLoop.run
+
+    async def run_and_keep(self, *args, **kwargs):
+        results.append(await real(self, *args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(ClaudeSDKLoop, "run", run_and_keep)
+    monkeypatch.setattr(logging.getLogger("chat"), "propagate", True)
+    run = recorded()
+
+    with caplog.at_level(logging.DEBUG):
+        Worker(ClaudeSDKLoop(MODEL, client), library).run_once()
+
+    run = reload(run)
+    assert rows(run, kind="turn")[0].data["thinking"] == SUMMARY
+    elsewhere = [
+        caplog.text,
+        [r.text for r in results],
+        list(run.events.values("args")),
+        list(ChatMessage.objects.values("content")),
+        [run.report, run.notes, run.checks],
+        list(ResearchTrace.objects.exclude(kind="turn").values("data")),
+    ]
+    assert results and SUMMARY not in str(elsewhere)
+
+
+@pytest.mark.parametrize("summary", ["", "x" * 400])
+def test_a_cut_off_message_counts_its_summary_once(summary):
+    """The thinking block repeats what was streamed: only the stream is counted. With no
+    summary the estimate is what it was."""
+    delta = event("content_block_delta", delta={"type": "thinking_delta", "thinking": summary})
+    signed = event("content_block_delta", delta={"type": "signature_delta", "signature": "s" * 99})
+    asked = []
+
+    def stop():
+        asked.append(1)
+        return len(asked) > 7
+
+    block = assistant(ThinkingBlock(summary, "sig"))
+    result, run = claude_run([START, delta, signed, block], hang=True, should_stop=stop)
+
+    (turn,) = rows(run, kind="turn")
+    assert result.ended == "stopped" and result.text == ""
+    assert turn.tokens["output"] == max(1, len(summary) // 2)
+    assert turn.data["thinking"] == summary

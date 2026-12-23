@@ -133,6 +133,9 @@ class ClaudeSDKLoop:
         work, config = folder / "work", folder / "config"
         work.mkdir()
         config.mkdir()
+        thinking = {"type": "adaptive"}
+        if limits.observer.records:  # the API leaves the text out unless asked
+            thinking["display"] = "summarized"
         return ClaudeAgentOptions(
             model=self.model,
             system_prompt=system,
@@ -148,7 +151,7 @@ class ClaudeSDKLoop:
             max_turns=limits.max_turns,
             max_budget_usd=float(limits.max_cost_usd),
             include_partial_messages=True,
-            thinking={"type": "adaptive"},
+            thinking=thinking,
             effort=limits.effort or settings.DEEP_RESEARCH_EFFORT,
             # The CLI's own messages can quote the research, so they are dropped.
             stderr=lambda line: None,

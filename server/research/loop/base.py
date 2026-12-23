@@ -40,6 +40,8 @@ class Observer:
     """What a loop says of its messages, to whoever watches it (trace.py). This one ignores
     it all. `usage` is as the API names it; a later one adds to the earlier."""
 
+    records = False  # whether it keeps what is said: the loop then asks for more of it
+
     def message_start(self, message_id: str, model: str, usage: dict) -> None: ...
 
     def block(self, message_id: str, kind: str, value) -> None:
