@@ -244,6 +244,7 @@
     "assistant.research.report.short": "Short answer",
     "assistant.research.report.findings": "Findings",
     "assistant.research.report.translation": "Translated by the assistant",
+    "assistant.research.report.translation.library": "Translation from the library",
     "assistant.research.report.synthesis": "The assistant's synthesis",
     "assistant.research.report.disagreements": "Disagreements",
     "assistant.research.report.nodispute": "No disagreement appeared in the sources read.",

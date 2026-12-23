@@ -135,6 +135,22 @@ test('text from the model is shown as text', async ({ page, context }) => {
   await expect(assistant.report.locator('img')).toHaveCount(0);
 });
 
+test('a version the library does not name is left out', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  const { report } = (server.now('done'), server.run);
+  const unnamed = (item) => (item.kind === 'quote' ? { ...item, translated_by: '' } : item);
+  server.now('done', {
+    report: {
+      ...report,
+      findings: report.findings.map((f) => ({ ...f, items: f.items.map(unnamed) })),
+      sources: report.sources.map((source) => ({ ...source, version: '' })),
+    },
+  });
+  await expect(assistant.report).toContainText(t('assistant.research.report.translation.library'));
+  await assistant.report.getByRole('button', { name: 'Sources (1)' }).click();
+  await expect(assistant.report.locator('ol li .research-meta')).toHaveText(/^\s*[^,]+\s*$/);
+});
+
 test('the plan can be edited before it starts', async ({ page, context }) => {
   const { server, assistant } = await setUp(page, context);
   await assistant.askResearch(QUESTION);

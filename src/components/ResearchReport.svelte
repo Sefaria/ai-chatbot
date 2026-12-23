@@ -49,7 +49,7 @@
       </div>
       {#if item.translation}
         <p><span dir="auto">“{item.translation}”</span>
-          <span class="research-meta">{item.translated_by === 'assistant' ? word('report.translation') : item.translated_by}</span></p>
+          <span class="research-meta">{item.translated_by === 'assistant' ? word('report.translation') : item.translated_by || word('report.translation.library')}</span></p>
       {/if}
     </figure>
   {:else}
@@ -111,7 +111,7 @@
       onToggle={() => (sourcesOpen = !sourcesOpen)}>
       <ol>
         {#each report.sources as source, index (index)}
-          <li>{@render ref(source.ref)} <span class="research-meta"><bdi>{source.version}</bdi>, {languageName(source.language)}</span></li>
+          <li>{@render ref(source.ref)} <span class="research-meta">{#if source.version}<bdi>{source.version}</bdi>, {/if}{languageName(source.language)}</span></li>
         {/each}
       </ol>
     </Accordion>

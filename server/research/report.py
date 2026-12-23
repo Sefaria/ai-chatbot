@@ -398,17 +398,19 @@ class _Checker:
         if not translation:
             return "", ""
         source = versions[used]
-        published = next(
-            (v.version_title for v in versions if found(translation, v.text)), ASSISTANT
-        )
+        match = next((v for v in versions if found(translation, v.text)), None)
+        # A backend may not name its versions, so a title alone does not tell them apart.
         if (
             self.ledger.run.language == "he"
             and source.language == "he"
-            and published in (ASSISTANT, source.version_title)
+            and (
+                match is None
+                or (match.version_title, match.language) == (source.version_title, source.language)
+            )
             and _repeats(translation, text)
         ):
             return "", ""
-        return translation, published
+        return translation, match.version_title if match else ASSISTANT
 
     def items(self, items: list[Item], where: str) -> list[Item]:
         return [kept for i, item in enumerate(items) if (kept := self.item(item, f"{where}[{i}]"))]
@@ -535,6 +537,7 @@ _WORDS = {
         "synthesis": "The assistant's synthesis",
         "translation_own": "Translation by the assistant",
         "translation": "Translation",
+        "translation_unnamed": "Translation from the library",
     },
     "he": {
         "short_answer": "תשובה קצרה",
@@ -545,6 +548,7 @@ _WORDS = {
         "synthesis": "סיכום של העוזר",
         "translation_own": "תרגום של העוזר",
         "translation": "תרגום",
+        "translation_unnamed": "תרגום מהספרייה",
     },
 }
 
@@ -576,11 +580,12 @@ def to_markdown(report: Report) -> str:
         if isinstance(value, Quote):
             block = f"> {_md(value.text)}\n>\n> {link(value.ref)}"
             if value.translation:
-                label = (
-                    words["translation_own"]
-                    if value.translated_by == ASSISTANT
-                    else f"{words['translation']} ({_md(value.translated_by)})"
-                )
+                if value.translated_by == ASSISTANT:
+                    label = words["translation_own"]
+                elif value.translated_by:
+                    label = f"{words['translation']} ({_md(value.translated_by)})"
+                else:  # published, in a version the library does not name
+                    label = words["translation_unnamed"]
                 block += f"\n\n*{label}:* {_md(value.translation)}"
             return block
         label = f"*{words['synthesis']}:* " if isinstance(value, Synthesis) else ""
@@ -608,5 +613,10 @@ def to_markdown(report: Report) -> str:
         blocks.append("\n".join(f"- {_md(entry)}" for entry in report.not_found))
     if report.sources:
         blocks.append(f"## {words['sources']}")
-        blocks.append("\n".join(f"- {link(s.ref)}, {_md(s.version)}" for s in report.sources))
+        blocks.append(
+            "\n".join(
+                f"- {link(s.ref)}, {_md(s.version)}" if s.version else f"- {link(s.ref)}"
+                for s in report.sources
+            )
+        )
     return "\n\n".join(blocks)
