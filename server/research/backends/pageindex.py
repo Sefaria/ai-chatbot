@@ -44,6 +44,7 @@ from .base import (
     count_works,
     limit_passage,
     of_work,
+    source_only,
 )
 
 logger = logging.getLogger("chat.research")
@@ -447,11 +448,17 @@ class PageIndexBackend:
     # --- read ---
 
     @_well_formed
-    async def read(self, ref: str) -> Passage:
+    async def read(self, ref: str, translation: bool = True) -> Passage:
+        def size(text: str) -> int:
+            """About what `text` will give: the whole of it, or each line in its source."""
+            if translation:
+                return len(text)
+            return sum(len(hebrew or english) for _, hebrew, english in _segments(name, text))
+
         answer = await self._content(ref)
         name, he_ref, parts = answer["ref"], answer["he_ref"], answer.get("parts", 1)
         text, part = _string(answer["text"]), 1
-        while part < min(parts, MAX_PARTS) and len(text) < MAX_PASSAGE_CHARS:
+        while part < min(parts, MAX_PARTS) and size(text) < MAX_PASSAGE_CHARS:
             part += 1
             text += _string((await self._content(ref, part=part))["text"])
         segments = _segments(name, text)
@@ -466,9 +473,19 @@ class PageIndexBackend:
             for column, language, direction in ((1, "he", "rtl"), (2, "en", "ltr"))
             if any(s[column] for s in segments)
         ]
+        left_out = False
+        if not translation:
+            versions, left_out = source_only(versions)
         versions, kept = limit_passage(versions, MAX_PASSAGE_CHARS)
         total = 0 if unread else len(segments)  # 0: there are parts that were not read
-        return Passage(name, he_ref, versions, total, cut=unread or kept < total)
+        return Passage(
+            name,
+            he_ref,
+            versions,
+            total,
+            cut=unread or kept < total,
+            translation_left_out=left_out,
+        )
 
     async def _content(self, ref: str, **args) -> dict:
         answer = await self._found("get_content", ref=ref, **args)

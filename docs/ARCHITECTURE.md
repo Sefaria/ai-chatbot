@@ -349,6 +349,9 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
     it lasts; a call that does not get through is retried on another within 60 s (the service restarts daily), then the model is told the
     library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
   - `sefaria`: the Sefaria API.
+- In a Hebrew research `read` gives the source-language text only, and English for a passage or
+  segment with no source; its `translation` input adds the translation. The cut counts what is
+  given, and the ledger holds what was shown. An English research reads both.
 - The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL_CHOICES` (empty,
   the default: no choice) lists what a person may choose in `preferences`; `DEEP_RESEARCH_MODEL`,
   among them, is the default. A run takes the choice when it is created, for its plan, and again

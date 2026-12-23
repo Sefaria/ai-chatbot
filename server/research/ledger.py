@@ -140,6 +140,20 @@ def _he_name(source: ResearchSource, segment_ref: str, end: str | None) -> str:
     return f"{name}-{_hebrew_number(int(end))}" if name and end else name
 
 
+def _with_earlier(new: list, earlier: list) -> list:
+    """A later read may give less of a version: cut sooner, or the translation only where there
+    is no source. What the model was shown before stays."""
+    return [
+        new[i] if i < len(new) and (new[i][1] or i >= len(earlier)) else earlier[i]
+        for i in range(max(len(new), len(earlier)))
+    ]
+
+
+def _with_text(versions: list[OpenedVersion]) -> list[OpenedVersion]:
+    """Without a version that was given nothing of this place."""
+    return [v for v in versions if v.text.strip()] or versions
+
+
 class Ledger:
     def __init__(self, run: ResearchRun):
         self.run = run
@@ -151,15 +165,22 @@ class Ledger:
 
     def save(self, passage: Passage) -> None:
         for version in passage.versions:
+            row = {
+                "run": self.run,
+                "ref": passage.ref,
+                "version_title": version.version_title,
+                "language": version.language,
+            }
+            earlier = ResearchSource.objects.filter(**row).values_list("segments", flat=True)
+            segments = _with_earlier(
+                [[s.ref, s.text] for s in version.segments], earlier.first() or []
+            )
             ResearchSource.objects.update_or_create(
-                run=self.run,
-                ref=passage.ref,
-                version_title=version.version_title,
-                language=version.language,
+                **row,
                 defaults={
                     "he_ref": passage.he_ref,
-                    "text": version.text,
-                    "segments": [[s.ref, s.text] for s in version.segments],
+                    "text": "\n".join(text for _, text in segments if text),
+                    "segments": segments,
                     # A later read that did not learn it keeps the one already stored.
                     **({"category": passage.category} if passage.category else {}),
                 },
@@ -187,7 +208,9 @@ class Ledger:
             return None
         passages = [s for s in self.sources() if key in (ref_key(s.ref), ref_key(s.he_ref))]
         if passages:
-            versions = [OpenedVersion(s.version_title, s.language, s.text) for s in passages]
+            versions = _with_text(
+                [OpenedVersion(s.version_title, s.language, s.text) for s in passages]
+            )
             category = next((s.category for s in passages if s.category), "")
             he_ref = short_he_ref(passages[0].ref, passages[0].he_ref)
             return Opened(passages[0].ref, he_ref, versions, category)
@@ -221,4 +244,4 @@ class Ledger:
                 category = category or source.category
             if span:
                 name = f"{name}-{span[3]}"
-        return Opened(name, he_ref, versions, category) if versions else None
+        return Opened(name, he_ref, _with_text(versions), category) if versions else None

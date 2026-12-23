@@ -9,6 +9,7 @@ import json
 import logging
 import re
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 
 from asgiref.sync import sync_to_async
@@ -128,6 +129,12 @@ def _object(required: tuple, **properties) -> dict:
 
 
 _STRING = {"type": "string"}
+# Of read, in a Hebrew research.
+_TRANSLATION = {
+    "type": "boolean",
+    "description": "true: also give the published translation, when the source is hard to "
+    "understand or a published translation will be quoted.",
+}
 _REFS = {"type": "array", "items": _STRING}
 
 
@@ -378,6 +385,13 @@ class ResearchAgent:
 
     def tools(self) -> list[Tool]:
         find, query = _FIND[WORDS in self.sources, MEANING in self.sources]
+        hebrew = self.run.language == "he"
+        language = (
+            "in its source language, which is what you read and cite. A passage, or a part of "
+            "it, with no source text comes in English."
+            if hebrew
+            else "in the original and, where the library has one, in translation."
+        )
         return [
             self._research_tool(
                 "find",
@@ -405,16 +419,16 @@ class ResearchAgent:
             ),
             self._research_tool(
                 "read",
-                "The text of a ref, segment by segment, in the original and, where the library has "
-                "one, in translation. It takes a whole chapter, daf or section at once, which "
-                "shows the argument around a sentence. A very long passage is cut and says "
-                "where; a whole book is refused.",
+                f"The text of a ref, segment by segment, {language} It takes a whole chapter, "
+                "daf or section at once, which shows the argument around a sentence. A very long "
+                "passage is cut and says where; a whole book is refused.",
                 _object(
                     ("ref",),
                     ref=_text(
                         'A ref as the tools spell it, for example "Berakhot 2a:3" or, for the '
                         'whole daf, "Berakhot 2a".'
                     ),
+                    **({"translation": _TRANSLATION} if hebrew else {}),
                 ),
                 self._read,
             ),
@@ -511,14 +525,14 @@ class ResearchAgent:
             if reason := await self.budget.take_tool_call():
                 self.limit_hit = self.limit_hit or reason
                 return ToolReply(LIMIT_REPLY, is_error=True)
-            values = {k: data.get(k) or "" for k in properties}
+            values = {k: data.get(k) or "" for k in properties if k not in flags}
             for k, v in values.items():
                 if not isinstance(v, str) or (not v and k in schema["required"]):
                     said = f"Invalid input: {k} must be a text and may not be empty."
                     return ToolReply(said, is_error=True)
             line = _PLAN_LINE.set(_plan_line(data.get("plan_line"), len(self.run.plan)))
             try:
-                return ToolReply(await action(**values))
+                return ToolReply(await action(**values, **{k: data.get(k) is True for k in flags}))
             except TooBroad:
                 return ToolReply(
                     "That names a whole work, which is too much at once. Browse it and name "
@@ -546,6 +560,7 @@ class ResearchAgent:
                 _PLAN_LINE.reset(line)
 
         properties = schema["properties"]
+        flags = [k for k, v in properties.items() if v["type"] == "boolean"]
         if name != "resolve":  # resolving writes no step
             schema = {**schema, "properties": {**properties, "plan_line": _PLAN_LINE_SCHEMA}}
         return Tool(name, description, schema, call, read_only=True)
@@ -672,11 +687,14 @@ class ResearchAgent:
             await sync_to_async(self._step)("browse", args, results)
         return render(listing)
 
-    async def _read(self, ref: str) -> str:
+    async def _read(self, ref: str, translation: bool = False) -> str:
+        read = self.backend.read
+        if self.run.language == "he" and not translation:
+            read = partial(read, translation=False)
         if getattr(self.backend, "gives_category", False):
-            passage = await self.backend.read(ref)
+            passage = await read(ref)
         else:
-            passage = await self.categories.read(self.backend.read, ref)
+            passage = await self.categories.read(read, ref)
         await sync_to_async(self.ledger.save)(passage)
         segments = [s.ref for version in passage.versions for s in version.segments if s.ref]
         args = {

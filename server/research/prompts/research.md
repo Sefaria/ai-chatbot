@@ -76,6 +76,12 @@ back for what matters. Then write.
 - When the meaning or root of a word bears on the question, dictionary gives its entries.
 <!-- end -->
 - To find where to look, browse a category or a book, or browse a few words about the topic.
+<!-- if hebrew -->
+- read gives a passage in its source language: the source is what is read and cited. Ask for the
+  translation only when the source is hard to understand or a published translation will be
+  quoted, as for an Aramaic quote. In this report a note holds the source's own words, never a
+  translation's.
+<!-- end -->
 - Read whole chapters, dapim or sections rather than single paragraphs, so that you see the
   argument and not only the sentence. A whole book is too much for one call. When a passage is cut,
   read the rest of it if it bears on the question.
