@@ -16,7 +16,7 @@ from urllib.parse import quote as url_quote
 from django.utils import timezone
 
 from .ledger import Ledger, Opened, ref_key
-from .quotes import found, inline_quotes, plain_text
+from .quotes import found, inline_quotes, normalise, plain_text
 
 MAX_TITLE_CHARS = 200
 MAX_TEXT_CHARS = 4000
@@ -25,6 +25,8 @@ MAX_REFS = 20
 MAX_ITEMS = 40
 MAX_SECTIONS = 20
 ASSISTANT = "assistant"
+# Of a Hebrew quote's words: a Hebrew "translation" holding this many is a copy, not a translation
+COPIED_SHARE = 0.6
 
 
 @dataclass
@@ -275,6 +277,12 @@ def _in_any(text: str, opened: list[Opened]) -> bool:
     return any(found(text, version.text) for o in opened for version in o.versions)
 
 
+def _repeats(translation: str, quote: str) -> bool:
+    """The translation is mostly the quote's own words over again."""
+    words, said = set(normalise(quote).split()), set(normalise(translation).split())
+    return bool(words) and len(words & said) >= COPIED_SHARE * len(words)
+
+
 class _Checker:
     def __init__(self, ledger: Ledger, items: list[Item]):
         self.ledger = ledger
@@ -357,13 +365,30 @@ class _Checker:
             )
             self._remove(where, f"Removed a quote from {item.ref}: {fix}")
             return None
-        translation = plain_text(item.translation)
-        translated_by = ""
-        if translation:
-            translated_by = next(
-                (v.version_title for v in versions if found(translation, v.text)), ASSISTANT
-            )
+        translation, translated_by = self._translation(item, text, versions, used)
         return Quote(text, self._cite(opened, used), translation, translated_by)
+
+    def _translation(self, item: Quote, text: str, versions: list, used: int) -> tuple[str, str]:
+        """The translation to show and whose it is.
+
+        A Hebrew report needs none for a Hebrew quote. Aramaic and Hebrew cannot be told
+        apart here, so only one that mostly repeats the quote's own words is dropped.
+        """
+        translation = plain_text(item.translation)
+        if not translation:
+            return "", ""
+        source = versions[used]
+        published = next(
+            (v.version_title for v in versions if found(translation, v.text)), ASSISTANT
+        )
+        if (
+            self.ledger.run.language == "he"
+            and source.language == "he"
+            and published in (ASSISTANT, source.version_title)
+            and _repeats(translation, text)
+        ):
+            return "", ""
+        return translation, published
 
     def items(self, items: list[Item], where: str) -> list[Item]:
         return [kept for i, item in enumerate(items) if (kept := self.item(item, f"{where}[{i}]"))]

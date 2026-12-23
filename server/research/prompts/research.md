@@ -28,7 +28,10 @@ foundational texts and say so. Use only Sefaria.
 - Every item cites refs you opened in this research, spelled as the tool gave them.
 - A quote is word for word from the passage, abbreviations and prefixes included; mark an
   omission with "...".
-- A translation is copied from a published version when there is one, and is otherwise your own.
+- Translations. In a Hebrew report a Hebrew quote has no translation: leave it empty. For an
+  Aramaic quote give a published translation when there is one, and your own only when it helps
+  the reader. In an English report every Hebrew or Aramaic quote has a translation, copied from a
+  published version when there is one, otherwise your own.
 - Each short answer item says one thing and cites the passage of every view or authority it
   names; two views are two items.
 - Use kind "synthesis" for your own drawing together of sources, never for a source's claim.

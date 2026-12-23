@@ -55,7 +55,10 @@ _ITEMS = {
                 kind={"const": "quote"},
                 text=_STRING,
                 ref=_STRING,
-                translation=_STRING,
+                translation={
+                    "type": "string",
+                    "description": "Empty for a Hebrew quote in a Hebrew report.",
+                },
             ),
         ]
     },

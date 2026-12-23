@@ -18,9 +18,16 @@ def schemas():
     "said",
     [
         "correct_report",
+        "a Hebrew quote has no translation",
         "Each short answer item says one thing",
     ],
 )
 def test_the_research_prompt_says(said):
     assert said in PROMPT_TEXT
     assert "submit the whole report once more" not in PROMPT_TEXT
+
+
+def test_the_translation_field_says_when_to_leave_it_out():
+    quote = schemas()["submit_report"]["properties"]["short_answer"]["items"]["oneOf"][1]
+
+    assert "Empty for a Hebrew quote" in quote["properties"]["translation"]["description"]

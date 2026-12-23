@@ -471,3 +471,37 @@ def test_positions_and_the_short_answer_are_corrected_by_their_ids(ledger):
 
     assert [i.text for i in after.short_answer] == ["New."]
     assert [p.holder for p in after.disagreements[0].positions] == ["A", "B"]
+
+
+# --- Translations ---
+
+COPY = "מאימתי קורין את שמע בלילה"
+DIFFERENT = "מאיזו שעה מתחיל זמן קריאתה"
+
+
+def translation_of(ledger, text, language="he", source=HEBREW):
+    ledger.run.language = language
+    report, _ = checked(ledger, [quote(source, translation=text)])
+    item = items_of(report)[0]
+    return item["translation"], item["translated_by"]
+
+
+@pytest.mark.parametrize("copy", [COPY, HEBREW])
+def test_a_hebrew_report_drops_a_translation_that_repeats_the_hebrew(ledger, copy):
+    assert translation_of(ledger, copy) == ("", "")
+
+
+def test_a_hebrew_report_keeps_a_translation_in_other_words(ledger):
+    assert translation_of(ledger, DIFFERENT) == (DIFFERENT, "assistant")
+
+
+def test_an_english_report_keeps_its_translations(ledger):
+    assert translation_of(ledger, COPY, "en") == (COPY, "assistant")
+
+
+def test_a_hebrew_report_keeps_the_translation_of_an_english_quote(ledger):
+    words = "Until midnight"
+    ledger.run.language = "he"
+    report, _ = checked(ledger, [quote(words, "Berakhot 2a:2", translation=words + " exactly")])
+
+    assert items_of(report)[0]["translated_by"] == "assistant"
