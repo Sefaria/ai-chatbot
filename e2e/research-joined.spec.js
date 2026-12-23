@@ -84,6 +84,7 @@ test('Escape from the report: menu, the map\'s details, the map, then the report
   await expect(assistant.report).toBeVisible();
 
   await map.reportButton.click();
+  await map.showSteps();
   await map.card('p2').click();
   // From outside the map, too, the details close before the map does
   await assistant.reportBack.focus();
