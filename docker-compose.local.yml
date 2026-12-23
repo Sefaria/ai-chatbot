@@ -49,6 +49,9 @@ services:
       DB_PORT: 5432
       DJANGO_DEBUG: "true"
       DEEP_RESEARCH_MODE: ${DEEP_RESEARCH_MODE:-off}
+      DEEP_RESEARCH_BACKEND: ${DEEP_RESEARCH_BACKEND:-pageindex}
+      PAGEINDEX_MCP_URL: ${PAGEINDEX_MCP_URL:-}
+      PAGEINDEX_TOKEN: ${PAGEINDEX_TOKEN:-}
     entrypoint: ["sh", "-c", '[ "$$DEEP_RESEARCH_MODE" = off ] || exec python manage.py run_research_worker']
     depends_on:
       postgres:

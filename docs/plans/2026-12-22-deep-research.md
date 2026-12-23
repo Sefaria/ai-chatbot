@@ -76,6 +76,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 7: the service gives no version titles, so none are stored or shown.
 - Step 7: the MCP client is the one of `fastmcp`, already a dependency. Its loggers are silenced, as they print each request and answer.
 - Step 7: the worker asks the service every 15 s, between runs, whether it is there.
+- Preview: `DEEP_RESEARCH_PREVIEW_PR` starts the worker beside gunicorn in one PR's Coolify preview (`server/scripts/serve.sh`); production keeps a separate process.
 
 ## Insights
 
