@@ -2,7 +2,7 @@
  * A report as something to take away: rich text, plain text and Markdown from one list of its
  * blocks, so the three always say the same. All text of the model is escaped.
  */
-import { distinct, labelOf, refLink } from './research.js';
+import { PAGEINDEX_GUIDE, distinct, labelOf, refLink } from './research.js';
 
 /** The direction of the first letter, as dir="auto" reads it; `fallback` when there is none. */
 function dirOf(text, fallback) {
@@ -68,7 +68,10 @@ function blocks(report, { word, banner, limitMinutes, base, lang }) {
     block('p', word('report.notfound.note')),
     block('h2', word('report.sources.title')),
     { tag: 'list', items: listed(report, lang, base).map(sourceRuns) },
-    block('p', word('report.method'))
+    block('p', word('report.method')),
+    ...(report.stats?.pageindex
+      ? [block('p', word('report.pageindex'), ' ', { name: word('report.pageindex.link'), href: PAGEINDEX_GUIDE })]
+      : [])
   ];
 }
 

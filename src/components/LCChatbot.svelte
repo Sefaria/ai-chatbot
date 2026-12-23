@@ -541,6 +541,8 @@
   /** Back to the chat, where it was, with focus on the button that opened the report. */
   async function closeReport() {
     const runId = openReport?.run.id;
+    // The map over it goes too: the header's button is outside the map
+    research.closeMap();
     research.closeReport();
     await tick();
     messageListRef?.querySelector(`[data-research-open="${runId}"]`)?.focus({ preventScroll: true });
@@ -1619,9 +1621,12 @@
 
   // `source`: where on the host page the question was asked from (only askInNewChat passes one)
   async function handleSend({ source = '' } = {}) {
-    // Before anything waits: what is in the box now is what is sent
-    dictation?.abort();
-    dictation?.dismiss();
+    // Before anything waits: what is in the box now is what is sent. With nothing to send, or an
+    // answer still on its way, the microphone goes on
+    if (inputText.trim() && !isCurrentSessionSending && !limitReached) {
+      dictation?.abort();
+      dictation?.dismiss();
+    }
     await loggedOutChatsClaimed;
     const text = inputText.trim();
     if (!isCurrentSessionSending && !limitReached && research.send(text, interfaceLang)) return;
@@ -2288,7 +2293,8 @@
 
   function handleMessageLinkClick(e) {
     const anchor = e.target?.closest?.('a');
-    if (!anchor) return;
+    // A plain link (a source sheet, the PageIndex guide) goes where it says, in its own tab
+    if (!anchor || anchor.hasAttribute('data-plain-link')) return;
 
     const href = anchor.getAttribute('href');
     if (!href) return;

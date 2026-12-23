@@ -223,6 +223,14 @@ def test_one_research_with_a_full_report_to_a_session(research_on, monkeypatch):
     assert create(sessionId="sess_b", messageId="msg_b").status_code == 201
 
 
+def test_the_research_of_a_deleted_conversation_does_not_count(research_on):
+    # As states.discard leaves it: emptied, its status and session kept
+    make_run(status="done", session_id="sess_a", question="")
+    ChatSession.objects.create(session_id="sess_a", user_id=f"user-{STAFF_ID}")
+
+    assert create().status_code == 201
+
+
 @pytest.mark.parametrize("status", ["failed", "expired", "cancelled", "partial", "stopped"])
 def test_a_research_without_a_full_report_may_be_tried_again(research_on, status):
     make_run(status=status, session_id="sess_a", sources_read=1)

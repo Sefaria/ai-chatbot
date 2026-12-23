@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { exportFileName, exportReport, exportSources } from '../src/lib/researchExport.js';
+import { PAGEINDEX_GUIDE } from '../src/lib/research.js';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf-8'));
 const report = () => json('../server/research/tests/fixtures/contract/done.json').report;
@@ -72,4 +73,13 @@ test('a file name is safe and keeps Hebrew', () => {
   assert.equal(exportFileName('זמן קריאת שמע: מתי? "ערבית"/לילה', 'md'), 'זמן קריאת שמע מתי ערבית לילה.md');
   assert.equal(exportFileName('\u200f..\u202e<|>', 'md'), 'deep-research.md');
   assert.equal(exportFileName('a'.repeat(300), 'md').length, 83);
+});
+
+test('a report searched with PageIndex says so in every form, with its guide', () => {
+  const searched = { ...report(), stats: { ...report().stats, pageindex: true } };
+  const out = exportReport(searched, { word: en });
+  for (const form of Object.values(out)) assert.ok(form.includes(en('report.pageindex')));
+  assert.ok(out.html.includes(`<a href="${PAGEINDEX_GUIDE}">${en('report.pageindex.link')}</a>`));
+  assert.ok(out.markdown.includes(`[${en('report.pageindex.link')}](${PAGEINDEX_GUIDE})`));
+  assert.ok(!exportReport(report(), { word: en }).text.includes(en('report.pageindex')));
 });

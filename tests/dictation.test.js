@@ -169,3 +169,7 @@ test('only one recognizer listens at a time on a page', () => {
   assert.equal(first.box.state, 'stopped');
   other.abort();
 });
+
+test('when none of the speech fits, the box is left as it was', () => {
+  assert.deepEqual(merge('He', 'x', 'llo', 5), { text: 'Hello', caret: 2, full: true });
+});

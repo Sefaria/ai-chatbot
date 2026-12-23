@@ -42,6 +42,8 @@ const join = (a, b) => (a && b && !/\s$/.test(a) && !/^\s/.test(b) ? `${a} ${b}`
 /** `spoken` between `before` and `after`. Only the speech is cut to fit `max` characters. */
 export function merge(before, spoken, after, max) {
   const room = Math.max(0, max - join(join(before, 'x'), after).length + 1);
+  // Not even spaces are added when no speech fits: a word under the cursor stays whole
+  if (!room) return { text: before + after, caret: before.length, full: !!spoken };
   const head = join(before, spoken.slice(0, room));
   return { text: join(head, after), caret: head.length, full: spoken.length > room };
 }

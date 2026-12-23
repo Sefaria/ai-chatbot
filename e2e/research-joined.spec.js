@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { mockChatServer } from './support/mockChatServer.js';
 import { mockResearchServer } from './support/mockResearchServer.js';
-import { installFakeSpeech, microphoneOpen } from './support/fakeSpeech.js';
+import { installFakeSpeech, microphoneOpen, say } from './support/fakeSpeech.js';
 import { AssistantPage, t } from './pages/assistantPage.js';
 import { ResearchMapView } from './pages/researchMap.js';
 
@@ -180,4 +180,56 @@ test('when the server says the chat already has its research, the question is ke
   await assistant.researchButton('limit.ordinary').click();
   await expect(assistant.userMessages).toHaveCount(1);
   await expect(assistant.input).toHaveValue('');
+});
+
+test('the sheet link on the card opens the sheet itself, wherever the widget is', async ({ page, context }) => {
+  const sheet = 'https://www.sefaria.org/sheets/613';
+  const { assistant } = await finished(page, context);
+  await context.route('**/api/v2/research/runs/*/sheet', (route) => route.fulfill({ json: { url: sheet, skipped: 0 } }));
+  await context.route('https://www.sefaria.org/sheets/**', (route) => route.fulfill({ body: 'the sheet' }));
+  const opened = [];
+  context.on('page', (tab) => opened.push(tab));
+  const urls = () => opened.map((tab) => tab.url());
+  await action(assistant.research, 'sheet').click();
+  // The tab the button opened has its sheet before the link is tried
+  await expect.poll(urls).toEqual([sheet]);
+  await assistant.research.getByRole('link', { name: t('assistant.research.actions.sheet.link') }).click();
+  await expect.poll(urls).toEqual([sheet, sheet]);
+});
+
+test('Back to chat over the map closes both, with focus where the report gives it', async ({ page, context }) => {
+  const { assistant, map } = await finished(page, context);
+  await assistant.readReport();
+  await map.reportButton.click();
+  await expect(map.title).toBeFocused();
+
+  await assistant.reportBack.click();
+  await expect(map.root).toHaveCount(0);
+  await expect(assistant.report).toHaveCount(0);
+  await expect(assistant.openReportButton).toBeFocused();
+  await expect(assistant.footer).not.toHaveAttribute('inert');
+});
+
+test('Enter while an answer is still being wrapped up leaves the microphone listening', async ({ page, context }) => {
+  // The answer's text is done but the turn isn't: the box is open and sending is not
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = (url, options) => (String(url).endsWith('/chat/stream')
+      ? Promise.resolve(new Response(new ReadableStream({
+        start: (stream) => stream.enqueue(new TextEncoder().encode('event: progress\ndata: {"type":"content_done"}\n\n'))
+      }), { headers: { 'Content-Type': 'text/event-stream' } }))
+      : real(url, options));
+  });
+  const { assistant } = await setUp(page, context);
+  await assistant.input.fill('What is Shabbat?');
+  await assistant.input.press('Enter');
+  await expect(assistant.input).toHaveValue('');
+  await assistant.micButton.click();
+  await say(page, 'and why', { final: false });
+  await expect(assistant.input).toHaveValue('and why');
+
+  await assistant.input.press('Enter');
+  await expect(assistant.micButton).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => microphoneOpen(page)).toBe(true);
+  await expect(assistant.input).toHaveValue('and why');
 });

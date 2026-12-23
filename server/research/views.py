@@ -180,7 +180,9 @@ def _check_new_run(actor, data) -> None:
         raise states.WrongState
     # Only a full report closes the conversation to research: any other end may be tried again
     done = ResearchRun.Status.DONE
-    if ResearchRun.objects.filter(session_id=data["sessionId"], status=done).exists():
+    # Not one of a deleted conversation: it is emptied, but keeps its status (history._runs)
+    runs = ResearchRun.objects.filter(session_id=data["sessionId"], status=done)
+    if runs.exclude(question="").exists():
         raise AlreadyResearched
     limits.check_user_limit(owner_ids)
     limits.check_capacity(settings.DEEP_RESEARCH_MAX_COST_USD)

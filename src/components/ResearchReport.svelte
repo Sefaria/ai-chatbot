@@ -134,7 +134,7 @@
     {/each}
   </nav>
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="scroller" bind:this={scroller} onscroll={scrolled} onclick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('[data-plain-link]')) onLink?.(e); }}>
+  <div class="scroller" bind:this={scroller} onscroll={scrolled} onclick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onLink?.(e); }}>
     <article class="report research-text" {lang} dir={lang === 'he' ? 'rtl' : 'ltr'} aria-labelledby={titleId}>
       <header>
         <h3 id={titleId} tabindex="-1" data-research-heading dir="auto">{report.title}</h3>

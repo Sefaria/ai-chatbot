@@ -88,7 +88,9 @@ def build_prompt(
 
     if report_text:
         # The report must not be able to close its own section.
-        report_text = report_text.replace("</research_report>", "")
+        # Repeated: taking one tag out can join the text around it into another
+        while "</research_report>" in report_text:
+            report_text = report_text.replace("</research_report>", "")
         parts.append(RESEARCH_REPORT_SECTION.format(report_text=report_text))
     if summary_text:
         parts.append(CONVERSATION_SUMMARY_SECTION.format(summary_text=summary_text))

@@ -73,7 +73,8 @@
   async function copy(what) {
     const { html, text } = what === 'report' ? exported() : exportSources(report, { base: research.sefariaBase });
     const done = await write(html, text);
-    triggers.copy.focus({ preventScroll: true });
+    // Gone if the report or card was closed while the clipboard was written
+    triggers.copy?.focus({ preventScroll: true });
     said = done ? { key: `actions.copied.${what}` } : { key: 'actions.copy.failed', failed: true };
   }
 
