@@ -9,7 +9,7 @@ from django.conf import settings
 
 from chat.models import ChatMessage
 
-from . import states
+from . import record, states
 from .models import ResearchRun
 
 # The report goes into every later turn of its conversation, so its length is capped.
@@ -63,6 +63,7 @@ def report_context(session_id: str, owner_ids: list[str]) -> str:
     # From the run, not the message: a purged run leaves its message behind.
     latest = _runs(owner_ids, [session_id]).exclude(report_message_id="")
     message_id = latest.order_by("-created_at").values("report_message_id")[:1]
+    record.changed(latest)  # this turn follows up on a report
     messages = ChatMessage.objects.filter(session_id=session_id, message_id__in=message_id)
     text = messages.values_list("content", flat=True).first() or ""
     if len(text) <= REPORT_CONTEXT_CHARS:

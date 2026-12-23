@@ -1,10 +1,11 @@
 """Request bodies of the research API, and the one shape every run answer has."""
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
-from . import limits
+from . import lead, limits
 from .models import ResearchRun
 from .sources import SEARCHES, SOURCES
 
@@ -46,12 +47,34 @@ class StartSerializer(serializers.Serializer):
     )
 
 
+# The choice of the lead model, as the widget gets it. It is offered only where
+# DEEP_RESEARCH_MODEL_CHOICES lists models; elsewhere none of these keys is there.
+#
+#   POST capability, POST preferences (answers):
+#       "models": ["claude-opus-5-6", "claude-sonnet-5-6"],  # what may be chosen, in this order
+#       "model": "claude-opus-5-6"                           # this person's, or the default
+#   POST preferences (request): "model": one of "models"; anything else is a 400. It may be
+#       sent alone or with "sources"; what is not sent stays as it was.
+#   Run object (runs, runs/<id>, answer, start, stop, active):
+#       "model": "claude-sonnet-5-6",             # what leads this run, fixed when it was created
+#       "modelFallbackFrom": "claude-opus-5-6"    # null unless that model was refused
+#   report.stats holds "model", and "modelFallbackFrom" after a fallback.
+#
+#   capability also has "semanticCheck": "ok" | "no_key" | "refused" | "slow" | "failed", in
+#   previews and for staff, once a live worker has checked. It is not part of the choice.
 class PreferenceSerializer(serializers.Serializer):
-    """`sources` to save them; without it the request only asks what they are."""
+    """`sources` or `model` to save them; without, the request only asks what they are."""
 
     sources = serializers.ListField(
         child=serializers.ChoiceField(choices=SOURCES), required=False, max_length=20
     )
+
+    model = serializers.CharField(max_length=60, required=False)
+
+    def validate_model(self, value):
+        if value not in settings.DEEP_RESEARCH_MODEL_CHOICES:
+            raise serializers.ValidationError("Not one of the models to choose from.")
+        return value
 
     def validate_sources(self, value):
         if not set(value) & set(SEARCHES):
@@ -78,6 +101,7 @@ def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
     if run.started_at:
         elapsed = int(((run.finished_at or timezone.now()) - run.started_at).total_seconds())
     return {
+        **lead.told(run),
         "id": str(run.id),
         "sessionId": run.session_id,
         "messageId": run.message_id,

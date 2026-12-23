@@ -8,6 +8,7 @@ Every answer is kept short: a run makes many calls, and they all stay in the mod
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, replace
 from urllib.parse import quote
 
@@ -22,6 +23,12 @@ from .quotes import plain_text
 logger = logging.getLogger("chat.research")
 
 SEARCH_SECONDS = 8  # of one search, when another is there to answer
+# Of one try at search by meaning, which keeps its own patience: a quarter of its answers in
+# production take over 5 s and a tenth over 10 s, and the gateway cuts at 15 s.
+MEANING_SECONDS = 14
+RETRY_PAUSE = 1.0  # before the second try
+MAX_RETRY_PAUSE = 5.0  # the most a "retry-after" is waited for
+CHECK_QUERY = "Sabbath"  # harmless: what a worker asks to see that search by meaning works
 CLIENT_SECONDS = 15  # of one request
 RRF_K = 60
 MAX_FOUND = 15  # places in one answer
@@ -50,6 +57,22 @@ class DictionaryEntry:
     text: str
 
 
+def _status(exc: Exception) -> int | None:
+    return getattr(getattr(exc, "response", None), "status_code", None)
+
+
+def _slow(exc: Exception) -> bool:
+    return isinstance(exc, TimeoutError | httpx.TimeoutException) or _status(exc) == 504
+
+
+def why_silent(exc: Exception) -> str:
+    """Why a search did not answer: "no_key", "refused", "slow" or "failed"."""
+    if _status(exc) in (401, 403):
+        sent = "x-api-key" in exc.response.request.headers
+        return "refused" if sent else "no_key"
+    return "slow" if _slow(exc) else "failed"
+
+
 def _short(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
@@ -74,15 +97,28 @@ class SefariaTools:
         if client:
             await client.close()
 
-    async def by_meaning(self, query: str, *, book: str = "") -> list[Hit]:
+    async def by_meaning(self, query: str, *, book: str = "", may_retry=None) -> list[Hit]:
+        """One second try after a passing failure, when `may_retry()` says there is time."""
         # Not the client's semantic_search(): that one always asks for the linked passages
         # too, which the server may spend many seconds gathering. The request goes through
         # the client's connection all the same, so the API key is attached as for chat.
         body = {"query": query, "result_limit": MAX_FOUND, "include_linked_refs": False}
         if book:
             body["filters"] = {"index_title": book}
-        http = await self.client._get_client()
-        response = await http.post(f"{self.client.base_url}/api/knn-search", json=body)
+        try:
+            return await self._knn(body)
+        except Exception as exc:
+            passing = _slow(exc) or _status(exc) in (502, 503)
+            if not (passing and may_retry and may_retry()):
+                raise
+            logger.warning("research search=meaning retry after=%s", why_silent(exc))
+            await asyncio.sleep(_pause(exc))
+            return await self._knn(body)
+
+    async def _knn(self, body: dict) -> list[Hit]:
+        async with asyncio.timeout(MEANING_SECONDS):
+            http = await self.client._get_client()
+            response = await http.post(f"{self.client.base_url}/api/knn-search", json=body)
         response.raise_for_status()
         answer = response.json()
         return [
@@ -120,6 +156,25 @@ class SefariaTools:
             for e in found[:MAX_ENTRIES]
             if e.get("ref")
         ]
+
+
+def _pause(exc: Exception) -> float:
+    """What the server asked to be waited, within reason."""
+    asked = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after", "")
+    return min(float(asked), MAX_RETRY_PAUSE) if asked.isdecimal() else RETRY_PAUSE
+
+
+async def self_check() -> tuple[str, float]:
+    """One search by meaning as a run makes it: what came of it, and the seconds it took."""
+    tools, started = SefariaTools(), time.monotonic()
+    try:
+        await tools.by_meaning(CHECK_QUERY)
+        result = "ok"
+    except Exception as exc:
+        result = why_silent(exc)
+    finally:
+        await tools.close()
+    return result, time.monotonic() - started
 
 
 def _main_refs(groups, language: str) -> list[str]:
@@ -163,24 +218,30 @@ def merge(searches: list[tuple[str, list[Hit]]]) -> list[tuple[Hit, list[str]]]:
 
 
 async def together(searches: dict) -> tuple[list[tuple[str, list[Hit]]], list[str]]:
-    """Run {name: coroutine} at once: what each found, and {name: "slow" or "failed"} for those
-    that did not answer. When none did, the first one's error is raised, with that as its
-    `silent`."""
+    """Run {name: coroutine} at once: what each found, and {name: why_silent()} for those that
+    did not answer. When none did, the first one's error is raised, with that as its `silent`."""
 
-    async def ask(search):
+    async def ask(name, search):
         # Alone, a search keeps its own patience: there is nothing to show in its place.
-        async with asyncio.timeout(SEARCH_SECONDS if len(searches) > 1 else None):
+        # Search by meaning always does (by_meaning); the others' answers wait for it.
+        limit = SEARCH_SECONDS if len(searches) > 1 and name != "meaning" else None
+        async with asyncio.timeout(limit):
             return await search
 
-    answers = await asyncio.gather(*map(ask, searches.values()), return_exceptions=True)
+    asked = (ask(*item) for item in searches.items())
+    answers = await asyncio.gather(*asked, return_exceptions=True)
     found, silent, errors = [], {}, []
     for name, answer in zip(searches, answers, strict=True):
         if isinstance(answer, Exception):
             # The type and status only: messages of HTTP errors hold the query.
-            status = getattr(getattr(answer, "response", None), "status_code", "")
-            logger.warning("research search=%s error=%s %s", name, type(answer).__name__, status)
-            slow = isinstance(answer, TimeoutError | httpx.TimeoutException)
-            silent[name] = "slow" if slow else "failed"
+            silent[name] = why_silent(answer)
+            logger.warning(
+                "research search=%s error=%s %s reason=%s",
+                name,
+                type(answer).__name__,
+                _status(answer) or "",
+                silent[name],
+            )
             errors.append(answer)
         else:
             found.append((name, answer))

@@ -43,6 +43,8 @@ class Budget:
         self._before = Decimal(run.cost_usd)
         self._messages: dict[str, Decimal] = {}
         self._saved = Decimal(0)  # of this loop's cost, what is already on the run
+        self._tokens_before = dict(run.usage or {})
+        self._usage: dict[str, Usage] = {}
 
     @property
     def spent(self) -> Decimal:
@@ -56,6 +58,8 @@ class Budget:
         if usage == Usage():  # the CLI's own notices carry no tokens and no real model
             return
         cost = price(model, usage)
+        if cost >= self._messages.get(message_id, Decimal(0)):
+            self._usage[message_id] = usage
         self._messages[message_id] = max(cost, self._messages.get(message_id, Decimal(0)))
         await self._save()
 
@@ -68,14 +72,28 @@ class Budget:
             self._messages["reported"] = extra
             await self._save()
 
+    def _tokens(self) -> dict:
+        kinds = {
+            "input": "input_tokens",
+            "output": "output_tokens",
+            "cache_write": "cache_creation_tokens",
+            "cache_read": "cache_read_tokens",
+        }
+        return {
+            kind: self._tokens_before.get(kind, 0)
+            + sum(getattr(u, n) for u in self._usage.values())
+            for kind, n in kinds.items()
+        }
+
     async def _save(self) -> None:
         self.run.cost_usd = self.spent
         # Added, not written over: the web request charges its guardrail calls to the same run
         more = self.spent - self._before - self._saved
         self._saved += more
+        self.run.usage = self._tokens()  # only the worker counts tokens
         rows = ResearchRun.objects.filter(pk=self.run.pk)
         try:
-            await sync_to_async(rows.update)(cost_usd=F("cost_usd") + more)
+            await sync_to_async(rows.update)(cost_usd=F("cost_usd") + more, usage=self.run.usage)
         except Exception:
             self._saved -= more
             raise
@@ -84,6 +102,13 @@ class Budget:
         if not self.run.started_at:
             return float(self.run.limit_seconds)
         return self.run.limit_seconds - (timezone.now() - self.run.started_at).total_seconds()
+
+    def _reserve_seconds(self) -> float:
+        return min(settings.DEEP_RESEARCH_REPORT_RESERVE_SECONDS, self.run.limit_seconds / 2)
+
+    def time_for(self, seconds: float) -> bool:
+        """Whether research has this long left, beside what is kept for the report."""
+        return self._seconds_left() - self._reserve_seconds() > seconds
 
     def exceeded(self) -> str | None:
         """A limit that ends the run now."""
@@ -95,13 +120,10 @@ class Budget:
 
     def refusal(self) -> str | None:
         """Why no more research may be done, though the report may still be written."""
-        reserve_seconds = min(
-            settings.DEEP_RESEARCH_REPORT_RESERVE_SECONDS, self.run.limit_seconds / 2
-        )
         reserve_usd = min(settings.DEEP_RESEARCH_REPORT_RESERVE_USD, self.run.limit_cost_usd / 2)
         if self.run.tool_calls >= self.run.limit_tool_calls:
             return "tool_limit"
-        if self._seconds_left() <= reserve_seconds:
+        if self._seconds_left() <= self._reserve_seconds():
             return "time_limit"
         if self.remaining <= reserve_usd:
             return "cost_limit"

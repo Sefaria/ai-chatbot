@@ -303,6 +303,7 @@ class Checked:
     report: Report
     problems: list[str]  # for the model's one repair; `report` is already clean without it
     correctable: set[str]  # the ids in `problems` that correct() can change
+    replaced: int = 0  # quotes now in the source's own words
 
 
 def ref_url(base_url: str, ref: str) -> str:
@@ -538,7 +539,7 @@ def check(report: Report, ledger: Ledger) -> Checked:
         stats={"sources": len(sources), "minutes": _minutes(ledger)},
     )
     problems = [f"{where}: {' '.join(notes)}" for where, notes in checker.notes.items()]
-    return Checked(clean, problems, checker.correctable)
+    return Checked(clean, problems, checker.correctable, checker.replaced)
 
 
 def partial(ledger: Ledger, findings: list[Finding], reason: str) -> Report:

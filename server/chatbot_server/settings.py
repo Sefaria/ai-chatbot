@@ -296,6 +296,15 @@ LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 # off | staff | all (signed-in users). Staff are the Sefaria user ids listed here.
 DEEP_RESEARCH_MODE = os.environ.get("DEEP_RESEARCH_MODE", "off").strip().lower()
 DEEP_RESEARCH_STAFF_USER_IDS = _read_env_list("DEEP_RESEARCH_STAFF_USER_IDS", "")
+# Show the worker's check of search by meaning to everyone who may research, not to staff only:
+# for previews, whose secrets cannot be seen from outside
+DEEP_RESEARCH_SHOW_CHECKS = os.environ.get("DEEP_RESEARCH_SHOW_CHECKS", "").lower() == "true"
+# The Braintrust project that gets one trace of each research run, with what was asked and
+# answered (research/record.py). Empty, the default, sends nothing. A privacy decision is
+# needed before it is named in production. Needs BRAINTRUST_API_KEY.
+DEEP_RESEARCH_BRAINTRUST_PROJECT = os.environ.get("DEEP_RESEARCH_BRAINTRUST_PROJECT", "").strip()
+# The server's commit, kept with each run; Coolify gives SOURCE_COMMIT
+APP_COMMIT = os.environ.get("SOURCE_COMMIT") or os.environ.get("APP_VERSION", "")
 # Where research reads the library: "pageindex" (the sefaria-pageindex service, an MCP server at
 # PAGEINDEX_MCP_URL that takes PAGEINDEX_TOKEN) or "sefaria" (the Sefaria API). The worker
 # refuses any other value, and never uses one in the other's place.
@@ -323,6 +332,9 @@ RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
 DEEP_RESEARCH_WORKER_STALE_SECONDS = int(os.environ.get("DEEP_RESEARCH_WORKER_STALE_SECONDS", "60"))
 # The research worker (manage.py run_research_worker)
 DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", RESEARCH_MODEL)
+# The models a person may choose to lead their research, DEEP_RESEARCH_MODEL among them. Empty,
+# the default, gives no choice. Each needs a price in chat/V2/model_pricing.json.
+DEEP_RESEARCH_MODEL_CHOICES = _read_env_list("DEEP_RESEARCH_MODEL_CHOICES", "")
 # How much the model thinks: low, medium, high, xhigh or max. Its thinking cannot be turned off.
 DEEP_RESEARCH_EFFORT = os.environ.get("DEEP_RESEARCH_EFFORT", RESEARCH_EFFORT).strip().lower()
 # claude, or scripted (plays RESEARCH_SCRIPT instead of calling a model; debug only)
