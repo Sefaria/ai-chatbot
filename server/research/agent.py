@@ -12,7 +12,7 @@ from pathlib import Path
 from asgiref.sync import sync_to_async
 from django.db.models import Max
 
-from .backends.base import NotFound, SearchBackend, render
+from .backends.base import NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
 from .ledger import Ledger
 from .loop.base import Limits, LoopResult, ModelLoop, ShouldStop, Tool, ToolReply
@@ -146,15 +146,16 @@ class ResearchAgent:
         return [
             self._research_tool(
                 "find",
-                "Search the library by keywords, in Hebrew, Aramaic or English. Results are "
-                "leads: read a passage before citing it.",
+                "Search the library by keywords, in Hebrew, Aramaic or English; book limits it "
+                "to one book or part of the library. Results are leads: read a passage before "
+                "citing it.",
                 _object(("query",), query=_STRING, book=_STRING),
                 self._find,
             ),
             self._research_tool(
                 "browse",
-                "The contents of a category, a book by title, or titles that match. An empty "
-                "path lists the top categories.",
+                "The contents of a category, a book or a place in one; a few words find titles "
+                "or places that fit. An empty path lists the top categories.",
                 _object((), path=_STRING),
                 self._browse,
             ),
@@ -204,6 +205,12 @@ class ResearchAgent:
                 return ToolReply("Invalid input.", is_error=True)
             try:
                 return ToolReply(await action(**values))
+            except TooBroad:
+                return ToolReply(
+                    "That names a whole work, which is too much at once. Browse it and name "
+                    "a chapter, daf or section.",
+                    is_error=True,
+                )
             except NotFound:
                 return ToolReply(
                     "There is no such text in the library under that spelling. Check the book "

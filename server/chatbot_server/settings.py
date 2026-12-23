@@ -295,6 +295,12 @@ LOAD_TEST_MODEL = os.environ.get("LOAD_TEST_MODEL", "claude-haiku-4-5-20251001")
 # off | staff | all (signed-in users). Staff are the Sefaria user ids listed here.
 DEEP_RESEARCH_MODE = os.environ.get("DEEP_RESEARCH_MODE", "off").strip().lower()
 DEEP_RESEARCH_STAFF_USER_IDS = _read_env_list("DEEP_RESEARCH_STAFF_USER_IDS", "")
+# Where research reads the library: "pageindex" (the sefaria-pageindex service, an MCP server at
+# PAGEINDEX_MCP_URL that takes PAGEINDEX_TOKEN) or "sefaria" (the Sefaria API). The worker
+# refuses any other value, and never uses one in the other's place.
+DEEP_RESEARCH_BACKEND = os.environ.get("DEEP_RESEARCH_BACKEND", "").strip().lower() or "pageindex"
+PAGEINDEX_MCP_URL = os.environ.get("PAGEINDEX_MCP_URL", "").strip()
+PAGEINDEX_TOKEN = os.environ.get("PAGEINDEX_TOKEN", "").strip()
 # Limits for one run
 DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "480"))
 DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "40"))
