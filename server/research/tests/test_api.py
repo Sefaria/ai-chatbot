@@ -208,6 +208,29 @@ def test_a_message_id_cannot_be_used_twice():
     assert_error(create(), 409, "wrong_state")
 
 
+def test_one_research_with_a_full_report_to_a_session(research_on, monkeypatch):
+    make_run(status="done", session_id="sess_a")
+    ChatSession.objects.create(session_id="sess_a", user_id=f"user-{STAFF_ID}")
+    checked = []
+    monkeypatch.setattr("research.planner.guard", lambda text: checked.append(text) or 0)
+
+    assert_error(create(), 409, "already_researched")
+
+    # Refused before the guardrail is paid for, with nothing saved
+    assert checked == []
+    assert ResearchRun.objects.count() == 1 and ChatMessage.objects.count() == 0
+    # Another conversation is free to
+    assert create(sessionId="sess_b", messageId="msg_b").status_code == 201
+
+
+@pytest.mark.parametrize("status", ["failed", "expired", "cancelled", "partial", "stopped"])
+def test_a_research_without_a_full_report_may_be_tried_again(research_on, status):
+    make_run(status=status, session_id="sess_a", sources_read=1)
+    ChatSession.objects.create(session_id="sess_a", user_id=f"user-{STAFF_ID}")
+
+    assert create().status_code == 201
+
+
 def test_daily_limit_saves_nothing():
     for _ in range(3):
         make_run(status="done")

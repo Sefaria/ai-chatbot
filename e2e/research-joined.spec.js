@@ -119,3 +119,65 @@ for (const [lang, width, panel] of [['en', 1280, '300px'], ['he', 1280, '300px']
     }
   });
 }
+
+const ONCE = {
+  en: 'There is one deep research to a chat. To research another question, open a new chat.',
+  he: 'בכל שיחה יש מחקר מעמיק אחד. לשאלה נוספת למחקר, פתחו שיחה חדשה.'
+};
+
+for (const lang of ['en', 'he']) {
+  test(`after a full report the chip is unavailable and says why, ${lang}`, async ({ page, context }) => {
+    const { server, assistant } = await finished(page, context);
+    await assistant.setInterfaceLanguage(lang);
+    const chip = assistant.host.locator('.research-chip');
+    await expect(chip).toHaveAttribute('aria-disabled', 'true');
+    await expect(chip).toHaveAccessibleDescription(ONCE[lang]);
+    const reason = assistant.host.locator('.research-help');
+    await expect(reason).toHaveCount(0);
+    await chip.click({ force: true });
+    await expect(reason).toHaveText(ONCE[lang]);
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+
+    // What is typed goes to the chat, and starts no research
+    const box = assistant.host.locator('footer textarea');
+    await box.fill('And what about a town rabbi?');
+    await box.press('Enter');
+    // By class, as the list's name is in the interface's language
+    await expect(assistant.host.locator('.message.user')).toHaveCount(2);
+    expect(server.bodies('create')).toHaveLength(1);
+  });
+}
+
+test('a new chat can research again', async ({ page, context }) => {
+  const { assistant } = await finished(page, context);
+  await assistant.startNewChat();
+  await expect(assistant.researchChip).not.toHaveAttribute('aria-disabled', 'true');
+  await assistant.researchChip.click();
+  await expect(assistant.researchChip).toHaveAttribute('aria-pressed', 'true');
+});
+
+for (const status of ['partial', 'stopped', 'failed']) {
+  test(`a research that ended ${status} may be tried again in its chat`, async ({ page, context }) => {
+    const { server, assistant } = await setUp(page, context);
+    await assistant.askResearch('May one earn a living from Torah study?');
+    server.after.start = status;
+    await assistant.researchButton('plan.start').click();
+    await expect(assistant.researchButton('again')).toBeVisible();
+    await expect(assistant.researchChip).not.toHaveAttribute('aria-disabled', 'true');
+  });
+}
+
+test('when the server says the chat already has its research, the question is kept and the reason shown', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  server.errors.create = { status: 409, json: { error: 'already_researched' } };
+  await assistant.askResearch('May a town rabbi be paid?');
+
+  await expect(assistant.research).toContainText(ONCE.en);
+  await expect(assistant.input).toHaveValue('May a town rabbi be paid?');
+  await expect(assistant.userMessages).toContainText(['May a town rabbi be paid?']);
+  await expect(assistant.researchChip).toHaveAttribute('aria-disabled', 'true');
+  await expect(assistant.researchButton('again')).toHaveCount(0);
+  await assistant.researchButton('limit.ordinary').click();
+  await expect(assistant.userMessages).toHaveCount(1);
+  await expect(assistant.input).toHaveValue('');
+});

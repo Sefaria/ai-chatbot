@@ -58,6 +58,7 @@
   const REFUSED = {
     daily_limit: 'assistant.research.limit.daily',
     busy: 'assistant.research.limit.busy',
+    already_researched: 'assistant.research.once',
     not_allowed_question: 'assistant.research.refused.question'
   };
 </script>
@@ -79,9 +80,12 @@
 {/snippet}
 
 {#snippet again(primary)}
-  <button type="button" class="research-btn" class:primary onclick={() => research.again(run)}>
-    {$_('assistant.research.again')}
-  </button>
+  <!-- Not in a chat that has had its research since -->
+  {#if !research.researched}
+    <button type="button" class="research-btn" class:primary onclick={() => research.again(run)}>
+      {$_('assistant.research.again')}
+    </button>
+  {/if}
 {/snippet}
 
 {#snippet open(key)}

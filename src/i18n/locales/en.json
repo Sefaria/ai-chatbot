@@ -293,6 +293,7 @@
     "assistant.research.limit.busy": "Deep research is busy right now. Try again later.",
     "assistant.research.limit.ordinary": "Ask as a regular question",
     "assistant.research.unavailable": "Deep research is unavailable right now. You can still ask a regular question.",
+    "assistant.research.once": "There is one deep research to a chat. To research another question, open a new chat.",
     "assistant.research.report.meta": "Deep research · {count, plural, one {1 source} other {# sources}} · {min} min",
     "assistant.research.report.date": "Researched {date}",
     "assistant.research.report.short": "Short answer",

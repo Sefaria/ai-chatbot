@@ -30,6 +30,8 @@ export function createResearch(host) {
   let announcement = $state('');
   // The source sheet of each report, shared by its card and the report: busy, failed or its url
   let sheets = $state({});
+  // Conversations the server says have had their one research
+  let refused = $state({});
   // The run whose report is open over the chat, and where each report was left
   let reading = $state(null);
   const places = new Map();
@@ -64,7 +66,11 @@ export function createResearch(host) {
     return entry?.run && !entry.gone ? viewOf(entry.run).composer : 'open';
   }
 
-  const modeOn = () => composer() === 'answer' || modeSession === host.sessionId();
+  /** One deep research to a chat: the open one already has its full report. */
+  const researched = () => !!refused[host.sessionId()]
+    || host.messages().some((m) => m.role === 'research' && runs[m.runId]?.run?.status === 'done');
+
+  const modeOn = () => composer() === 'answer' || (modeSession === host.sessionId() && !researched());
 
   function setMode(on) {
     modeSession = on ? host.sessionId() : null;
@@ -90,6 +96,7 @@ export function createResearch(host) {
     followed = null;
     looked.clear();
     sheets = {};
+    refused = {};
     // The next user never waits behind a save of this one
     choice = saved = saving = null;
   }
@@ -251,6 +258,7 @@ export function createResearch(host) {
         host.update(sessionId, (list) => list.filter((m) => ![messageId, item.messageId].includes(m.messageId)));
         looked.delete(sessionId);
       } else {
+        if (error.code === 'already_researched') refused[sessionId] = true;
         setItem({ error: error.code || 'research_unavailable' });
       }
       host.setDraft(sessionId, text);
@@ -317,6 +325,7 @@ export function createResearch(host) {
     get enabled() { return !!capability; },
     get available() { return !!capability?.available; },
     get total() { return capability?.runs_total; },
+    get researched() { return researched(); },
     get announcement() { return announcement; },
     get sefariaBase() { return host.sefariaBase(); },
     run: (runId) => runs[runId],
@@ -339,7 +348,7 @@ export function createResearch(host) {
         if (text) answer(currentItem().runId, { text });
         return true;
       }
-      if (modeSession !== host.sessionId() || !capability?.available) {
+      if (modeSession !== host.sessionId() || !capability?.available || researched()) {
         if (text && host.messages().some((m) => m.error)) host.update(host.sessionId(), dropRefused);
         return false;
       }

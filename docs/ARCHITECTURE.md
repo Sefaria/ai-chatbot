@@ -302,6 +302,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 
 - A run goes `planning` -> `needs_answer`? -> `plan_ready` -> `queued` -> `running` and ends
   `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
+- One deep research to a chat: `runs` answers 409 `already_researched` in a conversation that has a
+  run with status `done`. A run that ended any other way may be researched again.
 - Endpoints: `capability`, `preferences`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
   run object per status is in `server/research/tests/fixtures/contract/`.
 - A quote item must be word for word in the passage it cites. One that is almost so (a prefix

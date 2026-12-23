@@ -43,12 +43,17 @@ ERROR_STATUS = {
     "research_unavailable": 404,
     "not_found": 404,
     "wrong_state": 409,
+    "already_researched": 409,
     "not_allowed_question": 422,
     "daily_limit": 429,
     "busy": 429,
     "sheet_failed": 502,
     "sheet_pending": 409,
 }
+
+
+class AlreadyResearched(Exception):
+    """The conversation already holds a research with its full report: one to a chat."""
 
 
 class NotFound(Exception):
@@ -95,6 +100,8 @@ def research_endpoint(body_serializer=None):
                 return _error("not_found")
             except states.WrongState:
                 return _error("wrong_state")
+            except AlreadyResearched:
+                return _error("already_researched")
             except sheet.SheetFailed:
                 return _error("sheet_failed")
             except sheet.SheetPending:
@@ -171,6 +178,10 @@ def _check_new_run(actor, data) -> None:
         or ResearchRun.objects.filter(**mine).exists()
     ):
         raise states.WrongState
+    # Only a full report closes the conversation to research: any other end may be tried again
+    done = ResearchRun.Status.DONE
+    if ResearchRun.objects.filter(session_id=data["sessionId"], status=done).exists():
+        raise AlreadyResearched
     limits.check_user_limit(owner_ids)
     limits.check_capacity(settings.DEEP_RESEARCH_MAX_COST_USD)
 

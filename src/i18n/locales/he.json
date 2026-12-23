@@ -292,6 +292,7 @@
     "assistant.research.limit.busy": "המחקר המעמיק עמוס כרגע. אפשר לנסות שוב מאוחר יותר.",
     "assistant.research.limit.ordinary": "לשאול כשאלה רגילה",
     "assistant.research.unavailable": "המחקר המעמיק אינו זמין כרגע. אפשר עדיין לשאול שאלה רגילה.",
+    "assistant.research.once": "בכל שיחה יש מחקר מעמיק אחד. לשאלה נוספת למחקר, פתחו שיחה חדשה.",
     "assistant.research.report.meta": "מחקר מעמיק · {count, plural, one {מקור אחד} other {# מקורות}} · {min} דק׳",
     "assistant.research.report.date": "נחקר ב-{date}",
     "assistant.research.report.short": "התשובה בקצרה",

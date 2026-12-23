@@ -4,7 +4,7 @@
 
   // The composer's mode switch and, when it can't be used, why, placed by the footer's grid.
   // `fixed`: a run is under way, so the mode can't change.
-  let { on, unavailable = false, fixed = false, onToggle } = $props();
+  let { on, unavailable = false, reason = 'assistant.research.unavailable', fixed = false, onToggle } = $props();
   let id = $props.id();
   let helpId = `${id}-help`;
   // The reason it can't be used is shown once it is pressed
@@ -19,7 +19,7 @@
   {#if on && !fixed}<ResearchIcon name="x" />{/if}
 </button>
 {#if unavailable}
-  <p id={helpId} class={asked ? 'research-help' : 'sr-only'}>{$_('assistant.research.unavailable')}</p>
+  <p id={helpId} class={asked ? 'research-help' : 'sr-only'}>{$_(reason)}</p>
 {:else}
   <p id={helpId} class="sr-only">{$_('assistant.research.mode.help')}</p>
 {/if}

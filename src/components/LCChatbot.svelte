@@ -3192,8 +3192,13 @@
               onmousedown={(e) => e.preventDefault()} onclick={() => inputRef?.focus()}></div>
           {/if}
           {#if research.enabled && !limitReached}
-            <ResearchChip on={research.modeOn() || researchComposer === 'busy'} unavailable={!research.available && researchComposer === 'open'}
-              fixed={researchComposer !== 'open'} onToggle={research.setMode} />
+            <!-- A new chip for each chat, so a reason asked for in one is not shown in the next -->
+            {#key sessionId}
+              <ResearchChip on={research.modeOn() || researchComposer === 'busy'}
+                unavailable={(research.researched || !research.available) && researchComposer === 'open'}
+                reason={research.researched ? 'assistant.research.once' : 'assistant.research.unavailable'}
+                fixed={researchComposer !== 'open'} onToggle={research.setMode} />
+            {/key}
           {/if}
           {#if dictationShown && !limitReached}
             <DictationButton bind:this={dictation} bind:text={inputText} field={inputRef}
