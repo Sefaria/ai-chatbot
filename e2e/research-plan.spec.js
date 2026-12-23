@@ -48,9 +48,12 @@ test('the plan is read as numbered steps, the first one open, and what the repor
   await expect(assistant.research.getByText(PLANS.en.planReport.split('\n')[0])).toBeVisible();
   await expect(assistant.research).toContainText('About 3 to 8 minutes');
   // Start is the main thing: the one filled button, on a row of its own above the others
-  const [start, edit] = await Promise.all(['plan.start', 'plan.edit'].map((key) => assistant.researchButton(key).boundingBox()));
-  expect(start.width).toBeGreaterThan(edit.width * 2);
-  expect(start.y + start.height).toBeLessThanOrEqual(edit.y);
+  // Tried again while the chat is still scrolling: the two boxes are not measured at once
+  await expect(async () => {
+    const [start, edit] = await Promise.all(['plan.start', 'plan.edit'].map((key) => assistant.researchButton(key).boundingBox()));
+    expect(start.width).toBeGreaterThan(edit.width * 2);
+    expect(start.y + start.height).toBeLessThanOrEqual(edit.y);
+  }).toPass();
 });
 
 test('a step opens on a press, and one control opens or closes all', async ({ page, context }) => {

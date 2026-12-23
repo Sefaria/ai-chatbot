@@ -81,7 +81,8 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   await expect(assistant.heading('plan.title')).toBeVisible();
   expect(server.bodies('answer')[0].text).toBe('Yes, include them.');
   await expect(assistant.researchHeading).toContainText('The time for the evening Shema');
-  await expect(assistant.research.getByRole('listitem')).toHaveCount(3);
+  // The three steps; the questions under them and the report's lines are list items too
+  await expect(assistant.research.locator('.steps > li')).toHaveCount(3);
   await expect(assistant.research).toContainText('About 3 to 8 minutes');
   await expect(assistant.researchText('plan.last')).toHaveCount(0);
   await expect(assistant.sendButton).toBeDisabled();
@@ -534,6 +535,10 @@ test('the whole journey by keyboard', async ({ page, context }) => {
   // The disabled text box hands focus to the plan's heading, not the one of the wait before it
   await expect(assistant.researchButton('plan.start')).toBeVisible();
   await expect(assistant.researchHeading).toBeFocused();
+  // The plan first: the control that opens every step, then the three steps
+  await page.keyboard.press('Tab');
+  await expect(assistant.researchButton('plan.open_all')).toBeFocused();
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(assistant.research.getByRole('button', { name: /^Where to search/ })).toBeFocused();
   await page.keyboard.press('Tab');
