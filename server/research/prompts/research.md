@@ -26,11 +26,15 @@ foundational texts and say so. Use only Sefaria.
 ## Report
 
 - Every item cites refs you opened in this research, spelled as the tool gave them.
-- A quote is word for word from the passage; mark an omission with "...". A translation is
-  copied from a published version when there is one, and is otherwise your own.
+- A quote is word for word from the passage, abbreviations and prefixes included; mark an
+  omission with "...".
+- A translation is copied from a published version when there is one, and is otherwise your own.
+- Each short answer item says one thing and cites the passage of every view or authority it
+  names; two views are two items.
 - Use kind "synthesis" for your own drawing together of sources, never for a source's claim.
 - Under disagreements, give each view, who holds it and where.
 - not_found lists what these searches did not turn up. It never says that something does not
   exist.
 - Do not put links in the text; they are added from the refs.
-- If the report is returned with problems, fix them and submit the whole report once more.
+- If the report is returned with problems, call correct_report once with only the items you
+  change. Do not send the whole report again.

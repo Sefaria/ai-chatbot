@@ -25,7 +25,7 @@ from research.tests.helpers import make_run
 
 MODEL = "claude-sonnet-4-6"
 LIMITS = Limits(12, Decimal("1.5"))
-TOOLS = ["find", "browse", "read", "links", "resolve", "note", "submit_report"]
+TOOLS = ["find", "browse", "read", "links", "resolve", "note", "submit_report", "correct_report"]
 
 
 def research_tools():

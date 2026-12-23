@@ -55,7 +55,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 3: notes are kept on the run. The saved report has `message_kind` `research_report`, with no change to the chat models. The rolling summary is written by code from the report, without a model call.
 - Step 3: a run cut by a limit is `partial` even with nothing noted; one that fails with nothing read is `failed`, with a short message in history. A report handed in before a limit was hit stays `done`.
 - Step 3: stopped, lost and crashed runs: a lease that ran out is taken up once; a third claim ends the run without a model call. SIGTERM does not count as a crash.
-- Step 3: new settings `DEEP_RESEARCH_MODEL`, `RESEARCH_LOOP`, `RESEARCH_SCRIPT`, `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (90), `_RESERVE_USD` (0.4), `_PLAN_SECONDS` (60), `_PLAN_TTL_HOURS` (24), `_LEASE_SECONDS` (30), `_POLL_SECONDS` (0.5).
+- Step 3: new settings `DEEP_RESEARCH_MODEL`, `RESEARCH_LOOP`, `RESEARCH_SCRIPT`, `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150; 90 was less than the 93 s a real run took to write its report), `_RESERVE_USD` (0.4), `_PLAN_SECONDS` (60), `_PLAN_TTL_HOURS` (24), `_LEASE_SECONDS` (30), `_POLL_SECONDS` (0.5).
 - Step 4: research state is in `src/lib/researchSession.svelte.js`, with small `ResearchChip` and `ResearchIcon` components beside the three planned ones.
 - Step 4: step 5 must send `researchRunId` on the question and report messages of a conversation, and `researchStatus` (the run's status) on each history list row; the widget already reads both.
 - Step 4: the report has no thumbs up or down: feedback needs a trace id, and research is not traced.
@@ -138,7 +138,7 @@ Produces: find, browse, read, links and resolve; full text with version and lang
 executor: subagent claude-sonnet-5-5
 after: 2
 files: server/research/loop/ (new), server/research/prompts/ (new), server/research/planner.py (new), server/research/agent.py (new), server/research/budget.py (new), server/research/worker.py (new), server/research/management/commands/run_research_worker.py (new), server/research/tests/
-Produces: planning with at most one question; the guardrail on question, answer and edited plan; one agent with only the research tools; budget summed per message with a reserve for the report; one repair; lease, heartbeat and one resume after a crash; Stop beats a late result; a scripted loop for tests and local use.
+Produces: planning with at most one question; the guardrail on question, answer and edited plan; one agent with only the research tools; budget summed per message with a reserve for the report; one repair (`correct_report`: only the items that failed, by id); lease, heartbeat and one resume after a crash; Stop beats a late result; a scripted loop for tests and local use.
 - check: cd server && pytest --ds=chatbot_server.test_settings_postgres -q -m "not xfail"
 - check: cd server && ruff check . && ruff format --check .
 

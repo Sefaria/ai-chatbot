@@ -17,7 +17,7 @@ from .budget import Budget
 from .ledger import Ledger
 from .loop.base import Limits, LoopResult, ModelLoop, ShouldStop, Tool, ToolReply
 from .models import ResearchEvent, ResearchRun
-from .report import Report, ReportError, check, parse, parse_finding
+from .report import Report, ReportError, check, correct, parse, parse_finding
 
 PROMPT = Path(__file__).parent / "prompts" / "research.md"
 MAX_NOTES = 40
@@ -77,6 +77,10 @@ _REPORT = _object(
     },
     not_found={"type": "array", "items": _STRING},
 )
+_CORRECTION = _object(
+    ("id",), id=_STRING, text=_STRING, ref=_STRING, refs=_REFS, translation=_STRING
+)
+_CORRECTIONS = _object(("corrections",), corrections={"type": "array", "items": _CORRECTION})
 
 
 class ResearchAgent:
@@ -88,6 +92,8 @@ class ResearchAgent:
         self.limit_hit: str | None = None  # the limit that refused a research call
         self._accepted: Report | None = None
         self._cleaned: Report | None = None  # a first submission that had problems
+        self._submitted: Report | None = None  # that submission as it came, to correct
+        self._correctable: set[str] = set()
         self._returned = False
 
     @property
@@ -168,6 +174,13 @@ class ResearchAgent:
                 self._note,
             ),
             Tool("submit_report", "Hand in the finished report.", _REPORT, self._submit),
+            Tool(
+                "correct_report",
+                "After submit_report listed problems: correct those items by their ids, in one "
+                "call. Send only the fields that change.",
+                _CORRECTIONS,
+                self._correct,
+            ),
         ]
 
     def _research_tool(self, name: str, description: str, schema: dict, action) -> Tool:
@@ -247,12 +260,33 @@ class ResearchAgent:
             self._returned = True
             return ToolReply(f"Not accepted: {exc}. Fix it and submit again.", is_error=True)
         checked = await sync_to_async(check)(report, self.ledger)
-        if checked.problems and not self._returned:
+        if checked.correctable and not self._returned:
             self._returned, self._cleaned = True, checked.report
+            self._submitted, self._correctable = report, checked.correctable
             return ToolReply(
-                "The report has problems. Submit the whole report once more; whatever is "
-                "still wrong will be removed.\n- " + "\n- ".join(checked.problems),
+                "The report has problems. Do not send it again: call correct_report once, with "
+                "the id and the changed fields (text, ref, refs, translation) of each item "
+                "below that you can correct. The rest of the report is kept. What was removed "
+                "and is not corrected, or is still wrong, stays removed.\n- "
+                + "\n- ".join(checked.problems),
                 is_error=True,
             )
         self._accepted = checked.report
+        return ToolReply("Accepted. Write nothing more.")
+
+    async def _correct(self, data: dict) -> ToolReply:
+        """The one repair. Whatever comes of it is final."""
+        if self._accepted:
+            return ToolReply("Already submitted.")
+        if not self._submitted:
+            return ToolReply(
+                "There is nothing to correct. Hand in the report with submit_report.",
+                is_error=True,
+            )
+        await self._event("check")
+        corrections = data.get("corrections")
+        if not isinstance(corrections, list):
+            corrections = []
+        report = correct(self._submitted, corrections, self._correctable)
+        self._accepted = (await sync_to_async(check)(report, self.ledger)).report
         return ToolReply("Accepted. Write nothing more.")

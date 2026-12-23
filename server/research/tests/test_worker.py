@@ -21,6 +21,7 @@ from research.tests.worker_fixtures import (
     NOTE,
     PLAN,
     PLANNED,
+    QUOTE,
     READ,
     finding,
     library,
@@ -562,3 +563,106 @@ def test_steps_are_named_as_the_widget_names_them():
     steps = [(e.type, e.args) for e in run.events.all()]
     assert steps[1] == ("failed", {"type": "search"})  # after the search it was
     assert "browse" not in [type_ for type_, _ in steps]  # nothing to name
+
+
+# --- The repair is small: only corrections are sent ---
+
+WRONG = "words that are not there at all"
+READ_GENESIS = {"tool": "read", "input": {"ref": "Genesis 1:1"}}
+
+
+def with_one_bad_quote():
+    """A claim on another passage, which stands, and a quote that fails."""
+    stands = finding("Creation is described.", "Genesis 1:1")
+    words = {
+        "heading": "The words",
+        "items": [{"kind": "quote", "text": WRONG, "ref": "Berakhot 2a:1"}],
+    }
+    return submit(short_answer=[], findings=[stands, words])
+
+
+def correction(**fields):
+    one = {"id": "findings[1].items[0]", **fields}
+    return {"tool": "correct_report", "input": {"corrections": [one]}}
+
+
+def kinds(run):
+    return [[i["kind"] for i in f["items"]] for f in reload(run).report["findings"]]
+
+
+def test_a_correction_repairs_a_quote_and_keeps_the_rest():
+    run = queued()
+    w = worker(research=[READ, READ_GENESIS, with_one_bad_quote(), correction(text=QUOTE)])
+
+    w.run_once()
+
+    asked, answered = w.loop.replies[2][1], w.loop.replies[3][1]
+    assert "correct_report" in asked.text and "findings[1].items[0]: " in asked.text
+    assert (answered.is_error, answered.text) == (False, "Accepted. Write nothing more.")
+    assert reload(run).status == S.DONE
+    assert kinds(run) == [["claim"], ["quote"]]
+    assert reload(run).report["title"] == "The evening Shema"
+    assert events(run) == ["read", "read", "check", "check", "write"]
+
+
+@pytest.mark.parametrize(
+    "data", [None, {}, {"corrections": "all"}, {"corrections": []}, {"corrections": [{"id": 1}]}]
+)
+def test_a_correction_that_still_fails_ends_the_repair(data):
+    run = queued()
+    first = correction(text="still not there") if data is None else None
+    step = first or {"tool": "correct_report", "input": data}
+    w = worker(research=[READ, READ_GENESIS, with_one_bad_quote(), step, correction(text=QUOTE)])
+
+    w.run_once()
+
+    assert w.loop.replies[3][1].text == "Accepted. Write nothing more."
+    assert w.loop.replies[4][1].text == "Already submitted."
+    assert reload(run).status == S.DONE
+    assert kinds(run) == [["claim"]]
+
+
+def test_a_correction_goes_through_the_same_checks():
+    run = queued()
+    w = worker(
+        research=[
+            READ,
+            READ_GENESIS,
+            with_one_bad_quote(),
+            correction(text=QUOTE, ref="Exodus 1:1"),
+        ]
+    )
+
+    w.run_once()
+
+    assert kinds(run) == [["claim"]]  # Exodus was never opened
+
+
+def test_there_is_nothing_to_correct_before_a_report():
+    run = queued()
+    w = worker(research=[READ, correction(text=QUOTE), submit()])
+
+    w.run_once()
+
+    assert w.loop.replies[1][1].is_error
+    assert "submit_report" in w.loop.replies[1][1].text
+    assert reload(run).status == S.DONE
+
+
+@pytest.mark.parametrize(
+    "limits,during",
+    [
+        ({"limit_seconds": 1}, {"sleep": 20}),
+        ({"limit_cost_usd": Decimal("1")}, {"text": "Fixing.", "usage": BIG}),
+    ],
+)
+def test_running_out_during_the_repair_keeps_the_cleaned_report(limits, during):
+    run = queued(**limits)
+    w = worker(research=[READ, READ_GENESIS, with_one_bad_quote(), during, correction(text=QUOTE)])
+
+    w.run_once()
+
+    done = reload(run)
+    assert done.status == S.DONE
+    assert kinds(run) == [["claim"]]
+    assert done.finished_at - done.started_at < timedelta(seconds=10)

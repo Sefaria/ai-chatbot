@@ -289,6 +289,10 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
 - Endpoints: `capability`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
   run object per status is in `server/research/tests/fixtures/contract/`.
+- A report with problems gets one repair: the model sends only the corrected items, by id, with
+  `correct_report`, and the whole report is checked again. If time or money runs out meanwhile,
+  the first report stands without what failed. Research stops early enough to leave
+  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150) for this.
 - The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool
   calls, dollars, daily runs and runs at once are limited in code.
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each

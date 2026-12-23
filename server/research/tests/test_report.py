@@ -14,6 +14,7 @@ from research.report import (
     Quote,
     ReportError,
     check,
+    correct,
     parse,
     parse_finding,
     partial,
@@ -352,3 +353,121 @@ def test_markdown_escapes_what_the_model_wrote(ledger):
     assert "https://" not in markdown
     assert not re.search(r"^## heading", markdown, re.M)
     assert "- 1\\. one" in markdown
+
+
+# --- What can be corrected, and how ---
+
+ARAMAIC = "tanna heikha kai"
+
+
+def submitted(ledger, items=(), **extra):
+    report = parse(data(items, **extra))
+    return report, check(report, ledger)
+
+
+def test_each_problem_carries_the_id_to_correct_it_by(ledger):
+    _, result = submitted(
+        ledger,
+        [claim("Kept."), quote("words that are not there", "Genesis 1:1")],
+        disagreements=[
+            {"topic": "T", "positions": [position("A"), position("B", ["Berakhot 9b"])]}
+        ],
+    )
+
+    assert result.correctable == {"findings[0].items[1]", "disagreements[0].positions[1]"}
+    assert {p.split(": ", 1)[0] for p in result.problems} == result.correctable | {
+        "disagreements[0]"
+    }
+
+
+def test_a_quote_from_a_ref_not_opened_says_so(ledger):
+    _, result = submitted(ledger, [quote(MIDNIGHT, "Exodus 1:1")])
+
+    assert "Exodus 1:1 was not opened" in result.problems[0]
+    assert "abbreviations" not in result.problems[0]
+
+
+def test_a_quote_not_in_an_opened_ref_says_to_copy_it_exactly(ledger):
+    _, result = submitted(ledger, [quote("words that are not there", "Berakhot 2a:2")])
+
+    assert "not word for word in Berakhot 2a:2" in result.problems[0]
+    assert "abbreviations and prefixes included" in result.problems[0]
+
+
+def test_the_short_answer_is_offered_for_correction_when_something_is_removed(ledger):
+    _, result = submitted(
+        ledger,
+        [quote("words that are not there", "Berakhot 2a:2")],
+        short_answer=[claim("A holds this, B holds that.", ["Genesis 1:1"])],
+    )
+
+    assert "short_answer[0]" in result.correctable
+    assert result.report.short_answer  # kept unless the model changes it
+
+
+def test_a_sound_short_answer_is_left_alone_when_nothing_is_removed(ledger):
+    _, result = submitted(
+        ledger, [claim(refs=["Berakhot 2a", "Berakhot 9b"])], short_answer=[claim()]
+    )
+
+    assert result.correctable == {"findings[0].items[0]"}
+
+
+def test_a_corrected_quote_brings_back_what_rested_on_it(ledger):
+    report, result = submitted(
+        ledger,
+        [quote("words that are not there", "Berakhot 2a:2"), claim("On it.", ["Berakhot 2a:2"])],
+    )
+
+    fixed = correct(
+        report, [{"id": "findings[0].items[0]", "text": "Until midnight"}], result.correctable
+    )
+    after = check(fixed, ledger).report.to_dict()
+
+    assert [i["kind"] for i in items_of(after)] == ["quote", "claim"]
+    assert report.findings[0].items[0].text == "words that are not there"  # not changed
+
+
+@pytest.mark.parametrize(
+    "correction",
+    [
+        {"id": "findings[0].items[1]", "text": "Changed."},  # a valid item: not listed
+        {"id": "findings[0].items[7]", "text": "New."},
+        {"id": ["findings[0].items[0]"], "text": "x"},
+        {"id": "findings[0].items[0]", "url": "https://example.org"},
+        {"id": "findings[0].items[0]", "text": ""},
+        "findings[0].items[0]",
+    ],
+)
+def test_a_correction_that_is_not_listed_or_not_well_formed_changes_nothing(ledger, correction):
+    report, result = submitted(
+        ledger,
+        [quote("words that are not there", "Berakhot 2a:2"), claim("Kept.", ["Genesis 1:1"])],
+    )
+
+    assert correct(report, [correction], result.correctable) == report
+
+
+def test_positions_and_the_short_answer_are_corrected_by_their_ids(ledger):
+    refs = ["Genesis 1:1"]
+    report, result = submitted(
+        ledger,
+        [quote("words that are not there", "Berakhot 2a:2")],
+        short_answer=[claim("Old.", refs)],
+        disagreements=[
+            {"topic": "T", "positions": [position("A", refs), position("B", ["Berakhot 9b"])]}
+        ],
+    )
+
+    fixed = correct(
+        report,
+        [
+            {"id": "short_answer[0]", "text": "New."},
+            {"id": "disagreements[0].positions[1]", "refs": refs},
+        ],
+        result.correctable,
+    )
+    after = check(fixed, ledger).report
+
+    assert [i.text for i in after.short_answer] == ["New."]
+    assert [p.holder for p in after.disagreements[0].positions] == ["A", "B"]

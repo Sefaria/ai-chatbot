@@ -6,6 +6,7 @@ check() keeps only what the run's ledger bears out; sources and links are built 
 opened refs, and never taken from the model.
 """
 
+import copy
 import math
 import re
 from dataclasses import asdict, dataclass, field
@@ -167,20 +168,22 @@ def parse_finding(value, where: str = "finding") -> Finding:
     )
 
 
+def _position(value, where: str) -> Position:
+    _object(value, where, ("holder", "text", "refs"))
+    return Position(
+        _string(value["holder"], f"{where}.holder", MAX_TITLE_CHARS),
+        _string(value["text"], f"{where}.text"),
+        _refs(value["refs"], f"{where}.refs"),
+    )
+
+
 def _disagreement(value, where: str) -> Disagreement:
     _object(value, where, ("topic", "positions"))
-    positions = []
-    for i, p in enumerate(_list(value["positions"], f"{where}.positions", MAX_SECTIONS)):
-        at = f"{where}.positions[{i}]"
-        _object(p, at, ("holder", "text", "refs"))
-        positions.append(
-            Position(
-                _string(p["holder"], f"{at}.holder", MAX_TITLE_CHARS),
-                _string(p["text"], f"{at}.text"),
-                _refs(p["refs"], f"{at}.refs"),
-            )
-        )
-    return Disagreement(_string(value["topic"], f"{where}.topic", MAX_TITLE_CHARS), positions)
+    positions = _list(value["positions"], f"{where}.positions", MAX_SECTIONS)
+    return Disagreement(
+        _string(value["topic"], f"{where}.topic", MAX_TITLE_CHARS),
+        [_position(p, f"{where}.positions[{i}]") for i, p in enumerate(positions)],
+    )
 
 
 def parse(value) -> Report:
@@ -201,6 +204,45 @@ def parse(value) -> Report:
     )
 
 
+# --- The model's corrections ---
+
+
+def _places(report: Report) -> dict[str, tuple[list, int]]:
+    """Where each item and position is, by the id check() names it with."""
+    lists = {"short_answer": report.short_answer}
+    lists |= {f"findings[{n}].items": f.items for n, f in enumerate(report.findings)}
+    lists |= {
+        f"disagreements[{n}].positions": d.positions for n, d in enumerate(report.disagreements)
+    }
+    return {
+        f"{name}[{i}]": (values, i) for name, values in lists.items() for i in range(len(values))
+    }
+
+
+def correct(report: Report, corrections: list, ids: set[str]) -> Report:
+    """A copy of the report with the corrected fields in place, to be checked like any other.
+
+    Only `ids` may change. A correction that is not well formed is ignored.
+    """
+    fixed = copy.deepcopy(report)
+    places = _places(fixed)
+    for entry in corrections:
+        where = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(where, str) or where not in ids:
+            continue
+        values, i = places[where]
+        old = values[i]
+        changed = {**asdict(old), **{k: v for k, v in entry.items() if k != "id"}}
+        try:
+            if isinstance(old, Position):
+                values[i] = _position(changed, where)
+            else:
+                values[i] = _item({"kind": old.kind, **changed}, where)
+        except ReportError:
+            continue
+    return fixed
+
+
 # --- Checking against the ledger ---
 
 _NOT_FOUND_PREFIX = {
@@ -214,6 +256,7 @@ _SPEAKS_OF_SEARCHES = re.compile(r"these searches|בחיפושים (ה)?אל[ה�
 class Checked:
     report: Report
     problems: list[str]  # for the model's one repair; `report` is already clean without it
+    correctable: set[str]  # the ids in `problems` that correct() can change
 
 
 def ref_url(base_url: str, ref: str) -> str:
@@ -235,7 +278,9 @@ def _in_any(text: str, opened: list[Opened]) -> bool:
 class _Checker:
     def __init__(self, ledger: Ledger, items: list[Item]):
         self.ledger = ledger
-        self.problems: list[str] = []
+        self.notes: dict[str, list[str]] = {}  # id -> what is wrong with it
+        self.correctable: set[str] = set()
+        self.removed = False  # some item or position did not survive
         self.cited: dict[str, tuple[Opened, int]] = {}  # ref -> (passage, version used)
 
         # Refs whose only quotes failed support nothing.
@@ -253,31 +298,49 @@ class _Checker:
             self.cited[opened.ref] = (opened, quoted or 0)
         return opened.ref
 
-    def _supported(self, text: str, refs: list[str]) -> list[Opened]:
+    def note(self, where: str, message: str, correctable: bool = True) -> None:
+        notes = self.notes.setdefault(where, [])
+        if message not in notes:
+            notes.append(message)
+        if correctable:
+            self.correctable.add(where)
+
+    def _remove(self, where: str, message: str) -> None:
+        self.removed = True
+        self.note(where, message)
+
+    def _supported(self, text: str, refs: list[str], where: str) -> list[Opened]:
         """The passages a statement rests on; none when it must be removed."""
         opened = []
         for ref in refs:
             if passage := self.ledger.find(ref):
                 opened.append(passage)
             else:
-                self.problems.append(f"{ref} was not opened in this research.")
+                self.note(where, f"{ref} was not opened in this research.")
         name = f'"{text[:80]}"'
         if not opened:
-            self.problems.append(f"Removed {name}: it cites no passage opened in this research.")
+            self._remove(where, f"Removed {name}: it cites no passage opened in this research.")
         elif all(any(_related(ref_key(o.ref), u) for u in self.unsupported) for o in opened):
-            self.problems.append(f"Removed {name}: it rests only on a quote that was removed.")
+            self._remove(
+                where,
+                f"Removed {name}: it rests only on a quote that was removed. It returns if "
+                "that quote is corrected.",
+            )
             return []
         elif bad := [span for span in inline_quotes(text) if not _in_any(span, opened)]:
-            self.problems.append(
-                f'Removed {name}: "{bad[0][:80]}" is not word for word in its passages.'
+            self._remove(
+                where,
+                f'Removed {name}: "{bad[0][:80]}" is not word for word in its passages. Copy '
+                "the words exactly, abbreviations and prefixes included, or use no quotation "
+                "marks.",
             )
             return []
         return opened
 
-    def item(self, item: Item) -> Item | None:
+    def item(self, item: Item, where: str) -> Item | None:
         text = plain_text(item.text)
         if not isinstance(item, Quote):
-            opened = self._supported(text, item.refs)
+            opened = self._supported(text, item.refs, where)
             refs = [self._cite(o) for o in opened]
             return type(item)(text, list(dict.fromkeys(refs))) if refs else None
 
@@ -285,10 +348,14 @@ class _Checker:
         versions = opened.versions if opened else []
         used = next((i for i, v in enumerate(versions) if found(text, v.text)), None)
         if used is None:
-            self.problems.append(
-                f"Removed a quote from {item.ref}: it is not word for word in a passage "
-                "opened in this research."
+            fix = (
+                f"it is not word for word in {item.ref}. Copy the words exactly as that passage "
+                'has them, abbreviations and prefixes included; mark an omission with "...".'
+                if opened
+                else f"{item.ref} was not opened in this research, so its words cannot be "
+                "checked. Quote only from a passage you opened."
             )
+            self._remove(where, f"Removed a quote from {item.ref}: {fix}")
             return None
         translation = plain_text(item.translation)
         translated_by = ""
@@ -298,19 +365,21 @@ class _Checker:
             )
         return Quote(text, self._cite(opened, used), translation, translated_by)
 
-    def items(self, items: list[Item]) -> list[Item]:
-        return [kept for item in items if (kept := self.item(item))]
+    def items(self, items: list[Item], where: str) -> list[Item]:
+        return [kept for i, item in enumerate(items) if (kept := self.item(item, f"{where}[{i}]"))]
 
-    def disagreement(self, disagreement: Disagreement) -> Disagreement | None:
+    def disagreement(self, disagreement: Disagreement, where: str) -> Disagreement | None:
         positions = []
-        for position in disagreement.positions:
+        for i, position in enumerate(disagreement.positions):
             text = plain_text(position.text)
-            if opened := self._supported(text, position.refs):
+            if opened := self._supported(text, position.refs, f"{where}.positions[{i}]"):
                 positions.append((plain_text(position.holder), text, opened))
         if len(positions) < 2:
-            self.problems.append(
+            self.note(
+                where,
                 f'Removed the disagreement "{disagreement.topic[:80]}": it needs two positions, '
-                "each with an opened ref."
+                "each with an opened ref.",
+                correctable=False,
             )
             return None
         return Disagreement(
@@ -342,13 +411,27 @@ def check(report: Report, ledger: Ledger) -> Checked:
     checker = _Checker(ledger, every_item)
     lang = ledger.run.language
 
-    short_answer = checker.items(report.short_answer)
+    short_answer = checker.items(report.short_answer, "short_answer")
     findings = [
         Finding(plain_text(f.heading), items)
-        for f in report.findings
-        if (items := checker.items(f.items))
+        for n, f in enumerate(report.findings)
+        if (items := checker.items(f.items, f"findings[{n}].items"))
     ]
-    disagreements = [d for d in map(checker.disagreement, report.disagreements) if d]
+    disagreements = [
+        kept
+        for n, d in enumerate(report.disagreements)
+        if (kept := checker.disagreement(d, f"disagreements[{n}]"))
+    ]
+    # Which statements leaned on what was removed cannot be told from the text, so the model
+    # is asked to look at each part of the short answer again.
+    if checker.removed:
+        for i in range(len(report.short_answer)):
+            if (where := f"short_answer[{i}]") not in checker.notes:
+                checker.note(
+                    where,
+                    "Kept, but written before these removals. If it says anything that only a "
+                    "removed item supported, correct its text and refs.",
+                )
     not_found = [
         entry
         if _SPEAKS_OF_SEARCHES.search(entry)
@@ -368,7 +451,8 @@ def check(report: Report, ledger: Ledger) -> Checked:
         partial_reason=report.partial_reason,
         stats={"sources": len(sources), "minutes": _minutes(ledger)},
     )
-    return Checked(clean, list(dict.fromkeys(checker.problems)))
+    problems = [f"{where}: {' '.join(notes)}" for where, notes in checker.notes.items()]
+    return Checked(clean, problems, checker.correctable)
 
 
 def partial(ledger: Ledger, findings: list[Finding], reason: str) -> Report:
