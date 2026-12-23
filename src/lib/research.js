@@ -88,13 +88,19 @@ export function pollRun({ load, onRun, onError, onEnd, delay = pollDelay }) {
 
 export const lastSeq = (run) => run?.events.at(-1)?.seq ?? 0;
 
-/** The run as now known: `next` carries only the events after those already seen. */
+/**
+ * The run as now known: `next` carries the events after those already seen, and again any that
+ * was completed since. Each replaces the one of its number; a late answer never undoes that.
+ */
 export function mergeRun(previous, next) {
   if (!previous || previous.id !== next.id) return next;
   if (isEnded(previous.status) && !isEnded(next.status)) return previous;
   if (ORDER[next.status] < ORDER[previous.status]) return previous;
-  const seen = lastSeq(previous);
-  return { ...next, events: [...previous.events, ...next.events.filter((event) => event.seq > seen)] };
+  const events = new Map(previous.events.map((event) => [event.seq, event]));
+  for (const event of next.events) {
+    if (!events.get(event.seq)?.args?.doneSeq || event.args?.doneSeq) events.set(event.seq, event);
+  }
+  return { ...next, events: [...events.values()].sort((a, b) => a.seq - b.seq) };
 }
 
 const KINDS = {

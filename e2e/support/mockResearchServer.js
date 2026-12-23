@@ -21,7 +21,7 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
     errors: {},
     run: null,
     ids: null,
-    /** What a request's answer changes the run to: create, answer, start, stop */
+    /** What a request's answer changes the run to: create, answer, start, stop. A name or [name, changes] */
     after: { create: 'plan_ready', answer: 'plan_ready', start: 'running', stop: 'stopping' },
 
     now(name, changes = {}) {
@@ -56,8 +56,11 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
       const run = server.run?.sessionId === body.sessionId ? server.run : null;
       return route.fulfill({ json: { run } });
     }
-    if (server.after[action]) server.now(server.after[action]);
-    const events = server.run.events.filter((event) => event.seq > (body.after ?? 0));
+    // A name, or [name, changes]
+    if (server.after[action]) server.now(...[server.after[action]].flat());
+    // As the real server: newer events, and any completed since that one was the newest
+    const after = body.after ?? 0;
+    const events = server.run.events.filter((event) => event.seq > after || event.args.doneSeq >= after);
     return route.fulfill({ status: action === 'create' ? 201 : 200, json: { ...server.run, events } });
   });
 
