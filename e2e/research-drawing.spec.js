@@ -125,6 +125,21 @@ test('it is moved by dragging and zoomed by buttons and a pinching wheel', async
   await expect.poll(() => map.scale()).toBeGreaterThan(fitted * 1.5);
 });
 
+test('a mouse released outside it does not leave it panning', async ({ page, context }) => {
+  const { map } = await opened(page, context);
+  await map.button('draw.zoomin').click(); // once moved by hand it is not fitted again
+  const before = await map.view();
+  const box = await map.viewport.boundingBox();
+  const [x, edge] = [box.x + box.width / 2, box.y + box.height]; // the side edges resize the panel
+  // Pressed at the edge and released outside before it moved far enough to be taken
+  await page.mouse.move(x, edge - 2);
+  await page.mouse.down();
+  await page.mouse.move(x, edge + 3);
+  await page.mouse.up();
+  await page.mouse.move(x, box.y + box.height / 2, { steps: 4 });
+  expect(await map.view()).toBe(before);
+});
+
 test('two fingers zoom it', async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium', 'touches are sent through the Chrome protocol');
   const { map } = await opened(page, context);

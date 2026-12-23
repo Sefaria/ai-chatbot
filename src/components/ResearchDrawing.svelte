@@ -148,6 +148,8 @@
   function move(e) {
     const from = pointers.get(e.pointerId);
     if (!from) return;
+    // Released outside before the pointer was taken: no pointerup came here
+    if (e.pointerType === 'mouse' && !e.buttons) return up(e);
     const to = at(e);
     if (pointers.size === 2) {
       const before = spread();
