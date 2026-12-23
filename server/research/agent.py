@@ -104,6 +104,11 @@ class ResearchAgent:
         """The checked report the model handed in, if it did."""
         return self._accepted or self._cleaned
 
+    @property
+    def in_repair(self) -> Report | None:
+        """The cleaned report whose corrections have not come yet."""
+        return None if self._accepted else self._cleaned
+
     async def research(self, should_stop: ShouldStop) -> LoopResult:
         language = "Hebrew" if self.run.language == "he" else "English"
         system = PROMPT.read_text(encoding="utf-8")
@@ -291,7 +296,7 @@ class ResearchAgent:
                 is_error=True,
             )
         await self._event("check")
-        corrections = data.get("corrections")
+        corrections = data.get("corrections") if isinstance(data, dict) else None
         if not isinstance(corrections, list):
             corrections = []
         report = correct(self._submitted, corrections, self._correctable)

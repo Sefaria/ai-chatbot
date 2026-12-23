@@ -658,6 +658,20 @@ def test_there_is_nothing_to_correct_before_a_report():
     assert reload(run).status == S.DONE
 
 
+def test_a_stop_during_the_repair_keeps_the_cleaned_report():
+    run = queued()
+
+    worker(
+        research=[READ, READ_GENESIS, with_one_bad_quote(), press_stop(run), {"sleep": 20}]
+    ).run_once()
+
+    done = reload(run)
+    assert (done.status, done.stop_reason) == (S.STOPPED, "user")
+    assert (done.report["partial"], done.report["partial_reason"]) == (True, "stopped")
+    assert done.report["title"] == "The evening Shema"
+    assert kinds(run) == [["claim"]]
+
+
 @pytest.mark.parametrize(
     "limits,during",
     [
@@ -675,3 +689,21 @@ def test_running_out_during_the_repair_keeps_the_cleaned_report(limits, during):
     assert done.status == S.DONE
     assert kinds(run) == [["claim"]]
     assert done.finished_at - done.started_at < timedelta(seconds=10)
+
+
+@pytest.mark.parametrize("data", [None, [], "text"])
+def test_a_correction_that_is_not_an_object_ends_the_repair(data):
+    run = queued()
+
+    worker(
+        research=[
+            READ,
+            READ_GENESIS,
+            with_one_bad_quote(),
+            {"tool": "correct_report", "input": data},
+        ]
+    ).run_once()
+
+    done = reload(run)
+    assert (done.status, done.stop_reason) == (S.DONE, "")
+    assert kinds(run) == [["claim"]]

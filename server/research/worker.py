@@ -276,9 +276,13 @@ class Worker:
         has_content = report and (
             report.short_answer or report.findings or report.disagreements or report.not_found
         )
+        in_repair = bool(has_content and agent.in_repair)
         notes = [parse_finding(note) for note in run.notes]
 
-        if run.status == S.STOPPING:
+        if run.status == S.STOPPING and in_repair:  # handed in and checked before the stop
+            to, reason = S.STOPPED, "user"
+            report.partial, report.partial_reason = True, "stopped"
+        elif run.status == S.STOPPING:
             to, reason, report = S.STOPPED, "user", partial(ledger, notes, "stopped")
         elif has_content:
             to, reason = (S.PARTIAL, limit) if limit else (S.DONE, "")
