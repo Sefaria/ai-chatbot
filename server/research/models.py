@@ -52,7 +52,7 @@ class ResearchRun(models.Model):
     plan_proposed = models.JSONField(default=list, blank=True)
     # A short name for the research, from the planner; "" when it gave none
     title = models.CharField(max_length=100, blank=True, default="")
-    # The lead model (lead.py): chosen when the run was created, "" on an older run
+    # The lead model (lead.py): the choice at creation, then at start; "" on an older run
     model = models.CharField(max_length=60, blank=True, default="")
     model_fallback_from = models.CharField(max_length=60, blank=True, default="")
     # What it searches with (sources.py), as the person had chosen when it was started;

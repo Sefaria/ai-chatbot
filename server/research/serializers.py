@@ -56,7 +56,8 @@ class StartSerializer(serializers.Serializer):
 #   POST preferences (request): "model": one of "models"; anything else is a 400. It may be
 #       sent alone or with "sources"; what is not sent stays as it was.
 #   Run object (runs, runs/<id>, answer, start, stop, active):
-#       "model": "claude-sonnet-5-6",             # what leads this run, fixed when it was created
+#       "model": "claude-sonnet-5-6",             # what leads this run: the choice when it was
+#                                                 # created, read again when it is started
 #       "modelFallbackFrom": "claude-opus-5-6"    # null unless that model was refused
 #   report.stats holds "model", and "modelFallbackFrom" after a fallback.
 #

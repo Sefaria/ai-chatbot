@@ -190,3 +190,44 @@ def test_the_worker_refuses_to_start(choice, choices, default, why):
 
     with pytest.raises(CommandError, match=why):
         call_command("run_research_worker")
+
+
+def planned(model_before, **fields) -> str:
+    """A run whose plan waits, created while the person's choice was `model_before`."""
+    post("preferences", model=model_before)
+    run_id = create().json()["id"]
+    ResearchRun.objects.update(status="plan_ready", plan=PLAN, **fields)
+    return run_id
+
+
+def test_a_choice_made_while_the_plan_waits_is_the_one_used_and_recorded(choice):
+    run_id = planned(OPUS)
+    post("preferences", model=SONNET)
+
+    body = post(f"runs/{run_id}/start").json()
+
+    assert body["model"] == SONNET
+    loop = Loop()
+    Worker(loop, library).run_once()
+    run = ResearchRun.objects.get()
+    assert loop.used == [SONNET] and run.model == SONNET
+    assert run.report["stats"]["model"] == SONNET
+
+
+def test_start_does_not_go_back_to_an_opus_refused_while_planning(choice):
+    run_id = planned(OPUS, model=SONNET, model_fallback_from=OPUS)
+
+    body = post(f"runs/{run_id}/start").json()
+
+    assert (body["model"], body["modelFallbackFrom"]) == (SONNET, OPUS)
+
+
+def test_a_model_picked_after_the_fallback_is_taken(choice):
+    other = "claude-opus-4-6"
+    choice.DEEP_RESEARCH_MODEL_CHOICES = [*CHOICES, other]
+    run_id = planned(OPUS, model=SONNET, model_fallback_from=OPUS)
+    post("preferences", model=other)
+
+    body = post(f"runs/{run_id}/start").json()
+
+    assert (body["model"], body["modelFallbackFrom"]) == (other, None)
