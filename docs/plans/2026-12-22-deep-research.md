@@ -70,7 +70,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 6: limits and duplicates are checked before the guardrail call too. A check paid for and then refused by a limit is kept on an empty `failed` run that counts toward the day's dollars only.
 - Step 6: a `messageId` already taken outside the person's own rows is stored under a fresh id and answered like a new one.
 - Step 6: the run keeps no `owner_ids`; the app has one initial migration.
-- After the live runs: a quote item that is almost word for word in the passage it cites shows that passage's own words instead of being removed (`near` in `quotes.py`, with its limits as constants). A changed or dropped negation, a wholly different word, or two places that fit about equally well still remove it. Quoted words inside a claim keep the exact rule. The log holds only the number replaced.
+- After the live runs: a quote item that is almost word for word in the passage it cites shows that passage's own words instead of being removed (`near` in `quotes.py`, with its limits as constants). An added or dropped word, a changed negation, a wholly different word, or two places that fit about equally well still remove it. Quoted words inside a claim keep the exact rule. The log holds only the number replaced.
 
 ## Insights
 

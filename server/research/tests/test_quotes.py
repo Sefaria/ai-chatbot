@@ -196,12 +196,6 @@ NEAR_MISSES = {
         SHULCHAN_21,
         SHULCHAN_21[: SHULCHAN_21.index(" בפני הבריות")],
     ),
-    "one extra word": (
-        "אבל אם הציבור אין רצונם ואין כבודם שהחכם יעסק במלאכה או במסחור – ודאי שמותר לו "
-        "לקבל מהציבור, בכדי שיהיה לו במה להחיות נפשו",
-        ARUKH_39,
-        ARUKH_39[ARUKH_39.index("אם הציבור") : ARUKH_39.index(". וכמו")],
-    ),
     "defective spelling": (
         "ורבים וגדולים תפסו בכונתו שאוסר לגמרי ליטול ממון בעד הרבנות. והשיגו עליו בחזק יד "
         "וכתבו שאם היו נוהגין כן – כבר נשתכחה תורה מישראל. ועל ידי ההספקות – יגדיל תורה "
@@ -219,6 +213,34 @@ def test_a_near_miss_gives_the_sources_own_words(name):
 
     assert near(quote, [passage]) == (expected, 0)
     assert found(expected, passage)
+
+
+def test_an_extra_word_is_not_a_near_match():
+    """A live run's quote opened with a word its source does not have; it goes to the repair."""
+    quote = (
+        "אבל אם הציבור אין רצונם ואין כבודם שהחכם יעסק במלאכה או במסחור – ודאי שמותר לו "
+        "לקבל מהציבור, בכדי שיהיה לו במה להחיות נפשו"
+    )
+
+    assert near(quote, [ARUKH_39]) is None
+
+
+@pytest.mark.parametrize(
+    "quote,passage",
+    [
+        (
+            "The court must pay the widow a portion from her estate today",
+            "The court must pay the widow a double portion from her estate today",
+        ),
+        (
+            "בית הדין חייב לתת לאלמנה חלק מן הנכסים של בעלה ביום הזה",
+            "בית הדין חייב לתת לאלמנה חלק כפול מן הנכסים של בעלה ביום הזה",
+        ),
+    ],
+)
+def test_no_word_is_added_or_dropped(quote, passage):
+    assert near(quote, [passage]) is None
+    assert near(passage, [quote]) is None
 
 
 def test_a_paraphrase_is_not_a_near_match():
@@ -278,14 +300,6 @@ def test_other_words_are_not_replaced(old, new):
     assert near(SABBATH.replace(old, new), [SABBATH]) is None
 
 
-def test_one_dropped_word_is_restored_but_not_two():
-    one = SABBATH.replace("רבי ", "")
-    two = one.replace("על ", "")
-
-    assert near(one, [SABBATH]) == (SABBATH, 0)
-    assert near(two, [SABBATH]) is None
-
-
 def test_a_wholly_different_last_word_is_not_cut_off():
     assert near(SABBATH.replace("גמורה", "ובמעשים"), [SABBATH]) is None
 
@@ -304,9 +318,12 @@ def test_two_equal_stretches_are_not_guessed_between():
 
 
 def test_two_versions_with_different_words_that_match_equally_are_not_guessed_between():
-    quote = SABBATH.replace("שבת", "את השבת")
+    quote = SABBATH.replace("עונותיו", "עוונותיו")
+    other = SABBATH.replace("עונותיו", "עוונתיו")
 
-    assert near(quote, [SABBATH, SABBATH.replace("שבת", "השבת")]) is None
+    assert near(quote, [SABBATH]) == (SABBATH, 0)
+    assert near(quote, [other]) == (other, 0)
+    assert near(quote, [SABBATH, other]) is None
 
 
 def test_a_short_quote_gets_no_near_matching():

@@ -26,16 +26,17 @@ INLINE = (
     re.compile(r'(?<![^\s(\[\-—:])"(?=\S)([^"\n]*?(?:(?<=\w)"(?=\w)[^"\n]*?)*)(?<=\S)"(?![\w])'),
 )
 
-# Limits of near matching. In two real runs the six near misses scored 0.971 to 0.997 (a prefix
-# letter, plene spelling, an abbreviation written out, one extra word) and were 22 to 35 words
-# long; a paraphrase scored 0.455 and 0.567.
+# Limits of near matching. In two real runs the near misses it takes scored 0.971 to 0.997 (a
+# prefix letter, plene spelling, an abbreviation written out) and were 22 to 35 words long; a
+# paraphrase scored 0.455 and 0.567. No word is added or dropped: "a portion" and "a double
+# portion" are alike in letters and not in meaning.
 MIN_NEAR_WORDS = 8  # fewer words are too easy to find something alike
 MIN_SIMILARITY = 0.9  # of the letters of the quote's part and the stretch of the passage
 AMBIGUITY_MARGIN = 0.02  # another place this close to the best one: no guessing
 MIN_SPELLING_LETTERS = 4  # שיר and שר are two words; לעסק and לעסוק are one
 MAX_ABBREVIATED_WORDS = 4  # ה"מ is הני מילי
 NEGATION_LOOKBACK = 3  # words before a near stretch that may not negate it
-SAME_PLACE_WORDS = 2  # starts this close are the same place in the passage
+# Enough of a bound on the work: the Sefaria backend caps a passage at 40,000 characters a read.
 MAX_STARTS = 200  # words that fit in more places than this are no one stretch, and cost seconds
 
 _GERESH = "'׳’"
@@ -47,7 +48,7 @@ _NEGATIONS = frozenset(
     "didnt isnt arent wasnt werent wont cant couldnt shouldnt wouldnt mustnt hasnt havent hadnt "
     "neednt".split()
 )
-# Words that turn a statement around: never added, dropped or traded for another.
+# Words that turn a statement around: never traded for another, however alike they are spelled.
 _FLIPPING = _NEGATIONS | frozenset(
     "אסור אסורה אסורים אסורין אסר מותר מותרת מותרים מותרין מתר חייב חייבת חייבים חייבין פטור "
     "פטורה פטורים פטורין כשר כשרה כשרים פסול פסולה פסולים טמא טמאה טהור טהורה אלא רק only "
@@ -197,6 +198,7 @@ def _among(word: str, words: frozenset) -> bool:
 
 def _spelled_alike(a: str, b: str) -> bool:
     """One word in two spellings, or with "and" or "the" in front."""
+    # As loose as this may be, the reader is shown the source's word, not the model's.
     if _among(a, _FLIPPING) != _among(b, _FLIPPING) or _among(a, _NEGATIONS) != _among(
         b, _NEGATIONS
     ):
@@ -243,50 +245,30 @@ def _abbreviates(short: _Word, words: list[_Word]) -> bool:
     return short.abbreviation == "initials" and len(full) >= 2 and initials(short.text, full)
 
 
-def _ends(quote: list[_Word], words: list[_Word], start: int) -> dict[int, int]:
-    """Where the quote's words can end when read from `start`, with the fewest differences.
+def _ends(quote: list[_Word], words: list[_Word], start: int) -> set[int]:
+    """Where the quote's words can end when read from `start`.
 
-    Each word is the same, spelled alike, or an abbreviation; one word may be added or dropped.
+    Every one of them is a word of the passage: the same, spelled alike, or an abbreviation and
+    the words it stands for.
     """
-
-    def spare(word):
-        return not word.abbreviation and not _among(word.text, _FLIPPING)
-
     size = len(quote)
-    # layers[a]: (place in the passage, a word was added or dropped) -> differences
-    layers = [{} for _ in range(size + 1)]
-    layers[0][start, False] = 0
-
-    def reach(a, b, gap, cost):
-        if cost < layers[a].get((b, gap), cost + 1):
-            layers[a][b, gap] = cost
-
+    ends = [set() for _ in range(size + 1)]  # ends[a]: places reached after a words of the quote
+    ends[0].add(start)
     for a in range(size):
-        if a:  # a word of the passage that the quote skipped
-            for (b, gap), cost in list(layers[a].items()):
-                if not gap and b < len(words) and spare(words[b]):
-                    reach(a, b + 1, True, cost + 1)
-        for (b, gap), cost in layers[a].items():
-            # A word of the quote that the passage lacks. Never the last one, which would cut
-            # off what the quote ends on.
-            if not gap and a < size - 1 and spare(quote[a]):
-                reach(a + 1, b, True, cost + 1)
+        for b in ends[a]:
             if b >= len(words):
                 continue
             if quote[a].text == words[b].text:
-                reach(a + 1, b + 1, gap, cost)
+                ends[a + 1].add(b + 1)
                 continue
             if _spelled_alike(quote[a].text, words[b].text):
-                reach(a + 1, b + 1, gap, cost + 1)
+                ends[a + 1].add(b + 1)
             for n in range(1, MAX_ABBREVIATED_WORDS + 1):
                 if _abbreviates(quote[a], words[b : b + n]):
-                    reach(a + 1, b + n, gap, cost + 1)
+                    ends[a + 1].add(b + n)
                 if a + n <= size and _abbreviates(words[b], quote[a : a + n]):
-                    reach(a + n, b + 1, gap, cost + 1)
-    ends = {}
-    for (b, _), cost in layers[size].items():
-        ends[b] = min(cost, ends.get(b, cost))
-    return ends
+                    ends[a + n].add(b + 1)
+    return ends[size]
 
 
 def _near_part(quote: list[_Word], words: list[_Word], offset: int) -> tuple | None:
@@ -304,23 +286,21 @@ def _near_part(quote: list[_Word], words: list[_Word], offset: int) -> tuple | N
     if len(starts) > MAX_STARTS:
         return None
     said = " ".join(word.text for word in quote)
-    found_at = []  # (similarity, -differences, -length, -start, start, end)
+    found_at = []  # (similarity, start, end)
     for start in starts:
-        for end, cost in _ends(quote, words, start).items():
+        for end in _ends(quote, words, start):
             stretch = " ".join(word.text for word in words[start:end])
             match = SequenceMatcher(None, said, stretch, autojunk=False)
             if match.real_quick_ratio() < MIN_SIMILARITY - AMBIGUITY_MARGIN:
                 continue
-            found_at.append((match.ratio(), -cost, start - end, -start, start, end))
+            found_at.append((match.ratio(), start, end))
     if not found_at:
         return None
-    score, *_, start, end = max(found_at)
+    # On equal similarity: the shorter stretch, then the earlier one.
+    score, start, end = max(found_at, key=lambda f: (f[0], f[1] - f[2], -f[1]))
     if score < MIN_SIMILARITY:
         return None
-    if any(
-        other[0] >= score - AMBIGUITY_MARGIN and abs(other[4] - start) > SAME_PLACE_WORDS
-        for other in found_at
-    ):
+    if any(other >= score - AMBIGUITY_MARGIN and at != start for other, at, _ in found_at):
         return None
     before = words[max(0, start - NEGATION_LOOKBACK) : start]
     if any(_among(word.text, _NEGATIONS) for word in before):
