@@ -39,7 +39,7 @@ def test_the_research_prompt_has_the_practice_part():
     assert "Sephardi, Ashkenazi and Yemenite" in text
     assert "do not ask" in text
     assert "No single survey work stands for all views" in text
-    assert "what appears here is as reported by" in text
+    assert "what appears here is as reported there" in text
     assert "not found in this research" in text
 
 
@@ -80,4 +80,58 @@ def test_an_unlisted_work_is_only_not_found():
 
     checked = check(report, Ledger(make_run())).report
 
-    assert checked.not_found == ["Not found in these searches: " + entry]
+    assert checked.not_found == ["Not found in these searches: Meshiv Davar."]
+
+
+def not_found(entry: str, language: str = "en") -> str:
+    report = parse({"title": "T", "short_answer": [], "findings": [], "not_found": [entry]})
+    return check(report, Ledger(make_run(language=language))).report.not_found[0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "language, entry",
+    [
+        ("en", "Not in Sefaria's library: Igrot Moshe, Yabia Omer and Minchat Shlomo."),
+        ("en", "Not in Sefaria's library: Igrot Moshe; what appears here is as reported by X."),
+        ("en", "Not in Sefaria's library: Maamar Mordechai (R. Mordechai Eliyahu)."),
+        ("he", "אינו בספריית ספריא: שו״ת יביע אומר ואגרות משה. המובא כאן הוא כפי שמביא X."),
+    ],
+)
+def test_listed_works_named_after_the_prefix_stay_as_written(language, entry):
+    assert not_found(entry, language) == entry
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entry, left",
+    [
+        (
+            "Not in Sefaria's library: Meshiv Davar is unavailable; compare Igrot Moshe.",
+            "Meshiv Davar is unavailable; compare Igrot Moshe.",
+        ),
+        (
+            "Not in Sefaria's library: Igrot Moshe and Meshiv Davar.",
+            "Igrot Moshe and Meshiv Davar.",
+        ),
+        (
+            "Not in Sefaria's library: Igrot Moshe, Meshiv Davar.",
+            "Igrot Moshe, Meshiv Davar.",
+        ),
+        (
+            "Meshiv Davar is not in Sefaria's library.",
+            "Meshiv Davar is not found in this research.",
+        ),
+    ],
+)
+def test_an_unlisted_work_is_never_said_to_be_absent(entry, left):
+    assert not_found(entry) == "Not found in these searches: " + left
+
+
+@pytest.mark.django_db
+def test_a_second_claim_after_a_listed_work_is_not_kept():
+    entry = "Not in Sefaria's library: Igrot Moshe. Meshiv Davar is not in the library."
+
+    assert not_found(entry) == (
+        "Not in Sefaria's library: Igrot Moshe. Meshiv Davar is not found in this research."
+    )

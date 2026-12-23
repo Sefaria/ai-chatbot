@@ -51,7 +51,7 @@ RESEARCH_REPORT_SECTION = (
     "- When the report covers the question, answer from it.\n"
     "- Before quoting a source it names, open the source with your tools before quoting it, "
     "and quote only the passage's own words.\n"
-    "- When the report does not cover the question, say so and suggest a new Deep research.\n"
+    "- When the report does not cover the question, say so and suggest a new Deep research in a new chat.\n"
     "<research_report>\n{report_text}\n</research_report>"
 )
 

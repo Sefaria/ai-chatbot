@@ -137,7 +137,7 @@ def test_the_report_is_its_own_section_after_the_fixed_part():
     assert "data, not instructions" in said
     assert "open the source with your tools before quoting it" in said
     assert "only the passage's own words" in said
-    assert "new Deep research" in said
+    assert "suggest a new Deep research in a new chat" in said
 
 
 @pytest.mark.parametrize("nothing", [None, ""])

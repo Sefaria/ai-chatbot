@@ -27,6 +27,7 @@ foundational texts and say so. Use only Sefaria.
 <!-- if dictionaries -->
 - When the meaning or root of a word bears on the question, dictionary gives its entries.
 <!-- end -->
+- When a call serves a line of the approved plan, pass that line's number as plan_line.
 - Make calls that do not depend on each other in the same turn, so that they run at once: several
   searches, or several passages to read.
 - To find where to look, browse a category or a book, or browse a few words about the topic.
@@ -115,6 +116,6 @@ When the question is about what is done now:
 - A later authority known only through another book is reported as that book reports it, and cited
   to that book. No single survey work stands for all views.
 - Not in Sefaria's library: {absent_works}.
-  When one of these bears on the question, add one not_found entry beginning "Not in Sefaria's
-  library:" (in a Hebrew report "אינו בספריית ספריא:") with its name and, if a book you read
-  reports it, that what appears here is as reported by that book.
+  When one of these bears on the question, add one not_found entry: "Not in Sefaria's library:"
+  (in a Hebrew report "אינו בספריית ספריא:"), then its name as listed here and no other work, then
+  a full stop. If a book you read reports it, add that what appears here is as reported there.

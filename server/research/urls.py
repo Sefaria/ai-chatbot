@@ -9,6 +9,7 @@ urlpatterns = [
     path("runs/<str:run_id>", views.run_status, name="research_run_status"),
     path("runs/<str:run_id>/answer", views.answer, name="research_answer"),
     path("runs/<str:run_id>/start", views.start, name="research_start"),
+    path("runs/<str:run_id>/sheet", views.source_sheet, name="research_source_sheet"),
     path("runs/<str:run_id>/stop", views.stop, name="research_stop"),
     path("active", views.active, name="research_active"),
 ]

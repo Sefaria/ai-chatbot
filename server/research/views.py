@@ -24,7 +24,7 @@ from chat.V2.services import create_or_get_session, save_user_message
 from chat.V2.services.session_service import SessionOwnershipError
 from chat.V2.views import _authenticate_actor_or_response
 
-from . import limits, planner, sources, states
+from . import limits, planner, sheet, sources, states
 from .access import research_allowed
 from .models import ResearchRun
 from .serializers import (
@@ -46,6 +46,7 @@ ERROR_STATUS = {
     "not_allowed_question": 422,
     "daily_limit": 429,
     "busy": 429,
+    "sheet_failed": 502,
 }
 
 
@@ -93,6 +94,8 @@ def research_endpoint(body_serializer=None):
                 return _error("not_found")
             except states.WrongState:
                 return _error("wrong_state")
+            except sheet.SheetFailed:
+                return _error("sheet_failed")
             except limits.LimitReached as exc:
                 return _error(exc.code)
             except planner.Refused as exc:
@@ -293,6 +296,12 @@ def start(actor, data, run_id):
         chosen = list(sources.preference(actor.user_id_candidates))
         run = _reactivate(run, ResearchRun.Status.QUEUED, search_sources=chosen, **data)
     return _run_response(actor, run)
+
+
+@research_endpoint()
+def source_sheet(actor, data, run_id):
+    made = sheet.make_sheet(_own_run(actor, run_id).id, actor)
+    return Response({"url": made["url"], "skipped": made["skipped"]})
 
 
 @research_endpoint()

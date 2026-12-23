@@ -260,14 +260,42 @@ _SPEAKS_OF_SEARCHES = re.compile(r"these searches|בחיפושים (ה)?אל[ה�
 
 
 _ABSENT = ("Not in Sefaria's library:", "אינו בספריית ספריא:")
+# A claim that a work is absent, in other words than the prefix's, and what it becomes.
+_CLAIMS_ABSENT = (
+    (re.compile(r"not in (?:Sefaria['’]s|the) library", re.I), "not found in this research"),
+    (
+        re.compile(r"(?:אינ(?:ו|ה|ם|ן|נו|נה) |לא (?:נמצאים? )?)ב(?:ספריי?ת ספריא|ספרייה)"),
+        "לא נמצא במחקר הזה",
+    ),
+)
 
 
-def _says_what_it_is(entry: str) -> bool:
-    """Speaks of these searches, or names a work checked as absent from the library."""
-    listed = (w[key] for w in absent_works() for key in ("en", "he"))
-    return bool(_SPEAKS_OF_SEARCHES.search(entry)) or (
-        entry.startswith(_ABSENT) and any(name in entry for name in listed)
-    )
+def _absent_head() -> re.Pattern:
+    """The prefix, then listed works only, then the end of the sentence or of the clause."""
+    names = "|".join(re.escape(w[key]) for w in absent_works() for key in ("en", "he"))
+    name = rf"(?:שו[\"״]ת )?(?:{names})(?!\w)"
+    more = rf"(?:(?: ?,)? (?:and |ו)?{name})*"
+    prefix = "|".join(map(re.escape, _ABSENT))
+    return re.compile(rf"(?:{prefix}) ?{name}{more}(?=\s*(?:$|[.;(—–]))")
+
+
+def _no_claim(text: str) -> str:
+    for claim, instead in _CLAIMS_ABSENT:
+        text = claim.sub(instead, text)
+    return text
+
+
+def _not_found(entry: str, lang: str) -> str:
+    """A not_found entry: only works checked as absent may be called absent from the library.
+    Any other entry says what was not found in these searches."""
+    if head := _absent_head().match(entry):
+        return head[0] + _no_claim(entry[head.end() :])
+    for prefix in _ABSENT:
+        entry = entry.removeprefix(prefix).lstrip()
+    entry = _no_claim(entry)
+    if _SPEAKS_OF_SEARCHES.search(entry):
+        return entry
+    return _NOT_FOUND_PREFIX.get(lang, _NOT_FOUND_PREFIX["en"]) + entry
 
 
 @dataclass
@@ -493,12 +521,7 @@ def check(report: Report, ledger: Ledger) -> Checked:
                     "Kept, but written before these removals. If it says anything that only a "
                     "removed item supported, correct its text and refs.",
                 )
-    not_found = [
-        entry
-        if _says_what_it_is(entry)
-        else _NOT_FOUND_PREFIX.get(lang, _NOT_FOUND_PREFIX["en"]) + entry
-        for entry in map(plain_text, report.not_found)
-    ]
+    not_found = [_not_found(plain_text(entry), lang) for entry in report.not_found]
     if checker.replaced:
         logger.info("research quotes replaced: %d", checker.replaced)
     sources = checker.sources()
