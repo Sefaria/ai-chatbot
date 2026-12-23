@@ -28,7 +28,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Its own Django app, `research`. Alternatives: add to `chat`. Consequences: no migration number clash with open pull requests, small edits to shared files. Measure: shared files changed. Review: 2027-01-31
 - The widget polls a short status request. Alternatives: server-sent events. Consequences: no thread held per viewer; updates come every two seconds. Measure: status request p95 time. Review: 2027-01-31
 - The model hands in the report through a structured tool, and code renders it. Alternatives: free Markdown. Consequences: quotes, claims and sources can be checked one by one. Measure: quotes removed per report. Review: 2027-01-31
-- The model loop and the search backend are two small interfaces. The first implementations are the Claude Agent SDK and the existing Sefaria tools. Alternatives: call them directly. Consequences: the planned move to an own loop, and PageIndex, can be added without touching the worker. Measure: files changed when the second backend is added. Review: 2027-01-31
+- The model loop and the search backend are two small interfaces. The first implementations are the Claude Agent SDK and the existing Sefaria tools; since step 7 the default backend is the PageIndex service. Alternatives: call them directly. Consequences: the planned move to an own loop, and PageIndex, can be added without touching the worker. Measure: files changed when the second backend is added. Review: 2027-01-31
 - `staff` mode uses a list of Sefaria user ids in the server environment. Alternatives: trust the page. Consequences: an empty list means nobody. Measure: refused requests. Review: 2027-01-31
 - Starting limits: 8 minutes, 40 tool calls and 2 dollars a run; 3 runs a user a day; 50 dollars a day for the site; 2 runs at once. Alternatives: no daily limits at first. Consequences: all are settings. Measure: share of runs that hit a limit. Review: 2027-01-31
 - Research text is not sent to tracing, and logs hold ids, counts, times, cost and the stop reason. Alternatives: trace as chat does. Consequences: debugging uses the run's own event table. Measure: a test that captures the logs. Review: 2027-01-31
@@ -71,6 +71,11 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 6: a `messageId` already taken outside the person's own rows is stored under a fresh id and answered like a new one.
 - Step 6: the run keeps no `owner_ids`; the app has one initial migration.
 - After the live runs: a quote item that is almost word for word in the passage it cites shows that passage's own words instead of being removed (`near` in `quotes.py`, with its limits as constants). An added or dropped word, a changed negation, a wholly different word, or two places that fit about equally well still remove it. Quoted words inside a claim keep the exact rule. The log holds only the number replaced.
+- Step 7: deep research searches the library through the sefaria-pageindex service by default (`DEEP_RESEARCH_BACKEND=pageindex`, `PAGEINDEX_MCP_URL`, `PAGEINDEX_TOKEN`); the Sefaria API backend stays as `sefaria`. Neither stands in for the other: without the service research is unavailable.
+- Step 7: the interface did not grow. "Which part of the library" is inside `browse`: a few words that name no category, book or ref go to the service's `route`; `find` with a `book` that names no book is searched as a category.
+- Step 7: the service gives no version titles, so none are stored or shown.
+- Step 7: the MCP client is the one of `fastmcp`, already a dependency. Its loggers are silenced, as they print each request and answer.
+- Step 7: the worker asks the service every 15 s, between runs, whether it is there.
 
 ## Insights
 
@@ -86,7 +91,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 
 ## Out of scope
 
-- Evals and paid runs, PageIndex as a backend, parallel readers, web search, exports, production deployment, publishing prompts, changes to ordinary chat.
+- Evals and paid runs, parallel readers, web search, exports, production deployment, publishing prompts, changes to ordinary chat.
 
 ## Review focus
 

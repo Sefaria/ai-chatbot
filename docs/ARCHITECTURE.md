@@ -299,6 +299,20 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (150) for this.
 - The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool
   calls, dollars, daily runs and runs at once are limited in code.
+- The library is behind a small interface (`backends/base.py`: find, browse, read, links,
+  resolve), chosen by `DEEP_RESEARCH_BACKEND`. The worker refuses an unknown value at startup and
+  never uses one backend in the other's place.
+  - `pageindex` (default): the [sefaria-pageindex](https://github.com/Sefaria/sefaria-pageindex)
+    service, an MCP server over streamable HTTP at `PAGEINDEX_MCP_URL`, with `PAGEINDEX_TOKEN` in
+    the Authorization header only. One connection per run; a call that does not get through is
+    retried on a new one within 60 s (the service restarts daily), then the model is told the
+    library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
+  - `sefaria`: the Sefaria API.
+- While there is no address, or the service does not answer or refuses the token, the worker
+  logs why, takes no run that needs the library and does not count as available, so research
+  shows as unavailable. A stopped run is still ended.
+- PageIndex gives no version titles: a passage has its Hebrew or Aramaic and its English text,
+  reports leave the version out, and a translation found in it is labelled as from the library.
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
   passage opened) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
 - History carries `researchRunId` on a run's messages and `researchStatus` on list rows. Deleting
@@ -308,7 +322,9 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 
 **Production needs, beyond the web server:** a separate long-running worker process from the same
 image, with the same database and keys and a writable temporary folder, and a daily
-`purge_research` job. Without a live worker the widget shows research as unavailable.
+`purge_research` job. The worker also needs `PAGEINDEX_MCP_URL` and `PAGEINDEX_TOKEN` (a secret)
+and network access to that service, or `DEEP_RESEARCH_BACKEND=sefaria`. Without a live worker
+the widget shows research as unavailable.
 
 ## Directory Structure
 
