@@ -155,7 +155,7 @@ async def make_plan(
         _task(run),
         [Tool("submit_plan", "Hand in the question or the plan.", _schema(may_ask), submit)],
         Limits(MAX_TURNS, budget.remaining),
-        should_stop,
+        lambda: bool(accepted) or should_stop(),
         budget.on_usage,
     )
     await budget.reconcile(result.cost_usd)

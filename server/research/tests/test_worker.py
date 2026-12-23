@@ -626,7 +626,7 @@ def test_a_correction_that_still_fails_ends_the_repair(data):
     w.run_once()
 
     assert w.loop.replies[3][1].text == "Accepted. Write nothing more."
-    assert w.loop.replies[4][1].text == "Already submitted."
+    assert len(w.loop.replies) == 4  # an accepted report ends the research
     assert reload(run).status == S.DONE
     assert kinds(run) == [["claim"]]
 
@@ -707,3 +707,23 @@ def test_a_correction_that_is_not_an_object_ends_the_repair(data):
     done = reload(run)
     assert (done.status, done.stop_reason) == (S.DONE, "")
     assert kinds(run) == [["claim"]]
+
+
+def test_an_accepted_report_ends_the_research_at_once():
+    run = queued()
+
+    worker(research=[READ, submit(), {"sleep": 20}]).run_once()
+
+    done = reload(run)
+    assert (done.status, done.stop_reason) == (S.DONE, "")
+    assert done.finished_at - done.started_at < timedelta(seconds=5)
+
+
+def test_an_accepted_plan_ends_the_planning_at_once():
+    run = new_run()
+    started = timezone.now()
+
+    worker(plan=[PLANNED, {"sleep": 20}]).run_once()
+
+    assert (reload(run).status, reload(run).plan) == (S.PLAN_READY, PLAN)
+    assert timezone.now() - started < timedelta(seconds=5)

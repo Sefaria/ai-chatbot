@@ -119,7 +119,8 @@ class ResearchAgent:
             await sync_to_async(self._task)(),
             self.tools(),
             Limits(self.run.limit_tool_calls + EXTRA_TURNS, self.budget.remaining),
-            should_stop,
+            # Nothing the model writes after an accepted report is used.
+            lambda: self._accepted is not None or should_stop(),
             self.budget.on_usage,
         )
         await self.budget.reconcile(result.cost_usd)
