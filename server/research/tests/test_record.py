@@ -61,7 +61,7 @@ def test_a_finished_run_becomes_one_trace(recording, braintrust):
     record.sweep()
     record.sweep()
 
-    (event,) = braintrust.events
+    (event,) = braintrust.roots
     assert event["id"] == event["span_id"] == event["root_span_id"] == str(run.id)
     assert event["input"] == "A question?"
     assert event["output"]["title"] == "The evening Shema"
@@ -76,8 +76,8 @@ def test_a_finished_run_becomes_one_trace(recording, braintrust):
     assert data["checks"] and data["checks"][-1]["replaced"] == 0
     assert data["follow_up"] is False and data["sheet"] is False
     metrics = event["metrics"]
-    assert metrics["prompt_tokens"] > 0 and metrics["completion_tokens"] > 0
-    assert metrics["estimated_cost"] == float(run.cost_usd) and metrics["end"] >= metrics["start"]
+    assert data["tokens"] == run.usage and data["cost_usd"] == float(run.cost_usd)
+    assert metrics["end"] >= metrics["start"]
     segment = run.sources.first().segments[0][1]
     assert segment not in json.dumps(data["passages"], ensure_ascii=False)
     assert braintrust.requests[0].headers["authorization"] == f"Bearer {KEY}"
@@ -88,7 +88,7 @@ def test_a_removed_quote_is_in_the_check_results(recording, braintrust):
     finished(research=[*RESEARCH[:-1], submit(quote="words that are not there at all")])
     record.sweep()
 
-    assert braintrust.events[0]["metadata"]["checks"][0]["problems"]
+    assert braintrust.roots[0]["metadata"]["checks"][0]["problems"]
 
 
 @pytest.mark.parametrize("end", ["cancelled", "expired", "failed"])
@@ -103,7 +103,7 @@ def test_a_run_that_ends_another_way_is_recorded_too(recording, braintrust, end)
 
     record.sweep()
 
-    assert [e["metadata"]["status"] for e in braintrust.events] == [end]
+    assert [e["metadata"]["status"] for e in braintrust.roots] == [end]
 
 
 def test_an_unfinished_run_waits(recording, braintrust):
@@ -127,7 +127,7 @@ def test_a_failure_to_send_is_only_logged_and_tried_again(
     assert "500" in caplog.text and "question" not in caplog.text and KEY not in caplog.text
     braintrust.status = 200
     record.sweep()
-    assert len(braintrust.events) == 1
+    assert len(braintrust.roots) == 1
 
 
 def test_later_signals_send_the_trace_again(recording, braintrust):
@@ -140,7 +140,7 @@ def test_later_signals_send_the_trace_again(recording, braintrust):
     )
     record.sweep()
 
-    assert [e["metadata"]["follow_up"] for e in braintrust.events] == [False, True]
+    assert [e["metadata"]["follow_up"] for e in braintrust.roots] == [False, True]
 
 
 def test_a_follow_up_asked_while_the_record_is_sent_is_not_lost(recording, monkeypatch):
@@ -151,7 +151,7 @@ def test_a_follow_up_asked_while_the_record_is_sent_is_not_lost(recording, monke
         body = json.loads(request.content)
         if request.url.path == "/v1/project":
             return httpx.Response(200, json={"id": "p1"})
-        events.extend(body["events"])
+        events.extend(e for e in body["events"] if "span_parents" not in e)
         if len(events) == 1:  # the person asks on, before this request is answered
             report_context(run.session_id, [run.user_id])
             ChatMessage.objects.create(
@@ -187,7 +187,7 @@ def test_a_deleted_conversation_is_taken_back(recording, braintrust):
     discard_session(run.session_id)
     record.sweep()
 
-    assert braintrust.events[-1] == {"id": str(run.id), "_object_delete": True}
+    assert {"id": str(run.id), "_object_delete": True} in braintrust.events
     assert reload(run).trace == "" and not reload(run).plan_proposed and not reload(run).checks
 
 
