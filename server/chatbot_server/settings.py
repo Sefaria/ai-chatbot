@@ -324,7 +324,8 @@ DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal(
     os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "90")
 )
 DEEP_RESEARCH_MAX_ACTIVE_RUNS = int(os.environ.get("DEEP_RESEARCH_MAX_ACTIVE_RUNS", "2"))
-# Shortest expected duration shown with a plan
+# The usual shortest and longest time of a research, in minutes: shown with a plan and while it
+# runs, never as more than the limit above
 DEEP_RESEARCH_USUAL_MINUTES = tuple(
     int(n) for n in _read_env_list("DEEP_RESEARCH_USUAL_MINUTES", "10,40")
 )

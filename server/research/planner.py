@@ -345,7 +345,7 @@ async def make_plan(
 
     try:
         result = await loop.run(
-            PROMPT.read_text(encoding="utf-8").replace("{max_looks}", str(MAX_LOOKS)),
+            PROMPT.read_text(encoding="utf-8"),
             _task(run),
             tools,
             Limits(MAX_TURNS, budget.remaining, PLAN_EFFORT),

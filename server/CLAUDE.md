@@ -105,7 +105,7 @@ Deep research (all optional; the full list with defaults is in `.env.example`):
 | `DEEP_RESEARCH_MODE` | `off` (default), `staff`, or `all` signed-in users |
 | `DEEP_RESEARCH_STAFF_USER_IDS` | Who `staff` means; empty is nobody |
 | `DEEP_RESEARCH_MODEL` | Default `claude-sonnet-5-6`; must have a price in `model_pricing.json` |
-| `DEEP_RESEARCH_EFFORT` | How much the model thinks: `low`, `medium` (default), `high`, `xhigh` or `max` |
+| `DEEP_RESEARCH_EFFORT` | How much the model thinks while researching: `low`, `medium`, `high` (default), `xhigh` or `max`; planning uses `medium` |
 | `DEEP_RESEARCH_MAX_*`, `DEEP_RESEARCH_*_PER_DAY*` | Limits per run, per user and for the site |
 | `RESEARCH_RETENTION_DAYS` | What `purge_research` keeps (default 90) |
 | `RESEARCH_LOOP`, `RESEARCH_SCRIPT` | `scripted` replays a file instead of a model (debug only) |

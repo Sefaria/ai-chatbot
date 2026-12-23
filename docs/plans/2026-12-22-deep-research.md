@@ -41,7 +41,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 1: a malformed body answers 400 `Invalid request` and a bad token 401 `userId_expired` or `invalid_userId`, as chat does. A user who is not allowed gets 404 from `capability` too.
 - Step 1: runs waiting for the person hold no slot; limits are checked at create, answer and start. The site's dollar limit answers `busy`. A day is a UTC day.
 - Step 1: Stop before the research starts gives `cancelled`; repeating Stop returns the run unchanged.
-- Step 1: two more settings, `DEEP_RESEARCH_MIN_MINUTES` (3) and `DEEP_RESEARCH_WORKER_STALE_SECONDS` (60).
+- Step 1: two more settings, `DEEP_RESEARCH_MIN_MINUTES` (3; since replaced by `DEEP_RESEARCH_USUAL_MINUTES`) and `DEEP_RESEARCH_WORKER_STALE_SECONDS` (60).
 
 - Step 2: the search backend finds by keyword; semantic search is not used, as it needs a key and its answer has no settled shape.
 - Step 2: the ledger also keeps each passage's segments with their refs, so a cited segment or range is checked on its own. A segment's Hebrew ref is its section's name with its own number; a segment of a passage over several sections has none.
@@ -117,7 +117,8 @@ All requests are POST with the user token in the body, as elsewhere in the API. 
 
 | Path under `/api/v2/research/` | Body | Answer |
 |---|---|---|
-| `capability` | identity | `{enabled, available, runs_left, runs_total, minutes: [usual least, usual most]}` |
+| `capability` | identity | `{enabled, available, runs_left, runs_total, minutes: [usual least, usual most], sources, models?, model?}` (the last two only where there is a choice of model) |
+| `preferences` | identity, `sources` or `model` (optional) | `{sources, models?, model?}` |
 | `runs` | identity, `sessionId`, `messageId`, `text`, `locale` | 201 run |
 | `runs/<id>` | identity, `after` (last event seq) | run with new events |
 | `runs/<id>/answer` | identity, `text` or `skip` | run |
@@ -125,7 +126,7 @@ All requests are POST with the user token in the body, as elsewhere in the API. 
 | `runs/<id>/stop` | identity | run |
 | `active` | identity, `sessionId` | `{run or null}` |
 
-Run object: `{id, sessionId, messageId, status, question, clarification, plan[], planReport, minutes, sourcesRead, startedAt, elapsedSeconds, limitSeconds, stopReason, events[{seq, type, args}], report, reportMessageId, runsLeft}`.
+Run object: `{id, sessionId, messageId, status, question, clarification, plan[], planReport, minutes, sourcesRead, startedAt, elapsedSeconds, limitSeconds, stopReason, events[{seq, type, args}], report, reportMessageId, runsLeft, model?, modelFallbackFrom?}` (the last two only where there is a choice of model, or after a fallback).
 
 Event types: `search {query}`, `read {ref, he}`, `links {ref, he}`, `browse {title, he}`, `check {}`, `write {}`, `failed {type}`. The widget words them.
 
