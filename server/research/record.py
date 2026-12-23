@@ -25,7 +25,7 @@ BATCH = 20  # runs a sweep
 TRANSPORT = None  # the tests' fake
 
 # run.trace: "" not recorded; then
-PENDING, SENT, DELETE = "pending", "sent", "delete"
+PENDING, SENDING, SENT, DELETE = "pending", "sending", "sent", "delete"
 
 
 def on() -> bool:
@@ -41,9 +41,9 @@ def mark_for_new_run() -> str:
 
 
 def changed(runs) -> None:
-    """Something more is known of these runs: send those already sent once more."""
+    """Something more is known of these runs: send once more those sent, or being sent."""
     if on():
-        runs.filter(trace=SENT).update(trace=PENDING)
+        runs.filter(trace__in=(SENDING, SENT)).update(trace=PENDING)
 
 
 def record(run: ResearchRun) -> dict:
@@ -122,7 +122,7 @@ def sweep() -> None:
     """Send what has ended and is not sent. A failure is logged and tried again next time."""
     if not on():
         return
-    due = ResearchRun.objects.filter(trace__in=(PENDING, DELETE)).exclude(
+    due = ResearchRun.objects.filter(trace__in=(PENDING, SENDING, DELETE)).exclude(
         status__in=ResearchRun.UNFINISHED
     )
     runs = list(due.order_by("finished_at")[:BATCH])
@@ -136,6 +136,14 @@ def sweep() -> None:
 
         project = None
         for run in runs:
+            if run.trace != DELETE:
+                # Marked before it is read, so that what is learned from here on is seen:
+                # changed() takes the mark back, and the run stays to be sent again
+                row = ResearchRun.objects.filter(pk=run.pk, trace=run.trace)
+                if not row.update(trace=SENDING):
+                    continue
+                run.refresh_from_db()
+                run.trace = SENDING
             try:
                 name = {"name": settings.DEEP_RESEARCH_BRAINTRUST_PROJECT}
                 project = project or post("project", name)["id"]
@@ -148,6 +156,8 @@ def sweep() -> None:
                 logger.warning(
                     "research run=%s record error=%s %s", run.id, type(exc).__name__, status
                 )
+                unsent = ResearchRun.objects.filter(pk=run.pk, trace=SENDING)
+                unsent.update(trace=PENDING)
                 continue
             done = "" if run.trace == DELETE else SENT
             ResearchRun.objects.filter(pk=run.pk, trace=run.trace).update(trace=done)

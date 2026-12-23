@@ -405,7 +405,7 @@ one trace for each run created while it is set, after the run has ended in any w
 the plan as proposed and as started, model, sources, every step, the refs of the passages opened
 (not their text), the report, what the checks replaced or removed, cost, tokens, time, stop
 reason, commit, and whether a follow-up was asked or a source sheet made (the trace is then sent
-again). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
+again, also when that happens while it is being sent). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
 The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
 status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`
 turns it off too. Otherwise research text goes to no trace: the model loop and the guardrail run

@@ -174,6 +174,43 @@ def test_later_signals_send_the_trace_again(recording, braintrust):
     assert [e["metadata"]["follow_up"] for e in braintrust.events] == [False, True]
 
 
+def test_a_follow_up_asked_while_the_record_is_sent_is_not_lost(recording, monkeypatch):
+    run = finished()
+    events = []
+
+    def answer(request):
+        body = json.loads(request.content)
+        if request.url.path == "/v1/project":
+            return httpx.Response(200, json={"id": "p1"})
+        events.extend(body["events"])
+        if len(events) == 1:  # the person asks on, before this request is answered
+            report_context(run.session_id, [run.user_id])
+            ChatMessage.objects.create(
+                message_id="f1", session_id=run.session_id, user_id=run.user_id, role="user"
+            )
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(record, "TRANSPORT", httpx.MockTransport(answer))
+    record.sweep()
+    record.sweep()
+
+    assert [e["metadata"]["follow_up"] for e in events] == [False, True]
+    assert reload(run).trace == "sent"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_record_left_half_sent_is_sent_or_taken_back(recording, braintrust, deleted):
+    run = finished()
+    ResearchRun.objects.update(trace="sending")  # the worker died while sending
+    if deleted:
+        discard_session(run.session_id)
+
+    record.sweep()
+
+    assert ("_object_delete" in braintrust.events[0]) is deleted
+    assert reload(run).trace == ("" if deleted else "sent")
+
+
 def test_a_deleted_conversation_is_taken_back(recording, braintrust):
     run = finished()
     record.sweep()
