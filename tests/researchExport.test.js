@@ -83,3 +83,13 @@ test('a report searched with PageIndex says so in every form, with its guide', (
   assert.ok(out.markdown.includes(`[${en('report.pageindex.link')}](${PAGEINDEX_GUIDE})`));
   assert.ok(!exportReport(report(), { word: en }).text.includes(en('report.pageindex')));
 });
+
+test('a report that reached the time limit says so without naming a number', () => {
+  const partial = { ...report(), partial: true, partial_reason: 'limit' };
+  for (const [lang, word] of [['en', en], ['he', words('he')]]) {
+    for (const out of Object.values(exportReport(partial, { word, banner: 'time_limit' }))) {
+      assert.ok(out.includes(word('partial.time_limit')), lang);
+      assert.doesNotMatch(word('partial.time_limit'), /[{}\d]/, lang);
+    }
+  }
+});

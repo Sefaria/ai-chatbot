@@ -3235,7 +3235,7 @@
       {/if}
       {#if openReport}
         {#key openReport.run.id}
-          <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
+          <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner}
             runId={openReport.run.id} {research} onAsk={askAboutReport}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
             onLink={handleMessageLinkClick}

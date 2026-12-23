@@ -226,12 +226,12 @@
             { values: { model: modelName(run.model), from: run.modelFallbackFrom && modelName(run.modelFallbackFrom) } })}
         </p>
       {/if}
-      {#if view.banner}{@render info(`assistant.research.partial.${view.banner}`, { max: run.minutes[1] })}{/if}
+      {#if view.banner}{@render info(`assistant.research.partial.${view.banner}`)}{/if}
       <div class="research-actions">
         {@render open('assistant.research.report.open')}
         {#if view.banner}{@render again(false)}{/if}
       </div>
-      <ReportActions report={run.report} runId={run.id} {research} banner={view.banner} limitMinutes={run.minutes[1]} lang={$locale} />
+      <ReportActions report={run.report} runId={run.id} {research} banner={view.banner} lang={$locale} />
       <p class="research-meta">{$_('assistant.research.followup.cue')}</p>
     {/if}
   </div>

@@ -8,7 +8,7 @@
   // What can be done with a report: make a source sheet, copy, download. Under the report's
   // title and on its card. `lang` words the buttons; what is taken away is in the report's own.
   // `end`: what stands at the end of the row, and under it where there is no room.
-  let { report, runId, research, banner = null, limitMinutes = 0, lang, end = null } = $props();
+  let { report, runId, research, banner = null, lang, end = null } = $props();
   let id = $props.id();
 
   let menu = $state(null); // 'copy', 'download' or null
@@ -29,7 +29,7 @@
     download: [['download.pdf', 'report', print], ['download.md', 'report', downloadMarkdown]]
   };
 
-  const exported = () => exportReport(report, { word: reportWord, banner, limitMinutes, base: research.sefariaBase });
+  const exported = () => exportReport(report, { word: reportWord, banner, base: research.sefariaBase });
 
   /** The clipboard as it was before its API: a selected field, and both forms set on the event. */
   function copyOldWay(html, text) {

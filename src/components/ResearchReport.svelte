@@ -13,7 +13,7 @@
   // `at`: where the reader was and what was open, given back through `onPlace`. `onLink`: a click on a link, which
   // opens the source beside the chat where the page can do that.
   // `onAsk`: on to the chat, to ask about the report. `onMap`: how it was researched, when there is a map.
-  let { report, runId, research, banner = null, limitMinutes = 0, date = null, base = undefined, at = null, onPlace, onLink, onAsk, onMap = null } = $props();
+  let { report, runId, research, banner = null, date = null, base = undefined, at = null, onPlace, onLink, onAsk, onMap = null } = $props();
 
   let lang = $derived(report.lang === 'he' ? 'he' : 'en');
   let titleId = $props.id();
@@ -143,11 +143,11 @@
         </p>
       </header>
       {#snippet mapButton()}<ResearchMapButton onclick={onMap} />{/snippet}
-      <ReportActions {report} {runId} {research} {banner} {limitMinutes} {lang} end={onMap ? mapButton : null} />
+      <ReportActions {report} {runId} {research} {banner} {lang} end={onMap ? mapButton : null} />
       {#if banner}
         <p class="research-info" lang={$locale} dir={$locale === 'he' ? 'rtl' : 'ltr'}>
           <ResearchIcon name="info" size={16} />
-          {$_(`assistant.research.partial.${banner}`, { values: { max: limitMinutes } })}
+          {$_(`assistant.research.partial.${banner}`)}
         </p>
       {/if}
 

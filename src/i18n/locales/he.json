@@ -176,7 +176,7 @@
     "assistant.menu.personalization": "התאמה אישית",
     "assistant.menu.personalization.aria": "הגדרות התאמה אישית",
     "assistant.research.partial.limit": "דוח חלקי: המחקר הגיע למגבלה לפני שהושלמה התוכנית.",
-    "assistant.research.partial.time_limit": "דוח חלקי: המחקר הגיע למגבלת הזמן ({max} דקות) לפני שהושלמה התוכנית.",
+    "assistant.research.partial.time_limit": "דוח חלקי: המחקר הגיע למגבלת הזמן לפני שהושלמה התוכנית.",
     "assistant.research.partial.tool_limit": "דוח חלקי: המחקר ניצל את כל החיפושים והקריאות שלו לפני שהושלמה התוכנית.",
     "assistant.research.partial.cost_limit": "דוח חלקי: המחקר הגיע למגבלת העלות לפני שהושלמה התוכנית.",
     "assistant.research.mode": "מחקר מעמיק",

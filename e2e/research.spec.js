@@ -345,10 +345,10 @@ test('past the usual time the bar stays full and nothing says the research is la
 });
 
 for (const [stopReason, lang, says] of [
-  ['time_limit', 'en', 'the research reached its time limit (12 minutes) before'],
+  ['time_limit', 'en', 'the research reached its time limit before'],
   ['tool_limit', 'en', 'the research used all its searches and readings before'],
   ['cost_limit', 'en', 'the research reached its cost limit before'],
-  ['time_limit', 'he', 'המחקר הגיע למגבלת הזמן (12 דקות) לפני'],
+  ['time_limit', 'he', 'המחקר הגיע למגבלת הזמן לפני'],
   ['tool_limit', 'he', 'המחקר ניצל את כל החיפושים והקריאות שלו לפני'],
   ['cost_limit', 'he', 'המחקר הגיע למגבלת העלות לפני']
 ]) {

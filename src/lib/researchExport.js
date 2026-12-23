@@ -28,7 +28,7 @@ const listed = (report, lang, base) => {
  * The report's blocks, in the order it is read. A block is { tag, runs }, a run being text or
  * a source to link; `items` are the entries of a list.
  */
-function blocks(report, { word, banner, limitMinutes, base, lang }) {
+function blocks(report, { word, banner, base, lang }) {
   const named = sourcesOf(report, lang, base);
   const cites = (refs = []) => (refs.length
     ? [' (', ...refs.flatMap((ref, i) => [...(i ? ['; '] : []), named(ref)]), ')']
@@ -48,7 +48,7 @@ function blocks(report, { word, banner, limitMinutes, base, lang }) {
 
   return [
     block('h1', report.title),
-    ...(banner ? [block('p', word(`partial.${banner}`, { max: limitMinutes }))] : []),
+    ...(banner ? [block('p', word(`partial.${banner}`))] : []),
     ...(report.short_answer.length ? [block('h2', word('report.short')), ...report.short_answer.flatMap(entry)] : []),
     ...(report.findings.length
       ? [block('h2', word('report.findings')),
@@ -128,9 +128,9 @@ const toMarkdown = (list) => `${list.map((block) => (block.tag === 'list'
  * `assistant.research.<key>` in it; `banner` is why it is partial, or null. The text carries
  * the links after the sources' list, where a link can't hide behind a name.
  */
-export function exportReport(report, { word, banner = null, limitMinutes = 0, base = undefined }) {
+export function exportReport(report, { word, banner = null, base = undefined }) {
   const lang = report.lang === 'he' ? 'he' : 'en';
-  const list = blocks(report, { word, banner, limitMinutes, base, lang });
+  const list = blocks(report, { word, banner, base, lang });
   const links = listed(report, lang, base).map((s) => `${s.name}: ${s.href}`).join('\n');
   return {
     html: toHtml(list, lang === 'he' ? 'rtl' : 'ltr'),
