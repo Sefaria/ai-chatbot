@@ -7,7 +7,7 @@ from asgiref.sync import async_to_sync
 
 from research.budget import Budget
 from research.loop.scripted import ScriptedLoop
-from research.planner import PROMPT, make_plan
+from research.planner import make_plan
 from research.tests.helpers import make_run
 
 pytestmark = pytest.mark.django_db
