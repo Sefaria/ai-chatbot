@@ -387,7 +387,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - PageIndex gives no version titles: a passage has its Hebrew or Aramaic and its English text,
   reports leave the version out, and a translation found in it is labelled as from the library.
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
-  passage opened), `ResearchPreference` (each
+  passage opened), `ResearchTrace` (the process of a
+  recorded run), `ResearchPreference` (each
   person's choice of where to search) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
 - The planner also names the run (`title`, "" if it gave none). Each source carries its book's
   Sefaria primary category (`category`): the `sefaria` backend's read gives it, otherwise
@@ -406,6 +407,23 @@ the plan as proposed and as started, model, sources, every step, the refs of the
 (not their text), the report, what the checks replaced or removed, cost, tokens, time, stop
 reason, commit, and whether a follow-up was asked or a source sheet made (the trace is then sent
 again, also when that happens while it is being sent). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
+Under each trace's root span is the run's **process**, to find what to optimise (`trace.py`,
+table `ResearchTrace`): a child span for each turn of the model (tokens by kind, with cache writes
+by 5 min and 1 h when the API says, cost by the pricing file, stop reason, text, thinking text if
+any, the tools it called), each tool call of the planner and the research (whole input, the first
+4,000 characters of the answer, error, duration; for `find` the seconds and hits of each search),
+each compaction of the context (tokens before and after, estimated cost) and each model loop
+(model, effort, limits, how it ended, refusal category, the provider's cost, "go on" reminders).
+A tool span sits under the turn that asked for it, when that can be told. A turn's context is as
+full as its input, cache read and cache write together. A turn cut off by a stop has an estimated
+output (`estimated`). Thinking text is empty unless the API returns it, which by default it does
+not. Braintrust adds up the tokens and cost of all spans, so the root span's metrics hold only
+what no child has (the guardrail, a provider's higher figure); the run's whole cost and tokens are
+in its metadata. Spans are sent in requests of about 3 MB, with ids made from the run and the
+row's `seq`, so sending again replaces them. Rows are written only for a run that is to be
+recorded, beside the work and after each call has answered: a write that fails is logged (type
+only) and the research goes on. So production, with the setting empty, keeps no process.
+
 The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
 status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`
 turns it off too. Otherwise research text goes to no trace: the model loop and the guardrail run
@@ -413,10 +431,14 @@ outside tracing.
 
 **Production:** leave the setting empty until a privacy decision is made. It sends what people
 ask and are answered to a third party, where it outlives `purge_research`. Deleting a
-conversation takes its traces back only while the setting is still on.
+conversation deletes its `ResearchTrace` rows at once and takes its root and child spans back from
+Braintrust, but the latter only while the setting is still on. `purge_research` removes the rows
+with their runs and takes nothing back from Braintrust; while the setting is on it keeps the empty
+row of a deleted run until its spans are taken back.
 
-`manage.py export_research_runs [--days N]` writes the same records, of every run still in the
-database (90 days), as JSON lines. It holds research text: keep the file as such.
+`manage.py export_research_runs [--days N] [--no-trace]` writes the same records, of every run
+still in the database (90 days), as JSON lines, each with its process under `trace` unless
+`--no-trace`. It holds research text: keep the file as such.
 
 **Production needs, beyond the web server:** a separate long-running worker process from the same
 image, with the same database and keys and a writable temporary folder, and a daily
@@ -429,7 +451,7 @@ exception is the preview of the pull request named by `PREVIEW_PR` in `server/sc
 research is on there for everyone signed in (`DEEP_RESEARCH_MODE` overrides that), and the worker
 runs beside the web server. There the lead model is a choice between Opus 5.6 (the default) and
 Sonnet 5.6, `capability` shows the check of search by meaning, and runs are recorded in the
-Braintrust project "Deep Research". It first migrates the `research` app alone, because all previews share
+Braintrust project "Deep Research", each with its process. It first migrates the `research` app alone, because all previews share
 one database.
 
 ## Directory Structure
