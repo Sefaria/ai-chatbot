@@ -113,5 +113,5 @@ class FallbackLoop:
             logger.warning("research model refused status=%s, falling back", status)
         else:
             return result
-        await self.on_fallback()
+        await self.on_fallback(result.cost_usd)  # what the first loop says it cost
         return await self.second.run(system, prompt, *rest)

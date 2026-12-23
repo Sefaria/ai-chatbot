@@ -36,7 +36,8 @@ def price(model: str, usage: Usage) -> Decimal:
 
 
 class Budget:
-    """One per model loop: what the run had spent before, plus each message of this loop."""
+    """One per stage of a run: what it had spent before, plus each message of this stage's
+    model loop, or of both loops after a fallback."""
 
     def __init__(self, run: ResearchRun):
         self.run = run
@@ -45,6 +46,7 @@ class Budget:
         self._saved = Decimal(0)  # of this loop's cost, what is already on the run
         self._tokens_before = dict(run.usage or {})
         self._usage: dict[str, Usage] = {}
+        self._reconciled = Decimal(0)  # of this stage's cost, what earlier loops account for
 
     @property
     def spent(self) -> Decimal:
@@ -64,13 +66,14 @@ class Budget:
         await self._save()
 
     async def reconcile(self, reported_usd: float | None) -> None:
-        """Charge what the provider says the loop cost, when that is more than was counted."""
-        if reported_usd is None:
-            return
-        counted = sum(self._messages.values(), Decimal(0))
-        if (extra := Decimal(str(round(reported_usd, 6))) - counted) > 0:
-            self._messages["reported"] = extra
-            await self._save()
+        """Charge what the provider says a loop cost, when that is more than was counted for
+        it. Called as each loop ends, also with no figure: what comes next is another loop's."""
+        counted = sum(self._messages.values(), Decimal(0)) - self._reconciled
+        if reported_usd is not None:
+            if (extra := Decimal(str(round(reported_usd, 6))) - counted) > 0:
+                self._messages[f"reported-{len(self._messages)}"] = extra
+                await self._save()
+        self._reconciled = sum(self._messages.values(), Decimal(0))
 
     def _tokens(self) -> dict:
         kinds = {

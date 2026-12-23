@@ -251,14 +251,15 @@ class Worker:
         )
         logger.info("research run=%s given back", run.id)
 
-    def _loop_for(self, run: ResearchRun) -> ModelLoop:
+    def _loop_for(self, run: ResearchRun, budget: Budget) -> ModelLoop:
         """The loop of the run's lead model; which another takes over if it refuses."""
         if not run.model:
             return self.loop
         loop = self.loop.with_model(run.model)
         other = lead.other(run.model)
 
-        async def fell_back() -> None:
+        async def fell_back(cost_usd: float | None) -> None:
+            await budget.reconcile(cost_usd)  # its caller reconciles the second loop only
             run.model_fallback_from, run.model = run.model, other
             rows = ResearchRun.objects.filter(pk=run.pk)
             await sync_to_async(rows.update)(
@@ -285,7 +286,7 @@ class Worker:
                 backend = self.backend_factory(run.sefaria_base_url)
                 async with watch.watching():
                     plan = await make_plan(
-                        run, self._loop_for(run), budget, watch.should_stop, backend
+                        run, self._loop_for(run, budget), budget, watch.should_stop, backend
                     )
             except DatabaseError:
                 raise
@@ -327,7 +328,7 @@ class Worker:
         budget = Budget(run)
         watch = Watch(self, run, budget)
         backend = self.backend_factory(run.sefaria_base_url)
-        agent = ResearchAgent(run, backend, self._loop_for(run), budget)
+        agent = ResearchAgent(run, backend, self._loop_for(run, budget), budget)
         result = None
         try:
             # A third claim means two crashes: end with what there is, without a model.
