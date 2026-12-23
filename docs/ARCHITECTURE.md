@@ -327,7 +327,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   - `sefaria`: the Sefaria API.
 - The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL_CHOICES` (empty,
   the default: no choice) lists what a person may choose in `preferences`; `DEEP_RESEARCH_MODEL`,
-  among them, is the default. A run takes the choice when it is created (`ResearchRun.model`).
+  among them, is the default. A run takes the choice when it is created, for its plan, and again
+  when it is started (`ResearchRun.model`); it does not go back to a model refused while planning.
   The worker refuses to start while a listed model has no price. An Opus whose first call the API
   refuses (400, 403, 404) gives way to Sonnet, once; the run and the report's stats say so.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all

@@ -326,7 +326,9 @@ def start(actor, data, run_id):
         _guard(run, "\n".join(edited), context)
     with transaction.atomic():  # the choice as it is at the start, for the whole research
         chosen = list(sources.preference(actor.user_id_candidates))
-        run = _reactivate(run, ResearchRun.Status.QUEUED, search_sources=chosen, **data)
+        model = lead.at_start(run, actor.user_id_candidates)
+        fields = {"search_sources": chosen, **model, **data}
+        run = _reactivate(run, ResearchRun.Status.QUEUED, **fields)
     return _run_response(actor, run)
 
 
