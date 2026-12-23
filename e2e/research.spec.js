@@ -78,9 +78,10 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   await assistant.send('Yes, include them.');
   await expect(assistant.heading('plan.title')).toBeVisible();
   expect(server.bodies('answer')[0].text).toBe('Yes, include them.');
+  await expect(assistant.researchHeading).toContainText('The time for the evening Shema');
   await expect(assistant.research.getByRole('listitem')).toHaveCount(3);
-  await expect(assistant.research).toContainText('About 3–8 minutes');
-  await expect(assistant.research).toContainText('2 of 3 research runs left today');
+  await expect(assistant.research).toContainText('About 3 to 8 minutes');
+  await expect(assistant.researchText('plan.last')).toHaveCount(0);
   await expect(assistant.sendButton).toBeDisabled();
 
   server.after.start = 'queued';
@@ -91,7 +92,11 @@ test('the whole journey: a question back, the plan, the steps and the report', a
 
   server.now('running');
   await expect(assistant.heading('running.title')).toBeVisible();
-  await expect(assistant.research).toContainText('1 source read');
+  // What it is doing now, and what it has read, under its category
+  await expect(assistant.researchSteps).toHaveCount(1);
+  const mishnah = assistant.research.getByRole('region', { name: 'Mishnah', exact: true });
+  await expect(mishnah.getByRole('link', { name: 'Mishnah Berakhot 1:1' })).toHaveAttribute('href', /\/Mishnah_Berakhot\.1\.1$/);
+  await assistant.showSteps();
   await expect(assistant.researchSteps).toHaveCount(4);
   await expect(assistant.researchSteps.nth(1)).toContainText('Reading Mishnah Berakhot 1:1');
   await expect(assistant.researchSteps.last()).toHaveAttribute('aria-current', 'step');
@@ -101,14 +106,18 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   server.now('running', { events: [...server.run.events, { seq: 5, type: 'check', args: {} }] });
   await expect(assistant.researchSteps.last()).toContainText(t('assistant.research.step.check'));
   expect(server.bodies('status').at(-1).after).toBeGreaterThanOrEqual(4);
-  await assistant.research.getByRole('button', { name: 'All steps (5)' }).click();
+  await expect(assistant.research.getByRole('button', { name: 'All steps (5)' })).toBeVisible();
   await expect(assistant.research.getByText('Searching for “evening Shema time”')).toHaveCount(1);
 
   server.now('done');
-  await expect(assistant.report).toBeVisible();
-  // It opens on its title, not its end
-  await expect(assistant.report.getByRole('heading', { level: 3 })).toBeInViewport();
+  // A card with the short answer; the report itself opens on request, on its title
+  await expect(assistant.openReportButton).toBeVisible();
+  await expect(assistant.research).toContainText('1 source · 3 min');
   await expect(assistant.researchStatus).toHaveText(t('assistant.research.announce.ready'));
+  await expect(assistant.report).toHaveCount(0);
+  await assistant.readReport();
+  await expect(assistant.report.getByRole('heading', { level: 3 })).toBeFocused();
+  await expect(assistant.report.getByRole('heading', { level: 3 })).toBeInViewport();
   for (const section of ['short', 'findings', 'disagreements', 'sources.title', 'notfound']) {
     await expect(assistant.report.getByRole('heading', { name: t(`assistant.research.report.${section}`), exact: true })).toBeVisible();
   }
@@ -118,10 +127,12 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   await expect(assistant.report).toContainText(t('assistant.research.report.notfound.note'));
   await expect(assistant.report.getByRole('link', { name: 'Mishnah Berakhot 1:1' }).first())
     .toHaveAttribute('href', 'https://www.sefaria.org/Mishnah_Berakhot.1.1');
-  await assistant.report.getByRole('button', { name: 'Sources (1)' }).click();
   await expect(assistant.report).toContainText('Torat Emet 357');
 
   // Ordinary chat again
+  await assistant.reportBack.click();
+  await expect(assistant.report).toHaveCount(0);
+  await expect(assistant.openReportButton).toBeFocused();
   await expect(assistant.input).toBeEnabled();
   await expect(assistant.researchChip).toHaveAttribute('aria-pressed', 'false');
   await assistant.ask('And the morning Shema?');
@@ -131,6 +142,7 @@ test('text from the model is shown as text', async ({ page, context }) => {
   const { server, assistant } = await running(page, context);
   const { report } = (server.now('done'), server.run);
   server.now('done', { report: { ...report, title: '<img src=x onerror="window.injected=1">' } });
+  await assistant.readReport();
   await expect(assistant.report.getByRole('heading', { level: 3 })).toHaveText('<img src=x onerror="window.injected=1">');
   await expect(assistant.report.locator('img')).toHaveCount(0);
 });
@@ -146,9 +158,9 @@ test('a version the library does not name is left out', async ({ page, context }
       sources: report.sources.map((source) => ({ ...source, version: '' })),
     },
   });
+  await assistant.readReport();
   await expect(assistant.report).toContainText(t('assistant.research.report.translation.library'));
-  await assistant.report.getByRole('button', { name: 'Sources (1)' }).click();
-  await expect(assistant.report.locator('ol li .research-meta')).toHaveText(/^\s*[^,]+\s*$/);
+  await expect(assistant.report).not.toContainText('Torat Emet 357');
 });
 
 test('the plan can be edited before it starts', async ({ page, context }) => {
@@ -223,11 +235,11 @@ test('stopping offers what was found so far', async ({ page, context }) => {
   await expect(assistant.heading('stopped.title')).toBeVisible();
   await expect(assistant.research).toContainText('1 source was read.');
   await expect(assistant.report).toHaveCount(0);
-  const show = assistant.researchButton('partial.show');
-  await show.click();
-  await expect(show).toHaveAttribute('aria-expanded', 'true');
-  await expect(assistant.research).toContainText(t('assistant.research.partial.stopped'));
-  await expect(assistant.report).toBeVisible();
+  await assistant.researchButton('partial.show').click();
+  await expect(assistant.report).toContainText(t('assistant.research.partial.stopped'));
+  await page.keyboard.press('Escape');
+  await expect(assistant.report).toHaveCount(0);
+  await expect(assistant.panel).toBeVisible();
 
   await assistant.researchButton('again').click();
   await expect(assistant.input).toHaveValue(QUESTION);
@@ -260,12 +272,13 @@ for (const [stopReason, lang, says] of [
   ['tool_limit', 'he', 'המחקר ניצל את כל החיפושים והקריאות שלו לפני'],
   ['cost_limit', 'he', 'המחקר הגיע למגבלת העלות לפני']
 ]) {
-  test(`a run that reached its ${stopReason} shows the partial report and names the limit (${lang})`, async ({ page, context }) => {
+  test(`a run that reached its ${stopReason} names the limit on its card and in its report (${lang})`, async ({ page, context }) => {
     const { server, assistant } = await running(page, context);
     if (lang === 'he') await assistant.setInterfaceLanguage('he');
     server.now('partial', { stopReason, minutes: [3, 12] });
     await expect(assistant.research).toContainText(says);
-    await expect(assistant.report).toBeVisible();
+    await assistant.research.locator('.research-btn.primary').click();
+    await expect(assistant.report).toContainText(says);
   });
 }
 
@@ -280,6 +293,7 @@ test('a failed run says so', async ({ page, context }) => {
 
 test('a lost connection keeps the steps and says the research continues', async ({ page, context }) => {
   const { server, assistant } = await running(page, context);
+  await assistant.showSteps();
   server.errors.status = { status: 500 };
   await expect(assistant.researchText('offline')).toBeVisible();
   await expect(assistant.researchSteps).toHaveCount(4);
@@ -298,6 +312,19 @@ test('the daily limit offers an ordinary answer instead', async ({ page, context
   await expect(assistant.answers).toHaveCount(1);
   await expect(assistant.userMessages).toHaveCount(1);
   await expect(assistant.research).toHaveCount(0);
+});
+
+test('a busy service can be tried again as research', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  server.errors.create = { status: 429, json: { error: 'busy' } };
+  await assistant.askResearch(QUESTION);
+  await expect(assistant.researchText('limit.busy')).toBeVisible();
+
+  delete server.errors.create;
+  await assistant.researchButton('again').click();
+  await expect(assistant.heading('plan.title')).toBeVisible();
+  await expect(assistant.userMessages).toHaveCount(1);
+  await expect(assistant.answers).toHaveCount(0);
 });
 
 test('a busy service says so, and a new send clears the notice', async ({ page, context }) => {
@@ -333,7 +360,7 @@ test('a run keeps going after leaving, and its report is there on return', async
   // A reload: the saved conversation asks for its run again
   await page.reload();
   await assistant.open();
-  await expect(assistant.report).toBeVisible();
+  await assistant.readReport();
   await expect(assistant.report).toContainText('Researched Jan 5');
 });
 
@@ -375,7 +402,12 @@ test('history says where a research stands, and it opens again; other chats are 
 
   server.now('done');
   await assistant.historyConversations.filter({ hasText: QUESTION }).click();
+  await assistant.readReport();
   await expect(assistant.report).toBeVisible();
+  // Another conversation is not covered by it
+  await assistant.startChatFromHistory();
+  await expect(assistant.report).toHaveCount(0);
+  await expect(assistant.input).toBeEnabled();
   await expect(assistant.historyConversations.filter({ hasText: QUESTION }))
     .toContainText(t('assistant.research.history.ready'));
 });
@@ -383,14 +415,17 @@ test('history says where a research stands, and it opens again; other chats are 
 test('in Hebrew the steps run right to left and the report follows its own language', async ({ page, context }) => {
   const { server, assistant } = await running(page, context);
   await assistant.setInterfaceLanguage('he');
-  await expect(assistant.research.getByRole('list').first()).toHaveAttribute('dir', 'rtl');
+  await expect(assistant.research.locator('.progress-trail-list').first()).toHaveAttribute('dir', 'rtl');
   await expect(assistant.research).toContainText('משנה ברכות א׳:א׳');
 
   server.now('done');
+  const open = assistant.research.locator('.research-btn.primary');
+  await open.click();
   await expect(assistant.report).toHaveAttribute('dir', 'ltr');
   server.now('done', { report: { ...server.run.report, lang: 'he' } });
   await page.reload();
   await assistant.open();
+  await open.click();
   await expect(assistant.report).toHaveAttribute('dir', 'rtl');
   await expect(assistant.report).toHaveAttribute('lang', 'he');
   await expect(assistant.report.getByRole('link', { name: 'משנה ברכות א׳:א׳' }).first()).toBeVisible();
@@ -434,7 +469,7 @@ test('a report arriving does not move focus', async ({ page, context }) => {
   const close = assistant.host.getByRole('button', { name: t('assistant.header.close.tooltip'), exact: true });
   await close.focus();
   server.now('done');
-  await expect(assistant.report).toBeVisible();
+  await expect(assistant.openReportButton).toBeVisible();
   await expect(close).toBeFocused();
 });
 
@@ -457,7 +492,7 @@ test('history from the server shows its status word, and the saved report opens 
   await assistant.openHistory();
   await expect(assistant.historyConversations.first()).toContainText(`${t('assistant.research.history.ready')} · `);
   await assistant.historyConversations.first().click();
-  await expect(assistant.report).toBeVisible();
+  await assistant.readReport();
   await expect(assistant.report).toContainText('Researched Jan 5');
   await expect(assistant.messageList).not.toContainText('The saved report as text');
 });
@@ -514,6 +549,49 @@ for (const [name, next] of [['signs out', ''], ['is replaced by another', 'anoth
   });
 }
 
+test('the report keeps its place, jumps between its sections, and lets the chat be', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  const { report } = (server.now('done'), server.run);
+  const long = Array.from({ length: 12 }, () => report.findings[0]);
+  server.now('done', { report: { ...report, findings: long } });
+  await assistant.readReport();
+
+  const header = assistant.host.getByRole('banner');
+  await assistant.reportSection('report.sources.title').click();
+  await expect(assistant.reportSection('report.sources.title')).toHaveAttribute('aria-current', 'true');
+  await expect(assistant.report.getByRole('link', { name: 'Mishnah Berakhot 1:1' }).last()).toBeInViewport();
+  // Only the report scrolled, not the panel around it
+  await expect(header).toBeInViewport({ ratio: 1 });
+  // The covered chat can't be reached meanwhile
+  await expect(assistant.footer).toHaveAttribute('inert', '');
+
+  const scroller = assistant.host.locator('.reader .scroller');
+  const place = await scroller.evaluate((el) => el.scrollTop);
+  expect(place).toBeGreaterThan(200);
+  await assistant.reportBack.click();
+  await expect(assistant.input).toBeEnabled();
+  await assistant.readReport();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBeCloseTo(place, -1);
+});
+
+test('a source without a category is listed all the same', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  const { report } = (server.now('done'), server.run);
+  // As a report saved before categories were kept
+  server.now('done', { report: { ...report, sources: report.sources.map(({ category, ...source }) => source) } });
+  await assistant.readReport();
+  await expect(assistant.report.getByRole('region', { name: t('assistant.research.category.other') })
+    .getByRole('link', { name: 'Mishnah Berakhot 1:1' })).toBeVisible();
+});
+
+test('the last research of the day says so', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  server.after.create = 'planning';
+  await assistant.askResearch(QUESTION);
+  server.now('plan_ready', { runsLeft: 1 });
+  await expect(assistant.research).toContainText(t('assistant.research.plan.last'));
+});
+
 test('the chip and the plan editor make their own element ids', async ({ page, context }) => {
   const { assistant } = await setUp(page, context);
   await expect(assistant.researchChip).toHaveAccessibleDescription(t('assistant.research.mode.help'));
@@ -554,11 +632,9 @@ test.describe('the composer box', () => {
         const input = assistant.footer.locator('textarea');
         await chip.click();
         await input.fill(QUESTION);
-        const help = assistant.footer.locator('.research-help');
-        await expect(help).toBeVisible();
 
-        const [box, text, chipBox, sendBox, helpBox] =
-          await Promise.all([assistant.composerBox, input, chip, send, help].map(rect));
+        const [box, text, chipBox, sendBox] =
+          await Promise.all([assistant.composerBox, input, chip, send].map(rect));
         for (const part of [text, chipBox, sendBox]) expectInside(part, box);
         expect(chipBox.top).toBeGreaterThanOrEqual(text.bottom);
         expect(sendBox.top).toBeGreaterThanOrEqual(text.bottom);
@@ -568,10 +644,9 @@ test.describe('the composer box', () => {
         expect(start.right).toBeLessThan(end.left);
         expect(start.left - box.left).toBeLessThan(16);
         expect(box.right - end.right).toBeLessThan(16);
-        expect(helpBox.top).toBeGreaterThanOrEqual(box.bottom);
         // Nothing wraps, spills, or gets smaller to touch
         const phone = width <= 600;
-        expect(chipBox.height).toBe(phone ? 44 : 32);
+        expect(chipBox.height).toBe(phone ? 44 : 36);
         expect(sendBox.width).toBe(phone ? 44 : 40);
         expect(sendBox.height).toBe(phone ? 44 : 40);
         expect(text.height).toBeGreaterThanOrEqual(phone ? 44 : 40);
@@ -627,7 +702,7 @@ test.describe('the composer box', () => {
     await assistant.askResearch(QUESTION);
     await expect(assistant.heading('plan.title')).toBeVisible();
     await expect(assistant.input).toBeDisabled();
-    await expect(assistant.researchChip).toHaveCount(0);
+    await expect(assistant.researchChip).toHaveAttribute('aria-disabled', 'true');
     expectInside(await rect(assistant.sendButton), await rect(assistant.composerBox));
 
     await assistant.researchButton('plan.start').click();

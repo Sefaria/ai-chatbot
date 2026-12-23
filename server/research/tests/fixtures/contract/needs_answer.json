@@ -4,6 +4,7 @@
   "messageId": "msg_example",
   "status": "needs_answer",
   "question": "How do the sources describe the evening Shema?",
+  "title": "",
   "clarification": "Should I include later halakhic codes?",
   "plan": [],
   "minutes": [

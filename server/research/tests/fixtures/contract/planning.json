@@ -4,6 +4,7 @@
   "messageId": "msg_example",
   "status": "planning",
   "question": "How do the sources describe the evening Shema?",
+  "title": "",
   "clarification": null,
   "plan": [],
   "minutes": [

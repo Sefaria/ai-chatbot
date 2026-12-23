@@ -36,9 +36,11 @@
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
   import ResearchChip from './ResearchChip.svelte';
+  import ResearchIcon from './ResearchIcon.svelte';
+  import ResearchReport from './ResearchReport.svelte';
   import ResearchRun from './ResearchRun.svelte';
   import { createResearch } from '../lib/researchSession.svelte.js';
-  import { historyStatusKey } from '../lib/research.js';
+  import { historyStatusKey, viewOf } from '../lib/research.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
@@ -491,6 +493,15 @@
     }
   });
   let researchComposer = $derived(research.composer());
+  let openReport = $derived(showSettings ? null : research.reading);
+
+  /** Back to the chat, where it was, with focus on the button that opened the report. */
+  async function closeReport() {
+    const runId = openReport?.run.id;
+    research.closeReport();
+    await tick();
+    messageListRef?.querySelector(`[data-research-open="${runId}"]`)?.focus({ preventScroll: true });
+  }
 
   // Before the DOM is touched: a new user never sees the previous one's research
   $effect.pre(() => {
@@ -2606,6 +2617,11 @@
       >
         {#if isFullscreen}<span class="sheet-grabber" aria-hidden="true"></span>{/if}
         <div class="header-left">
+          {#if openReport}
+            <button type="button" class="report-back" onclick={closeReport}>
+              <ResearchIcon name="back" size={18} />{$_('assistant.research.report.back')}
+            </button>
+          {:else}
           <h2>
             <!-- Same drawn ✦ as the Ask button; as text it looked different from the other entry points -->
             <svg class="header-sparkle" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
@@ -2613,6 +2629,7 @@
             </svg>
             <span class="header-title-text">{$_('assistant.title')}{#if testingVersion} (V{testingVersion}){/if}</span>
           </h2>
+          {/if}
         </div>
         <div class="header-actions">
           <!-- Logged out, history is locked. aria-disabled (not disabled) keeps it
@@ -2907,6 +2924,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        inert={!!openReport}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -2982,7 +3000,7 @@
         {#each visibleMessages.map(research.asShown) as item (item.messageId)}
           {#if item.role === 'research'}
             {#if research.enabled}
-              <ResearchRun {item} {research} onSendOrdinary={() => tick().then(() => handleSend())} />
+              <ResearchRun {item} {research} onSend={() => tick().then(() => handleSend())} />
             {/if}
           {:else if item.role === 'stopped'}
             {#if item.appetizerData || item.showNotice}
@@ -3096,7 +3114,7 @@
           <p class="login-prompt-text">{$_('assistant.anon.limit_reached')}</p>
         </div>
       {:else}
-        <footer class="lc-chatbot-input" class:with-research={research.enabled}>
+        <footer class="lc-chatbot-input" class:with-research={research.enabled} inert={!!openReport}>
           <textarea
             bind:this={inputRef}
             bind:value={inputText}
@@ -3116,14 +3134,14 @@
             <div class="composer-box" role="presentation"
               onmousedown={(e) => e.preventDefault()} onclick={() => inputRef?.focus()}></div>
           {/if}
-          {#if research.enabled && !limitReached && (researchComposer === 'open' || researchComposer === 'answer')}
-            <ResearchChip on={research.modeOn()} unavailable={!research.available}
-              fixed={researchComposer === 'answer'} onToggle={research.setMode} />
+          {#if research.enabled && !limitReached}
+            <ResearchChip on={research.modeOn() || researchComposer === 'busy'} unavailable={!research.available && researchComposer === 'open'}
+              fixed={researchComposer !== 'open'} onToggle={research.setMode} />
           {/if}
           {#if isCurrentSessionFinalizing || research.canStop}
             {@const stopLabel = research.canStop ? 'assistant.research.stop' : 'assistant.stop.aria'}
             <Tooltip text={isFullscreen ? '' : $_(research.canStop ? stopLabel : 'assistant.stop.tooltip')}>
-              <button type="button" class="stop-btn" onclick={() => research.canStop ? research.stop() : handleStop()}
+              <button type="button" class="stop-btn" class:primary={research.canStop} onclick={() => research.canStop ? research.stop() : handleStop()}
                 disabled={research.canStop ? research.stopping : isCurrentSessionStopping} aria-label={$_(stopLabel)}>
                 <img src={stopIcon} alt="" width="18" height="18" />
               </button>
@@ -3142,6 +3160,13 @@
           </button>
           {/if}
         </footer>
+      {/if}
+      {#if openReport}
+        {#key openReport.run.id}
+          <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
+            base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
+            at={research.place(openReport.run.id)} onScroll={(top) => research.setPlace(openReport?.run.id, top)} onClose={closeReport} />
+        {/key}
       {/if}
       {/if}
       </section>
@@ -3829,6 +3854,7 @@
 
   .lc-chatbot-canvas {
     display: flex;
+    position: relative; /* the open research report covers it */
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
@@ -4345,6 +4371,24 @@
     font-style: normal;
     font-weight: 600;
   }
+
+  .report-back {
+    display: inline-flex; align-items: center; gap: var(--spacing-small); min-height: 28px; margin-block: -5px; padding: 0;
+    background: none; border: 0; cursor: pointer; color: var(--module-primary);
+    font-family: var(--lc-font); font-size: var(--lc-font-size-lg); font-weight: 600; white-space: nowrap;
+  }
+  .report-back:focus-visible { outline: 2px solid var(--lc-primary); outline-offset: 2px; border-radius: var(--radius-xsmall); }
+  .interface-hebrew .report-back :global(svg) { transform: scaleX(-1); }
+
+  /* Research cards and the open report */
+  :global(.research-text a), :global(.research-run a) { color: var(--text-link); text-underline-offset: 2px; }
+  :global(.research-text .research-meta) { color: var(--text-secondary); font-size: var(--lc-font-size-sm); }
+  :global(.research-info) {
+    display: flex; gap: var(--spacing-small); align-items: flex-start;
+    padding: var(--spacing-medium); border-radius: var(--radius-small);
+    background: var(--feedback-info-background); color: var(--feedback-info-text);
+  }
+  :global(.research-info svg) { margin-block-start: 3px; }
 
   .header-title-text {
     min-width: 0;
@@ -5686,6 +5730,10 @@
   .stop-btn:active:not(:disabled) { background: var(--lc-bg-hover); transform: scale(0.95); }
   .stop-btn:focus-visible { outline: 2px solid var(--lc-primary); outline-offset: 2px; }
   .stop-btn:disabled { cursor: default; }
+  .stop-btn.primary { background: var(--action-primary); border-color: var(--action-primary); }
+  .stop-btn.primary img { filter: brightness(0) invert(1); }
+  .stop-btn.primary:disabled { opacity: 0.6; }
+  @media (hover: hover) { .stop-btn.primary:hover:not(:disabled) { background: var(--action-primary-hover); } }
   .message.assistant.stopped-message { align-self: stretch; }
   .stop-notice { color: var(--lc-text-secondary); font-family: var(--lc-font); font-size: var(--lc-font-size-sm); line-height: 20px; margin: var(--global-dimension-200) 0 0; }
   .stop-error { color: var(--lc-text-secondary); margin: 4px var(--global-dimension-200); font-size: var(--lc-font-size-sm); }

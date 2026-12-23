@@ -75,6 +75,7 @@ class Passage:
     versions: list[Version]
     total_segments: int  # 0 when a passage is cut and its length is not known
     cut: bool = False
+    category: str = ""  # the book's primary category; "" when not known
 
 
 @dataclass(frozen=True)

@@ -78,7 +78,7 @@ def scripted(script=SCRIPT) -> Worker:
 
 
 @pytest.mark.parametrize("language", ["en", "he"])
-def test_a_whole_run(fake, language):
+def test_a_whole_run(fake, language, category_lookups):
     run = queued(language=language)
 
     assert scripted().run_once()
@@ -106,6 +106,25 @@ def test_a_whole_run(fake, language):
     assert TOKEN not in str(done.report) + str([e.args for e in done.events.all()])
     stored = str(list(run.sources.values()))
     assert TOKEN not in stored and fake.url not in stored
+    # The service names no category: it is asked of the run's Sefaria, once for the book.
+    assert done.events.get(type="read").args["category"] == source["category"] == "Talmud"
+    assert run.sources.first().category == "Talmud"
+    assert len(category_lookups.requests) == 1
+
+
+def test_a_category_that_cannot_be_looked_up_does_not_fail_the_read(category_lookups):
+    async def fail():
+        raise RuntimeError("down")
+
+    category_lookups.answer = fail
+    run = queued()
+
+    scripted().run_once()
+
+    done = reload(run)
+    assert (done.status, done.tool_calls, done.sources_read) == (S.DONE, 5, 1)
+    assert done.events.get(type="read").args["category"] == ""
+    assert done.report["sources"][0]["category"] == ""
 
 
 def test_without_the_service_research_is_unavailable_and_the_run_waits(fake, caplog, monkeypatch):

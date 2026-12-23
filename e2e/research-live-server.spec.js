@@ -124,14 +124,16 @@ test('ask, plan, start, steps, report, reload and history', async ({ page }) => 
 
   await expect(assistant.heading('running.title')).toBeVisible();
   await expect(assistant.research).toContainText('Reading Berakhot 2a');
-  await expect(assistant.research).toContainText('1 source read');
+  await expect(assistant.research.getByRole('link', { name: 'Berakhot 2a' }).first()).toBeVisible();
 
-  await expect(assistant.report).toBeVisible({ timeout: 20_000 });
+  await expect(assistant.openReportButton).toBeVisible({ timeout: 20_000 });
+  await assistant.readReport();
   await expect(assistant.report).toContainText('The time for the evening Shema');
   await expect(assistant.report).toContainText('מאימתי קורין את שמע בערבין');
 
   await page.reload();
   await assistant.open();
+  await assistant.readReport();
   await expect(assistant.report).toContainText('The time for the evening Shema');
 
   // A browser that kept nothing: the conversation comes from the server
@@ -143,6 +145,7 @@ test('ask, plan, start, steps, report, reload and history', async ({ page }) => 
   const row = assistant.historyConversations.filter({ hasText: QUESTION });
   await expect(row).toContainText(t('assistant.research.history.ready'));
   await row.click();
+  await assistant.readReport();
   await expect(assistant.report).toContainText('The time for the evening Shema');
 });
 

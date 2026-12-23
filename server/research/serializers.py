@@ -9,6 +9,7 @@ from .models import ResearchRun
 MAX_QUESTION_CHARS = 4000
 MAX_PLAN_LINES = 5
 MAX_PLAN_LINE_CHARS = 200
+MAX_RUN_TITLE_CHARS = 80
 
 
 class CreateRunSerializer(serializers.Serializer):
@@ -58,6 +59,7 @@ def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
         "messageId": run.message_id,
         "status": run.status,
         "question": run.question,
+        "title": run.title,
         "clarification": run.clarification or None,
         "plan": run.plan,
         "minutes": limits.minutes_range(run.limit_seconds),

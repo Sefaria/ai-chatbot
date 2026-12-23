@@ -1,5 +1,5 @@
 import pytest
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 
 from research.models import ResearchEvent, ResearchSource
 from research.tests.helpers import make_run
@@ -31,3 +31,22 @@ def test_source_is_unique_per_run_ref_and_version():
 
     with pytest.raises(IntegrityError), transaction.atomic():
         ResearchSource.objects.create(version_title="A", **values)
+
+
+@pytest.mark.django_db
+def test_code_from_before_a_column_was_added_can_still_insert():
+    """Such code leaves the column out of its insert, so the database must hold a default."""
+    if connection.vendor != "postgresql":
+        pytest.skip("Postgres only")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT table_name, column_default FROM information_schema.columns WHERE "
+            "(table_name, column_name) IN (('research_researchrun', 'title'), "
+            "('research_researchsource', 'category')) ORDER BY table_name"
+        )
+        defaults = cursor.fetchall()
+
+    assert [(table, default.split("::")[0]) for table, default in defaults] == [
+        ("research_researchrun", "''"),
+        ("research_researchsource", "''"),
+    ]

@@ -65,6 +65,7 @@ def test_happy_path_from_question_to_saved_report():
     planned = reload(run)
     assert (planned.status, planned.plan, planned.lease_owner) == (S.PLAN_READY, PLAN, "")
     assert planned.cost_usd > 0
+    assert planned.title == ""  # the planner sent none
 
     states.move(run.id, S.QUEUED)
     assert w.run_once()
@@ -75,6 +76,9 @@ def test_happy_path_from_question_to_saved_report():
     assert done.report["partial"] is False
     assert done.report["findings"][1]["items"][0]["kind"] == "quote"
     assert events(run) == ["search", "read", "check", "write"]
+    assert done.events.get(type="read").args["category"] == "Talmud"
+    assert {s.category for s in done.sources.all()} == {"Talmud"}
+    assert {s["category"] for s in done.report["sources"]} == {"Talmud"}
     message = answer_message(run)
     assert (message.role, message.message_kind, message.status) == (
         "assistant",
@@ -111,6 +115,15 @@ def test_clarifying_question_then_a_plan_and_never_a_second_question():
 
     assert (reload(run).status, reload(run).plan) == (S.PLAN_READY, PLAN)
     assert "Their answer: Yes" in w.loop.prompts[-1][1]
+
+
+def test_the_planners_title_is_stored_with_the_plan():
+    run = new_run()
+    titled = {"tool": "submit_plan", "input": {**PLANNED["input"], "title": "Evening Shema"}}
+
+    worker(plan=[titled]).run_once()
+
+    assert (reload(run).status, reload(run).title) == (S.PLAN_READY, "Evening Shema")
 
 
 def test_a_skipped_question_still_ends_in_a_plan():

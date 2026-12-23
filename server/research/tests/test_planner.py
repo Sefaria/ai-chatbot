@@ -7,7 +7,7 @@ from asgiref.sync import async_to_sync
 
 from research.budget import Budget
 from research.loop.scripted import ScriptedLoop
-from research.planner import make_plan
+from research.planner import PROMPT, _schema, make_plan
 from research.tests.helpers import make_run
 
 pytestmark = pytest.mark.django_db
@@ -48,6 +48,8 @@ def test_a_plan_is_taken_although_a_question_is_filled_in_too(fields):
         ({"language": "en", "plan": LINES[:2], "question": ECHO}, "has 2 lines"),
         ({"language": "en", "question": "x" * 401}, "question is 401 characters"),
         ({"language": "en", "question": 4}, "question is not text"),
+        ({"language": "en", "plan": LINES, "title": "x" * 81}, "title is 81 characters"),
+        ({"language": "en", "plan": LINES, "title": 4}, "title is not text"),
     ],
 )
 def test_a_refusal_names_the_problem(data, said):
@@ -56,6 +58,31 @@ def test_a_refusal_names_the_problem(data, said):
     assert result is None
     assert replies[0].is_error
     assert said in replies[0].text
+
+
+@pytest.mark.parametrize(
+    "extra,title",
+    [
+        ({"title": "The time for the  evening Shema."}, "The time for the evening Shema"),
+        ({"title": "זמן קריאת שמע של ערבית?"}, "זמן קריאת שמע של ערבית"),
+        ({"title": "x" * 80}, "x" * 80),
+        ({}, ""),
+        ({"title": " "}, ""),
+    ],
+)
+def test_the_title_is_taken_and_a_plan_without_one_is_too(extra, title):
+    result, replies = plan({"language": "en", "plan": LINES, **extra})
+
+    assert (result.lines, result.title) == (LINES, title)
+    assert not replies[0].is_error
+
+
+def test_the_plan_tool_asks_for_a_title_and_short_lines():
+    properties = _schema(may_ask=False)["properties"]
+
+    assert "Send with a plan" in properties["title"]["description"]
+    assert "60 characters" in properties["plan"]["description"]
+    assert "60 characters" in PROMPT.read_text(encoding="utf-8")
 
 
 def test_a_second_question_is_refused_as_such():

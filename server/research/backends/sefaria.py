@@ -8,6 +8,7 @@ import httpx
 from chat.V2.agent.catalog_service import CatalogService
 from chat.V2.agent.sefaria_client import SefariaClient
 
+from ..category import category_name
 from ..quotes import plain_text
 from .base import (
     MAX_ENTRIES,
@@ -62,6 +63,8 @@ def _segments(ref: str, text, depth: int | None, spanning: list[str] | None = No
 
 
 class SefariaBackend:
+    gives_category = True  # a read's own answer names it
+
     def __init__(self, base_url: str = "", client: SefariaClient | None = None):
         """`base_url` is the run's Sefaria: a worker has no request to take it from."""
         self.client = client or SefariaClient(base_url=base_url or None)
@@ -147,7 +150,14 @@ class SefariaBackend:
 
         total = max(len(v.segments) for v in versions)
         versions, kept = limit_passage(versions, MAX_PASSAGE_CHARS)
-        return Passage(name, data.get("heRef", ""), versions, total, cut=kept < total)
+        return Passage(
+            name,
+            data.get("heRef", ""),
+            versions,
+            total,
+            cut=kept < total,
+            category=category_name(data.get("primary_category")),
+        )
 
     async def links(self, ref: str) -> list[Link]:
         data = await self._get("api/links", ref, {"with_text": "0"})

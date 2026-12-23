@@ -315,6 +315,9 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   reports leave the version out, and a translation found in it is labelled as from the library.
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
   passage opened) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
+- The planner also names the run (`title`, "" if it gave none). Each source carries its book's
+  Sefaria primary category (`category`): the `sefaria` backend's read gives it, otherwise
+  `category.py` asks once per book beside the read, for at most 2 s, and "" stands for unknown.
 - History carries `researchRunId` on a run's messages and `researchStatus` on list rows. Deleting
   a conversation deletes its research; the emptied run row stays for the daily limits.
   `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report

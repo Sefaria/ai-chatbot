@@ -24,6 +24,9 @@ export function createResearch(host) {
   let runs = $state({});
   let pending = $state({});
   let announcement = $state('');
+  // The run whose report is open over the chat, and where each report was left
+  let reading = $state(null);
+  const places = new Map();
   let requested = '';
   let followed = null;
   let user;
@@ -68,6 +71,8 @@ export function createResearch(host) {
     runs = {};
     pending = {};
     announcement = '';
+    reading = null;
+    places.clear();
     requested = '';
     followed = null;
     looked.clear();
@@ -134,6 +139,7 @@ export function createResearch(host) {
         stopPolling();
         followed = sessionId;
         announcement = '';
+        reading = null;
       }
       const shown = withResearchRuns(messages);
       if (shown !== messages) {
@@ -298,6 +304,16 @@ export function createResearch(host) {
       return true;
     },
 
+    /** The entry whose report is open, or null. */
+    get reading() {
+      const entry = runs[reading];
+      return entry?.run?.report && !entry.gone ? entry : null;
+    },
+    read: (runId) => { reading = runId; },
+    closeReport() { reading = null; },
+    place: (runId) => places.get(runId) ?? 0,
+    setPlace: (runId, top) => places.set(runId, top),
+
     skip: (runId) => answer(runId, { skip: true }),
     start: (runId, plan) => act(runId, () => api().start(runId, plan)),
 
@@ -330,10 +346,10 @@ export function createResearch(host) {
       host.setDraft(run.sessionId, run.question);
     },
 
-    /** Take a refused question out of the conversation, to ask it as ordinary chat. */
-    withdraw(item) {
+    /** Take a refused question out of the conversation, to ask it as ordinary chat or `again`. */
+    withdraw(item, again = false) {
       const question = host.messages().find((m) => m.messageId === item.questionId)?.content;
-      setMode(false);
+      setMode(again);
       host.update(host.sessionId(), dropRefused);
       if (question) host.setDraft(host.sessionId(), question);
     },

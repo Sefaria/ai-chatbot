@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
-  parsePlan, clock, refLink, withResearchRuns, historyStatusKey
+  parsePlan, clock, refLink, groupSources, readSoFar, withResearchRuns, historyStatusKey
 } from '../src/lib/research.js';
 
 const contract = (name) => JSON.parse(readFileSync(
@@ -192,4 +192,22 @@ test('the saved report is kept behind its block, to show when the run is gone', 
   const report = { messageId: 'a1', role: 'assistant', content: 'As text', researchRunId: 'r1' };
   const [block] = withResearchRuns([report]);
   assert.equal(block.saved, report);
+});
+
+test('sources are grouped by category in the library\'s order, each name once', () => {
+  const at = (ref, category, he = '') => ({ ref, he, category });
+  const sources = [
+    at('Rashi on Berakhot 2a:1', 'Commentary'), at('Ketubot 105a:7', 'Talmud', 'כתובות ק״ה א'),
+    at('Ketubot 105a:11', 'Talmud', 'כתובות ק״ה א'), at('Pirkei Avot 4:5', 'Mishnah'), at('Somewhere 1'), at('Else 2', 'New')
+  ];
+  const shape = (lang) => groupSources(sources, lang).map(({ category, items }) => [category.key, items.length]);
+  assert.deepEqual(shape('en'), [['mishnah', 1], ['talmud', 2], ['commentary', 1], ['other', 2]]);
+  assert.deepEqual(shape('he'), [['mishnah', 1], ['talmud', 1], ['commentary', 1], ['other', 2]]);
+});
+
+test('what a run has read links to the Sefaria the widget is on', () => {
+  const [source, ...rest] = readSoFar(contract('running'), 'https://www.sefaria.org.il');
+  assert.deepEqual(rest, []);
+  assert.deepEqual([source.ref, source.category, source.href],
+    ['Mishnah Berakhot 1:1', 'Mishnah', 'https://www.sefaria.org.il/Mishnah_Berakhot.1.1']);
 });

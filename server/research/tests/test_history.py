@@ -128,7 +128,7 @@ def test_with_the_flag_off_history_is_as_it_was(fast):
 
 def assert_nothing_left(run):
     run = reload(run)
-    assert (run.question, run.clarification, run.answer) == ("", "", "")
+    assert (run.question, run.clarification, run.answer, run.title) == ("", "", "", "")
     assert (run.plan, run.notes, run.report, run.report_message_id) == ([], [], None, "")
     assert not ResearchEvent.objects.filter(run=run).exists()
     assert not ResearchSource.objects.filter(run=run).exists()
@@ -136,7 +136,7 @@ def assert_nothing_left(run):
 
 
 def test_deleting_a_conversation_deletes_its_research(fast):
-    run = researched(clarification="Later codes?", answer="No")
+    run = researched(clarification="Later codes?", answer="No", title="Evening Shema")
     assert ResearchSource.objects.filter(run=run).exists()
     fast.DEEP_RESEARCH_MODE = "off"  # what was kept while it was on is deleted all the same
 

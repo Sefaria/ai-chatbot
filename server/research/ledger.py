@@ -28,6 +28,7 @@ class Opened:
     ref: str
     he_ref: str
     versions: list[OpenedVersion]
+    category: str = ""
 
 
 def ref_key(ref: str) -> str:
@@ -55,6 +56,8 @@ class Ledger:
                     "he_ref": passage.he_ref,
                     "text": version.text,
                     "segments": [[s.ref, s.text] for s in version.segments],
+                    # A later read that did not learn it keeps the one already stored.
+                    **({"category": passage.category} if passage.category else {}),
                 },
             )
         self._sources = None
@@ -81,7 +84,8 @@ class Ledger:
         passages = [s for s in self.sources() if key in (ref_key(s.ref), ref_key(s.he_ref))]
         if passages:
             versions = [OpenedVersion(s.version_title, s.language, s.text) for s in passages]
-            return Opened(passages[0].ref, passages[0].he_ref, versions)
+            category = next((s.category for s in passages if s.category), "")
+            return Opened(passages[0].ref, passages[0].he_ref, versions, category)
 
         span = re.fullmatch(r"(.*[ :.])(\d+)[-–](\d+)", ref.strip())
         if span:
@@ -98,12 +102,13 @@ class Ledger:
                     version = (source.version_title, source.language)
                     matches.setdefault(version, (source, {}))[1][segment_key] = (segment_ref, text)
 
-        versions, name, he_ref = [], "", ""
+        versions, name, he_ref, category = [], "", "", ""
         for (title, language), (source, segments) in matches.items():
             if len(segments) != len(set(keys)):
                 continue
             versions.append(OpenedVersion(title, language, "\n".join(segments[k][1] for k in keys)))
             name, he_ref = segments[keys[0]][0], source.he_ref
+            category = category or source.category
             if span:
                 name = f"{name}-{span[3]}"
-        return Opened(name, he_ref, versions) if versions else None
+        return Opened(name, he_ref, versions, category) if versions else None

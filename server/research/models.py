@@ -48,6 +48,8 @@ class ResearchRun(models.Model):
     clarification = models.TextField(blank=True, default="")
     answer = models.TextField(blank=True, default="")
     plan = models.JSONField(default=list)
+    # A short name for the research, from the planner; "" when it gave none
+    title = models.CharField(max_length=100, blank=True, default="")
     language = models.CharField(max_length=2)
     locale = models.CharField(max_length=10, blank=True, default="")
     # The Sefaria the person asked from; the worker has no request to read it from.
@@ -127,6 +129,8 @@ class ResearchSource(models.Model):
     ref = models.CharField(max_length=500)
     he_ref = models.CharField(max_length=500, blank=True, default="")
     version_title = models.CharField(max_length=500)
+    # The book's primary category on Sefaria ("Talmud"); "" when it is not known
+    category = models.CharField(max_length=50, blank=True, default="")
     language = models.CharField(max_length=20)
     text = models.TextField()
     # [[segment ref, text], ...], so that a cited segment can be checked on its own.

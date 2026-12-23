@@ -86,6 +86,7 @@ class Source:
     url: str
     version: str
     language: str
+    category: str = ""
 
 
 @dataclass
@@ -445,6 +446,7 @@ def _source(ledger: Ledger, opened: Opened, version: int = 0) -> Source:
         ref_url(ledger.base_url, opened.ref),
         opened.versions[version].version_title,
         opened.versions[version].language,
+        opened.category,
     )
 
 

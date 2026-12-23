@@ -427,8 +427,9 @@ export class AssistantPage {
     return this.research.locator('[data-research-heading]').first();
   }
 
+  /** What the run's card says it is doing: in its heading, or in the line under it. */
   heading(key) {
-    return this.research.getByRole('heading', { name: t(`assistant.research.${key}`), exact: true });
+    return this.research.getByText(t(`assistant.research.${key}`), { exact: true }).first();
   }
 
   /** A button or link-like action of the research block or the composer, by its copy. */
@@ -446,7 +447,31 @@ export class AssistantPage {
   }
 
   get researchSteps() {
-    return this.research.getByRole('list').first().getByRole('listitem');
+    return this.research.locator('.progress-trail-list').last().getByRole('listitem');
+  }
+
+  /** The one step under way, and a button to all of them. */
+  async showSteps() {
+    await this.research.getByRole('button', { name: /^All steps/ }).click();
+  }
+
+  get openReportButton() {
+    return this.researchButton('report.open');
+  }
+
+  /** Open the finished report over the chat. */
+  async readReport() {
+    await this.openReportButton.click();
+  }
+
+  get reportBack() {
+    return this.researchButton('report.back');
+  }
+
+  /** A button of the row that jumps between the report's sections. */
+  reportSection(key) {
+    return this.host.getByRole('navigation', { name: t('assistant.research.report.nav') })
+      .getByRole('button', { name: t(`assistant.research.${key}`), exact: true });
   }
 
   get planEditor() {

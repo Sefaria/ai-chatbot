@@ -20,11 +20,12 @@ from chat.V2.pricing import compute_cost, init_cost_accumulator, reset_cost_accu
 from .budget import Budget, UnknownModel
 from .loop.base import Limits, ModelLoop, ShouldStop, Tool, ToolReply
 from .models import ResearchRun
-from .serializers import MAX_PLAN_LINE_CHARS, MAX_PLAN_LINES
+from .serializers import MAX_PLAN_LINE_CHARS, MAX_PLAN_LINES, MAX_RUN_TITLE_CHARS
 
 PROMPT = Path(__file__).parent / "prompts" / "plan.md"
 MIN_PLAN_LINES = 3
 MAX_TURNS = 3  # one call, and room to correct a malformed one
+_TITLE_END = " .,;:!?־-–—…"
 
 # The gate logs the reason it blocked, which can restate what was asked.
 _silent = logging.getLogger("chat.research.guardrail")
@@ -65,6 +66,7 @@ class Plan:
     question: str = ""  # a clarifying question, or else
     lines: list[str] = field(default_factory=list)
     language: str = ""
+    title: str = ""
 
 
 def _schema(may_ask: bool) -> dict:
@@ -74,10 +76,17 @@ def _schema(may_ask: bool) -> dict:
             "enum": ["he", "en"],
             "description": "The language of the person's question.",
         },
+        "title": {
+            "type": "string",
+            "maxLength": MAX_RUN_TITLE_CHARS,
+            "description": "Send with a plan: a name for the research in the question's "
+            "language, at most 60 characters, with no punctuation at the end.",
+        },
         "plan": {
             "type": "array",
             "items": {"type": "string", "maxLength": MAX_PLAN_LINE_CHARS},
-            "description": "One thing to look for in each line, in the question's language.",
+            "description": "Each line names one thing to look for, in about 60 characters "
+            "or less, in the question's language.",
             "minItems": MIN_PLAN_LINES,
             "maxItems": MAX_PLAN_LINES,
         },
@@ -104,7 +113,13 @@ def _parse(data: dict, may_ask: bool) -> Plan | str:
     if lines:
         if problem := _plan_problem(lines):
             return problem
-        return Plan(lines=[x.strip() for x in lines], language=language)
+        title = data.get("title") or ""
+        if not isinstance(title, str):
+            return "The title is not text."
+        title = " ".join(title.split()).rstrip(_TITLE_END)
+        if len(title) > MAX_RUN_TITLE_CHARS:
+            return f"The title is {len(title)} characters; the most is {MAX_RUN_TITLE_CHARS}."
+        return Plan(lines=[x.strip() for x in lines], language=language, title=title)
     if not question:
         return "You sent neither a plan nor a question."
     if not may_ask:

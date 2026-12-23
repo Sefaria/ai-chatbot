@@ -72,7 +72,6 @@
 </script>
 
 <div class="research-plan">
-  <h3 tabindex="-1" data-research-heading>{$_('assistant.research.plan.title')}</h3>
   {#if editing}
     <label class="research-meta" for={editId}>{$_('assistant.research.edit.label')}</label>
     <textarea id={editId} dir="auto" rows="6" bind:value={draft} onkeydown={onKeydown}
@@ -81,23 +80,23 @@
       <p id={errorId} class="research-error"><ResearchIcon name="info" />{$_(ERRORS[error])}</p>
     {/if}
   {:else}
-    <ol>
-      {#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}
+    <ol role="list" class="steps">
+      {#each run.plan as line, index (index)}<li dir="auto"><span class="number" aria-hidden="true">{index + 1}</span><span>{line}</span></li>{/each}
     </ol>
     <p class="research-meta">
-      {$_('assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}<br>
-      {$_('assistant.research.plan.left', { values: { left: run.runsLeft, total } })}
+      {$_('assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}
+      {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}
   {#if notice}
-    <p class="research-note"><ResearchIcon name="info" />{$_(notice, { values: { total } })}</p>
+    <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}
   <div class="research-actions">
     <button type="button" class="research-btn primary" aria-disabled={starting || undefined} onclick={start}>
       {$_(editing ? 'assistant.research.edit.start' : 'assistant.research.plan.start')}
     </button>
     {#if editing}
-      <button type="button" class="research-btn" onclick={discard}>{$_('assistant.research.edit.discard')}</button>
+      <button type="button" class="research-link" onclick={discard}>{$_('assistant.research.edit.discard')}</button>
     {:else}
       <button type="button" class="research-btn" bind:this={editButton} onclick={edit}>
         <ResearchIcon name="pencil" />{$_('assistant.research.plan.edit')}
@@ -108,18 +107,22 @@
 </div>
 
 <style>
-  .research-plan {
-    display: flex; flex-direction: column; gap: var(--spacing-small); padding: var(--spacing-medium);
-    background: var(--surface-page); border: var(--border-width-thin) solid var(--border-default);
-    border-radius: var(--radius-medium);
+  .research-plan { display: flex; flex-direction: column; gap: var(--spacing-large); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--spacing-medium); }
+  .steps li { display: flex; gap: var(--spacing-small); align-items: flex-start; }
+  .number {
+    flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-full);
+    background: var(--surface-highlighted); color: var(--action-primary); font-size: 12px; font-weight: 600; line-height: 1;
   }
-  ol { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: var(--spacing-2xsmall); }
+  label { margin-block-end: calc(-1 * var(--spacing-small)); }
   textarea {
     box-sizing: border-box; width: 100%; padding: 10px 14px; resize: vertical;
-    border: var(--border-width-thin) solid var(--border-default); border-radius: var(--lc-radius-sm);
+    border: var(--border-width-thin) solid var(--border-strong); border-radius: var(--lc-radius-sm);
     background: var(--surface-page); color: var(--text-primary);
-    font-family: var(--lc-font); font-size: var(--lc-font-size); line-height: 1.4;
+    font-family: var(--lc-font); font-size: var(--lc-font-size); line-height: 1.7;
   }
+  textarea:focus-visible { outline: var(--border-width-thin) solid var(--border-strong); outline-offset: 0; }
+  textarea[aria-invalid='true'] { border-color: var(--feedback-error-border); }
   :global(.mode-fullscreen) textarea { font-size: 16px; }
   .research-error { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--feedback-error-text); font-size: var(--lc-font-size-sm); }
 </style>

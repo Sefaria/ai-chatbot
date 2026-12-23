@@ -25,8 +25,9 @@ _CLAIM = {
 }
 _FINDING = {"heading": "The time", "items": [_CLAIM]}
 _PLAN = ["When the evening Shema is said", "How late it may be said", "Where they differ"]
+_TITLE = "The time for the evening Shema"
 SCRIPT = {
-    "plan": [{"tool": "submit_plan", "input": {"language": "en", "plan": _PLAN}}],
+    "plan": [{"tool": "submit_plan", "input": {"language": "en", "title": _TITLE, "plan": _PLAN}}],
     "research": [
         {"tool": "find", "input": {"query": "evening Shema"}},
         {"tool": "read", "input": {"ref": "Berakhot 2a"}},
@@ -35,7 +36,7 @@ SCRIPT = {
         {
             "tool": "submit_report",
             "input": {
-                "title": "The time for the evening Shema",
+                "title": _TITLE,
                 "short_answer": [_CLAIM],
                 "findings": [
                     {

@@ -30,7 +30,7 @@ PLAN = [
 ]
 EVENTS = [
     ("search", {"query": "evening Shema time"}),
-    ("read", {"ref": "Mishnah Berakhot 1:1", "he": "משנה ברכות א׳:א׳"}),
+    ("read", {"ref": "Mishnah Berakhot 1:1", "he": "משנה ברכות א׳:א׳", "category": "Mishnah"}),
     ("links", {"ref": "Mishnah Berakhot 1:1", "he": "משנה ברכות א׳:א׳"}),
     ("browse", {"title": "Berakhot", "he": "ברכות"}),
 ]
@@ -41,6 +41,7 @@ SOURCE = {
     "url": "https://www.sefaria.org/Mishnah_Berakhot.1.1",
     "version": "Torat Emet 357",
     "language": "he",
+    "category": "Mishnah",
 }
 
 
@@ -99,7 +100,7 @@ def ago(seconds):
     return NOW - timedelta(seconds=seconds)
 
 
-PLANNED = {"plan": PLAN}
+PLANNED = {"plan": PLAN, "title": "The time for the evening Shema"}
 STARTED = {**PLANNED, "started_at": ago(95), "sources_read": 1}
 ENDED = {**STARTED, "finished_at": ago(5)}
 # What a run in each status holds, and its events.

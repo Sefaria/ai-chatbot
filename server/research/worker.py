@@ -245,7 +245,14 @@ class Worker:
                 run.id, S.NEEDS_ANSWER, clarification=plan.question, language=plan.language, **free
             )
         else:
-            states.move(run.id, S.PLAN_READY, plan=plan.lines, language=plan.language, **free)
+            states.move(
+                run.id,
+                S.PLAN_READY,
+                plan=plan.lines,
+                title=plan.title,
+                language=plan.language,
+                **free,
+            )
 
     async def _research(self, run: ResearchRun) -> None:
         budget = Budget(run)

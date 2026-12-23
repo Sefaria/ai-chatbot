@@ -1,17 +1,19 @@
 <script>
   import { _, locale } from '../i18n/index.js';
-  import { clock, stepOf, viewOf } from '../lib/research.js';
+  import { clock, distinct, readSoFar, stepOf, viewOf } from '../lib/research.js';
   import Accordion from './Accordion.svelte';
   import ProgressTrail from './ProgressTrail.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
   import ResearchPlan from './ResearchPlan.svelte';
-  import ResearchReport from './ResearchReport.svelte';
+  import ResearchSources from './ResearchSources.svelte';
 
-  const LAST_STEPS = 4;
+  const SHOWN_SOURCES = 3;
   const QUEUED_SLOW_MS = 120_000;
 
   // One research in the conversation, in whatever state it is. `item` is its row in the chat.
-  let { item, research, onSendOrdinary } = $props();
+  // `onSend` sends what is in the text box.
+  let { item, research, onSend } = $props();
+  let id = $props.id();
 
   let entry = $derived(research.run(item.runId));
   let run = $derived(entry && !entry.gone ? entry.run : null);
@@ -20,7 +22,6 @@
 
   let allSteps = $state(false);
   let showPlan = $state(false);
-  let showFound = $state(false);
   let now = $state(Date.now());
 
   $effect(() => {
@@ -46,6 +47,9 @@
       : { id: event.seq, type: 'status', text, description: text, status }];
   }));
 
+  let read = $derived(run && kind !== 'report' ? readSoFar(run, research.sefariaBase) : []);
+  let share = $derived(run ? Math.min(100, (elapsed / (run.minutes[1] * 60)) * 100) : 0);
+  let title = $derived(run?.report?.title || run?.title);
   let dir = $derived($locale === 'he' ? 'rtl' : 'ltr');
 
   const REFUSED = {
@@ -55,12 +59,20 @@
   };
 </script>
 
-{#snippet note(text, values)}
-  <p class="research-note"><ResearchIcon name="info" />{$_(text, { values })}</p>
+{#snippet info(text, values)}
+  <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(text, { values })}</span></p>
 {/snippet}
 
-{#snippet heading(icon, key)}
-  <h3 tabindex="-1" data-research-heading><ResearchIcon name={icon} size={16} />{$_(key)}</h3>
+<!-- The card's heading is the research's title; `state` says in words what it is doing -->
+{#snippet heading(state, hidden = true)}
+  <h3 tabindex="-1" data-research-heading dir="auto" aria-describedby={hidden ? undefined : `${id}-state`}>
+    {#if title}{#if hidden}<span class="sr-only">{$_(state)}</span> {/if}{title}{:else}{$_(state)}{/if}
+  </h3>
+  {#if !hidden && title}<p id={`${id}-state`} class="research-state">{$_(state)}</p>{/if}
+{/snippet}
+
+{#snippet busy(key)}
+  <h3 class="research-busy" tabindex="-1" data-research-heading><ResearchIcon name="spinner" size={16} />{$_(key)}</h3>
 {/snippet}
 
 {#snippet again(primary)}
@@ -69,144 +81,180 @@
   </button>
 {/snippet}
 
-{#snippet found()}
-  <div class="research-actions">
-    {#if run.report}
-      <button type="button" class="research-btn primary" aria-expanded={showFound} onclick={() => (showFound = !showFound)}>
-        {$_('assistant.research.partial.show')}
-      </button>
-    {/if}
-    {@render again(!run.report)}
-  </div>
-  {#if run.report && showFound}
-    <div class="lc-response-package research-run"><ResearchReport report={run.report} banner={view.banner} limitMinutes={run.minutes[1]} base={research.sefariaBase} /></div>
+{#snippet open(key)}
+  <button type="button" class="research-btn primary" data-research-open={run.id} onclick={() => research.read(run.id)}>
+    <ResearchIcon name="report" size={16} />{$_(key)}
+  </button>
+{/snippet}
+
+{#snippet shelf()}
+  {#if read.length}
+    <div class="research-shelf"><ResearchSources sources={read} lang={$locale} cap={SHOWN_SOURCES} /></div>
   {/if}
 {/snippet}
 
+{#snippet plan()}
+  <Accordion title={$_('assistant.research.plan.show')} expanded={showPlan} onToggle={() => (showPlan = !showPlan)}>
+    <ol class="plan-lines">{#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}</ol>
+  </Accordion>
+{/snippet}
+
 {#if research.isPending(item.messageId)}
-  <div class="research-run" aria-live="off">{@render heading('spinner', 'assistant.research.planning.title')}</div>
+  <div class="research-run" aria-live="off">{@render busy('assistant.research.planning.title')}</div>
 {:else if item.error}
-  <div class="research-run">
+  <div class="research-run research-card">
     <h3 class="sr-only" tabindex="-1" data-research-heading>{$_('assistant.research.mode')}</h3>
-    {@render note(REFUSED[item.error] ?? 'assistant.research.unavailable', { total: research.total })}
+    <p>{$_(REFUSED[item.error] ?? 'assistant.research.unavailable', { values: { total: research.total } })}</p>
     <div class="research-actions">
-      <button type="button" class="research-btn" onclick={() => { research.withdraw(item); onSendOrdinary(); }}>
+      {#if item.error === 'busy'}
+        <button type="button" class="research-btn primary" onclick={() => { research.withdraw(item, true); onSend(); }}>
+          {$_('assistant.research.again')}
+        </button>
+      {/if}
+      <button type="button" class="research-btn" class:primary={item.error !== 'busy'} onclick={() => { research.withdraw(item); onSend(); }}>
         {$_('assistant.research.limit.ordinary')}
       </button>
     </div>
   </div>
+{:else if run && kind === 'planning'}
+  <div class="research-run" aria-live="off">{@render busy('assistant.research.planning.title')}</div>
 {:else if run && kind !== 'cancelled'}
   <!-- aria-live off: the list is a log, and steps must not be read out one by one -->
-  <div class="research-run" class:lc-response-package={kind === 'report'} aria-live="off">
-    {#if kind === 'planning'}
-      {@render heading('spinner', 'assistant.research.planning.title')}
-    {:else if kind === 'question'}
+  <div class="research-run research-card" class:lc-response-package={kind === 'report'} aria-live="off">
+    {#if kind === 'question'}
       <h3 class="research-meta" tabindex="-1" data-research-heading>{$_('assistant.research.clarify.label')}</h3>
       <p dir="auto">{run.clarification}</p>
-      {#if entry.error}{@render note(REFUSED[entry.error] ?? 'assistant.research.unavailable', { total: research.total })}{/if}
+      {#if entry.error}{@render info(REFUSED[entry.error] ?? 'assistant.research.unavailable', { total: research.total })}{/if}
       <div class="research-actions">
         <button type="button" class="research-link" onclick={() => research.skip(run.id)}>{$_('assistant.research.clarify.skip')}</button>
       </div>
     {:else if kind === 'plan'}
-      <ResearchPlan {run} total={research.total} onStart={(plan) => research.start(run.id, plan)}
+      {@render heading('assistant.research.plan.title')}
+      <ResearchPlan {run} total={research.total} onStart={(lines) => research.start(run.id, lines)}
         onCancel={() => research.stop(run.id)} />
     {:else if kind === 'queued'}
-      {@render heading('history', 'assistant.research.queued.title')}
+      {@render heading('assistant.research.queued.title', false)}
       {#if now - entry.queuedSince > QUEUED_SLOW_MS}<p class="research-meta">{$_('assistant.research.queued.slow')}</p>{/if}
-      {#if entry.offline}{@render note('assistant.research.offline')}{/if}
-      {@render note('assistant.research.leave')}
-    {:else if kind === 'running' || kind === 'stopping'}
-      {#if kind === 'running'}
-        {@render heading('spinner', 'assistant.research.running.title')}
-        <p class="research-meta">
-          {$_('assistant.research.running.sources', { values: { count: run.sourcesRead } })}<br>
-          <bdi aria-hidden="true">{$_('assistant.research.running.time', { values: { elapsed: clock(elapsed), max: run.minutes[1] } })}</bdi>
-        </p>
-      {:else}
-        {@render heading('stop', 'assistant.research.stopping.title')}
-        <p class="research-meta">{$_('assistant.research.stopping.body')}</p>
+      {#if entry.offline}{@render info('assistant.research.offline')}{/if}
+      <p class="research-meta">{$_('assistant.research.leave')}</p>
+    {:else if kind === 'running'}
+      {@render heading('assistant.research.running.title')}
+      <div class="research-time" aria-hidden="true">
+        <bdi>{clock(elapsed)}</bdi><span>{$_('assistant.research.running.limit', { values: { max: run.minutes[1] } })}</span>
+        <span class="bar"><span style:inline-size={`${share}%`}></span></span>
+      </div>
+      {#if entry.offline}
+        {@render info('assistant.research.offline')}
+      {:else if steps.length}
+        <div class="research-now"><ProgressTrail entries={steps.slice(-1)} {dir} icons /></div>
       {/if}
-      <ProgressTrail entries={steps.slice(-LAST_STEPS)} {dir} icons />
-      {#if kind === 'running'}
-        {#if steps.length > LAST_STEPS}
-          <Accordion title={$_('assistant.research.steps.all', { values: { count: steps.length } })}
-            expanded={allSteps} onToggle={() => (allSteps = !allSteps)}>
-            <ProgressTrail entries={steps} {dir} icons />
-          </Accordion>
-        {/if}
-        <Accordion title={$_('assistant.research.plan.show')} expanded={showPlan} onToggle={() => (showPlan = !showPlan)}>
-          <ol>{#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}</ol>
+      {#if !read.length}<p class="research-meta">{$_('assistant.research.running.first')}</p>{/if}
+      {@render shelf()}
+      {#if steps.length > 1}
+        <Accordion title={$_('assistant.research.steps.all', { values: { count: steps.length } })}
+          expanded={allSteps} onToggle={() => (allSteps = !allSteps)}>
+          <ProgressTrail entries={steps} {dir} icons />
         </Accordion>
-        {#if entry.offline}{@render note('assistant.research.offline')}{/if}
-        {@render note('assistant.research.leave')}
       {/if}
+      {@render plan()}
+      <p class="research-meta">{$_('assistant.research.leave')}</p>
+    {:else if kind === 'stopping'}
+      {@render heading('assistant.research.stopping.title', false)}
+      {@render shelf()}
     {:else if kind === 'stopped'}
-      {@render heading('stop', 'assistant.research.stopped.title')}
-      <p class="research-meta">
+      {@render heading('assistant.research.stopped.title', false)}
+      <p>
         {run.report
           ? $_('assistant.research.stopped.body', { values: { count: run.sourcesRead } })
           : $_('assistant.research.stopped.none')}
       </p>
-      {@render found()}
+      <div class="research-actions">
+        {#if run.report}{@render open('assistant.research.partial.show')}{/if}
+        {@render again(!run.report)}
+      </div>
     {:else if kind === 'failed'}
-      <div class="research-failed">{@render heading('info', 'assistant.research.failed.title')}</div>
-      <p class="research-meta">
+      <div class="research-failed">{@render heading('assistant.research.failed.title', false)}</div>
+      <p>
         {$_('assistant.research.failed.body')}
         <!-- The server counts a failed run only once it has read something -->
         {#if run.sourcesRead === 0}{$_('assistant.research.failed.notcounted')}{/if}
       </p>
-      {@render found()}
+      <div class="research-actions">
+        {#if run.report}{@render open('assistant.research.partial.show')}{/if}
+        {@render again(!run.report)}
+      </div>
     {:else if kind === 'expired'}
-      <h3 tabindex="-1" data-research-heading>{$_('assistant.research.plan.title')}</h3>
-      <ol>{#each run.plan as line, index (index)}<li dir="auto">{line}</li>{/each}</ol>
-      {@render note('assistant.research.plan.expired')}
+      {@render heading('assistant.research.plan.title')}
+      <p>{$_('assistant.research.plan.expired')}</p>
       <div class="research-actions">{@render again(true)}</div>
     {:else if kind === 'report' && run.report}
-      <ResearchReport report={run.report} banner={view.banner} limitMinutes={run.minutes[1]} base={research.sefariaBase}
-        date={entry.restored ? run.startedAt : null} />
+      <h3 tabindex="-1" data-research-heading dir="auto">{title}</h3>
+      {#if run.report.short_answer.length}
+        <p class="research-answer" dir="auto">{run.report.short_answer.map((part) => part.text).join(' ')}</p>
+      {/if}
+      <p class="research-meta">
+        {$_('assistant.research.report.card', { values: { count: distinct(run.report.sources, run.report.lang).length, min: run.report.stats.minutes } })}
+      </p>
+      {#if view.banner}{@render info(`assistant.research.partial.${view.banner}`, { max: run.minutes[1] })}{/if}
+      <div class="research-actions">
+        {@render open('assistant.research.report.open')}
+        {#if view.banner}{@render again(false)}{/if}
+      </div>
     {/if}
   </div>
 {/if}
 
 <style>
   .research-run {
-    align-self: stretch; display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-medium);
+    align-self: stretch; display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-large);
     min-width: 0; overflow-wrap: anywhere; color: var(--text-primary);
     font-family: var(--lc-font); font-size: var(--lc-font-size); line-height: 1.5;
   }
-  .research-run ol { margin: 0; padding-inline-start: 20px; }
-  .research-run :global(p) { margin: 0; }
-  .research-run :global(h3) {
-    display: flex; align-items: center; gap: var(--spacing-small); margin: 0;
-    font-size: var(--lc-font-size-lg); font-weight: 600;
+  .research-card {
+    padding: var(--spacing-large); background: var(--surface-page);
+    border: var(--border-width-thin) solid var(--border-default); border-radius: var(--radius-large);
   }
-  .research-run :global(h3.research-meta) { font-size: var(--lc-font-size-sm); font-weight: 400; }
-  .research-failed { color: var(--feedback-error-text); }
+  .research-run :global(p) { margin: 0; text-wrap: pretty; }
+  h3 { margin: 0; font-size: var(--lc-font-size-lg); line-height: 1.35; font-weight: 600; text-wrap: balance; outline: none; }
+  h3.research-meta { font-weight: 400; }
+  h3.research-busy { display: flex; align-items: center; gap: var(--spacing-small); font-size: var(--lc-font-size); font-weight: 400; }
+  .research-state { margin-block-start: calc(-1 * var(--spacing-small)); font-weight: 500; }
+  .research-failed { display: flex; flex-direction: column; gap: var(--spacing-large); }
+  .research-failed .research-state { color: var(--feedback-error-text); }
   .research-run :global(.research-meta) { color: var(--text-secondary); font-size: var(--lc-font-size-sm); }
-  .research-run :global(.research-note) {
-    display: flex; align-items: flex-start; gap: var(--spacing-small);
-    color: var(--text-secondary); font-size: var(--lc-font-size-sm);
+  .plan-lines { margin: 0; padding-inline-start: 20px; }
+  .research-time {
+    display: grid; grid-template-columns: auto auto; justify-content: space-between; row-gap: var(--spacing-xsmall);
+    color: var(--text-secondary); font-size: var(--lc-font-size-sm); font-variant-numeric: tabular-nums;
   }
-  .research-run :global(.research-note svg) { margin-top: 2px; }
-  .research-run :global(a) { color: var(--text-link); }
-  .research-run :global(a:hover) { color: var(--text-link-hover); }
+  .bar { grid-column: 1 / -1; block-size: 4px; border-radius: 2px; background: var(--surface-highlighted); overflow: hidden; }
+  .bar span { display: block; block-size: 100%; border-radius: 2px; background: var(--action-primary); transition: inline-size 1s linear; }
+  .research-now :global(.progress-trail-entry) { font-size: var(--lc-font-size); color: var(--text-primary); }
+  .research-now :global(.trail-ref-link) { font-size: inherit; font-weight: 400; }
+  .research-shelf { border-block-start: var(--border-width-thin) solid var(--border-default); padding-block-start: var(--spacing-large); }
+  .research-answer { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
   .research-run :global(.research-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-small); }
   .research-run :global(.research-btn) {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    min-height: var(--lc-send-size); padding: 8px 16px; border-radius: var(--lc-radius-sm); cursor: pointer;
-    background: var(--surface-page); color: var(--text-primary);
+    min-height: var(--lc-send-size); padding: 8px 18px; border-radius: var(--lc-radius-sm); cursor: pointer;
+    background: var(--surface-page); color: var(--action-primary);
     border: var(--border-width-thin) solid var(--lc-border-strong);
     font-family: var(--lc-font); font-size: var(--lc-font-size); font-weight: 600;
+    transition: background-color 0.15s ease;
   }
   .research-run :global(.research-btn.primary) { background: var(--action-primary); border-color: var(--action-primary); color: var(--text-inverse); }
-  .research-run :global(.research-btn.primary:hover:not(:disabled)) { background: var(--action-primary-hover); }
   .research-run :global(.research-btn[aria-disabled='true']) { opacity: 0.6; cursor: default; }
   .research-run :global(.research-link) {
-    min-height: var(--lc-send-size); padding: 0 4px; background: none; border: 0; cursor: pointer;
-    color: var(--text-link); text-decoration: underline; font-family: var(--lc-font); font-size: var(--lc-font-size);
+    min-height: var(--lc-send-size); padding: 0 var(--spacing-small); background: none; border: 0; cursor: pointer;
+    color: var(--text-secondary); font-family: var(--lc-font); font-size: var(--lc-font-size); text-decoration: underline;
   }
-  .research-run :global(button:focus-visible), .research-run :global([data-research-heading]:focus-visible) {
+  @media (hover: hover) {
+    .research-run :global(.research-btn:not(.primary):hover) { background: var(--surface-hover); }
+    .research-run :global(.research-btn.primary:hover) { background: var(--action-primary-hover); }
+  }
+  .research-run :global(button:focus-visible) {
     outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall);
   }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
 </style>

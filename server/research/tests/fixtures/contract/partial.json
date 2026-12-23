@@ -4,6 +4,7 @@
   "messageId": "msg_example",
   "status": "partial",
   "question": "How do the sources describe the evening Shema?",
+  "title": "The time for the evening Shema",
   "clarification": null,
   "plan": [
     "When the Mishnah says the evening Shema may be said",
@@ -32,7 +33,8 @@
       "type": "read",
       "args": {
         "he": "משנה ברכות א׳:א׳",
-        "ref": "Mishnah Berakhot 1:1"
+        "ref": "Mishnah Berakhot 1:1",
+        "category": "Mishnah"
       }
     },
     {
@@ -76,7 +78,8 @@
         "ref": "Mishnah Berakhot 1:1",
         "url": "https://www.sefaria.org/Mishnah_Berakhot.1.1",
         "version": "Torat Emet 357",
-        "language": "he"
+        "language": "he",
+        "category": "Mishnah"
       }
     ],
     "findings": [

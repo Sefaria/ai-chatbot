@@ -14,6 +14,7 @@ from django.db.models import Max
 
 from .backends.base import NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
+from .category import Categories
 from .ledger import Ledger
 from .loop.base import Limits, LoopResult, ModelLoop, ShouldStop, Tool, ToolReply
 from .models import ResearchEvent, ResearchRun
@@ -114,6 +115,7 @@ class ResearchAgent:
     ) -> None:
         self.run, self.backend, self.loop, self.budget = run, backend, loop, budget
         self.ledger = Ledger(run)
+        self.categories = Categories(run.sefaria_base_url)
         self.limit_hit: str | None = None  # the limit that refused a research call
         self._accepted: Report | None = None
         self._cleaned: Report | None = None  # a first submission that had problems
@@ -136,15 +138,18 @@ class ResearchAgent:
         system = PROMPT.read_text(encoding="utf-8")
         system = system.replace("{language}", language)
         system = system.replace("{max_tool_calls}", str(self.run.limit_tool_calls))
-        result = await self.loop.run(
-            system,
-            await sync_to_async(self._task)(),
-            self.tools(),
-            Limits(self.run.limit_tool_calls + EXTRA_TURNS, self.budget.remaining),
-            # Nothing the model writes after an accepted report is used.
-            lambda: self._accepted is not None or should_stop(),
-            self.budget.on_usage,
-        )
+        try:
+            result = await self.loop.run(
+                system,
+                await sync_to_async(self._task)(),
+                self.tools(),
+                Limits(self.run.limit_tool_calls + EXTRA_TURNS, self.budget.remaining),
+                # Nothing the model writes after an accepted report is used.
+                lambda: self._accepted is not None or should_stop(),
+                self.budget.on_usage,
+            )
+        finally:
+            await self.categories.close()
         await self.budget.reconcile(result.cost_usd)
         return result
 
@@ -280,9 +285,13 @@ class ResearchAgent:
         return render(listing)
 
     async def _read(self, ref: str) -> str:
-        passage = await self.backend.read(ref)
+        if getattr(self.backend, "gives_category", False):
+            passage = await self.backend.read(ref)
+        else:
+            passage = await self.categories.read(self.backend.read, ref)
         await sync_to_async(self.ledger.save)(passage)
-        await self._event("read", {"ref": passage.ref, "he": passage.he_ref})
+        args = {"ref": passage.ref, "he": passage.he_ref, "category": passage.category}
+        await self._event("read", args)
         return render(passage)
 
     async def _links(self, ref: str) -> str:

@@ -1,7 +1,15 @@
 """The source ledger: every opened passage in full, and where a cited ref is in it."""
 
-import pytest
+import asyncio
+import logging
+import time
+from dataclasses import replace
 
+import pytest
+from asgiref.sync import async_to_sync
+
+from research.backends.base import NotFound, Passage
+from research.category import Categories
 from research.ledger import Ledger
 from research.models import ResearchRun
 from research.tests.helpers import make_run
@@ -17,8 +25,6 @@ async def _read(*refs):
 
 @pytest.fixture
 def passages():
-    from asgiref.sync import async_to_sync
-
     return dict(
         zip(
             ("segment", "section", "spanning"),
@@ -84,6 +90,94 @@ def test_another_run_sees_nothing(passages):
 
     assert other.find("Berakhot 2a") is None
     assert other.count() == 0
+
+
+def test_the_category_is_kept_with_the_passage_and_every_segment_of_it(passages):
+    ledger = Ledger(make_run())
+    ledger.save(passages["section"])
+    ledger.save(replace(passages["section"], category=""))  # read again, and not learnt
+
+    for ref in ("Berakhot 2a", "Berakhot 2a:2", "Berakhot 2a:2-3"):
+        assert ledger.find(ref).category == "Talmud"
+
+
+def looked_up(*refs, fails=()):
+    """The category `Categories` gives each ref of a read that returns that ref."""
+
+    async def read(ref):
+        if ref in fails:
+            raise NotFound(ref)
+        return Passage(ref, "", [], 0)
+
+    async def all_of_them():
+        categories = Categories("https://www.sefaria.org.il")
+        found = []
+        for ref in refs:
+            try:
+                found.append((await categories.read(read, ref)).category)
+            except NotFound:
+                found.append(None)
+        await categories.close()
+        return found
+
+    return async_to_sync(all_of_them)()
+
+
+def test_one_lookup_for_each_book_on_the_sefaria_of_the_run(category_lookups):
+    refs = ["Berakhot 2a", "berakhot.3b.4", "Berakhot 4a:1-3", "Rashi on Berakhot 2a:1:1"]
+
+    assert looked_up(*refs) == ["Talmud"] * 4
+    assert category_lookups.requests == [
+        (
+            "https://www.sefaria.org.il",
+            "api/v3/texts/Berakhot%202a",
+            {"version": "primary"},
+        ),
+        (
+            "https://www.sefaria.org.il",
+            "api/v3/texts/Rashi%20on%20Berakhot%202a%3A1%3A1",
+            {"version": "primary"},
+        ),
+    ]
+
+
+def test_a_ref_that_could_not_be_read_does_not_settle_its_book(category_lookups):
+    assert looked_up("Berakhot 99a", "Berakhot 2a", fails=["Berakhot 99a"]) == [None, "Talmud"]
+
+
+@pytest.mark.parametrize("answer", ["slow", "failing", [], {}, {"primary_category": 7}, "long"])
+def test_a_lookup_that_is_slow_or_wrong_leaves_no_category(
+    category_lookups, monkeypatch, caplog, answer
+):
+    monkeypatch.setattr("research.category.LOOKUP_SECONDS", 0.05)
+
+    async def respond():
+        if answer == "slow":
+            await asyncio.sleep(30)
+        if answer == "failing":
+            raise RuntimeError("Berakhot 2a")
+        return {"primary_category": "x" * 51} if answer == "long" else answer
+
+    category_lookups.answer = respond
+    started = time.monotonic()
+
+    with caplog.at_level(logging.DEBUG):
+        assert looked_up("Berakhot 2a", "Berakhot 3a") == ["", ""]
+
+    assert time.monotonic() - started < 5
+    assert len(category_lookups.requests) == 2  # once for each read, and no retry
+    assert "Berakhot" not in caplog.text
+
+
+def test_a_failed_lookup_is_asked_again_by_the_next_passage_of_the_book(category_lookups):
+    answers = iter([{}, {"primary_category": "Talmud"}])
+
+    async def respond():
+        return next(answers)
+
+    category_lookups.answer = respond
+
+    assert looked_up("Berakhot 2a", "Berakhot 3a", "Berakhot 4a") == ["", "Talmud", "Talmud"]
 
 
 def test_links_use_the_sefaria_of_the_run():

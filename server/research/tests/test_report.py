@@ -99,6 +99,7 @@ def test_a_sound_report_is_kept_and_links_are_built_by_code(ledger):
         "url": "https://www.sefaria.org/Berakhot.2a",
         "version": "William Davidson Edition - Vocalized Aramaic",
         "language": "he",
+        "category": "Talmud",
     }
     assert [s["ref"] for s in report["sources"]] == [
         "Berakhot 2a",

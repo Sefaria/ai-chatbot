@@ -125,6 +125,54 @@ export function viewOf(run) {
   };
 }
 
+// Sefaria's main categories in the library's order, each with its design-system colour
+const CATEGORIES = [
+  ['Tanakh', 'tanakh', '--category-tanakh-teal'],
+  ['Targum', 'targum', '--category-essay-links-green'],
+  ['Mishnah', 'mishnah', '--category-mishnah-blue'],
+  ['Tosefta', 'tosefta', '--category-taanitic-green'],
+  ['Talmud', 'talmud', '--category-talmud-gold'],
+  ['Midrash', 'midrash', '--category-midrash-green'],
+  ['Halakhah', 'halakhah', '--category-halakhah-red'],
+  ['Responsa', 'responsa', '--category-responsa-red'],
+  ['Kabbalah', 'kabbalah', '--category-kabbalah-purple'],
+  ['Liturgy', 'liturgy', '--category-liturgy-rose'],
+  ['Jewish Thought', 'thought', '--category-philosophy-purple'],
+  ['Chasidut', 'chasidut', '--category-chasidut-green'],
+  ['Musar', 'musar', '--category-mussar-purple'],
+  ['Second Temple', 'second_temple', '--category-apocrypha-pink'],
+  ['Commentary', 'commentary', '--category-commentary-blue'],
+  ['Quoting Commentary', 'quoting', '--category-commentary-blue'],
+  ['Modern Commentary', 'modern', '--category-modern-works-blue'],
+  ['Reference', 'reference', '--category-reference-orange']
+].map(([name, key, token]) => ({ name, key, color: `var(${token})` }));
+const OTHER = { name: '', key: 'other', color: 'var(--text-muted)' };
+
+/** How a source's category is worded and coloured; a missing or unknown one is "other". */
+export const categoryOf = (name) => CATEGORIES.find((category) => category.name === name) ?? OTHER;
+
+/** A source's name in the reader's language. */
+export const labelOf = (source, lang) => (lang === 'he' && source.he) || source.ref;
+
+/** Each source once by the name it is shown under: a Hebrew name can cover several lines of a page. */
+export function distinct(sources, lang) {
+  const seen = new Set();
+  return sources.filter((source) => !seen.has(labelOf(source, lang)) && seen.add(labelOf(source, lang)));
+}
+
+/** Sources under their categories, in the library's order. */
+export function groupSources(sources, lang) {
+  const unique = distinct(sources, lang);
+  return [...CATEGORIES, OTHER]
+    .map((category) => ({ category, items: unique.filter((source) => categoryOf(source.category) === category) }))
+    .filter(({ items }) => items.length);
+}
+
+/** What a run has read so far, as sources. */
+export const readSoFar = (run, base = SEFARIA_URL) =>
+  run.events.filter(({ type, args }) => type === 'read' && args.ref)
+    .map(({ args }) => ({ ref: args.ref, he: args.he, category: args.category, href: `${base}/${urlRef(args.ref)}` }));
+
 const FAILED_STEPS = ['search', 'read', 'links', 'browse', 'check', 'write'];
 
 /** The i18n key and values that word one event, and the ref it names. Null for unknown events. */
