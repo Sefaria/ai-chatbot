@@ -36,7 +36,7 @@ AMBIGUITY_MARGIN = 0.02  # another place this close to the best one: no guessing
 MIN_SPELLING_LETTERS = 4  # שיר and שר are two words; לעסק and לעסוק are one
 MAX_ABBREVIATED_WORDS = 4  # ה"מ is הני מילי
 NEGATION_LOOKBACK = 3  # words before a near stretch that may not negate it
-# Enough of a bound on the work: the Sefaria backend caps a passage at 40,000 characters a read.
+# Enough of a bound on the work: a search backend caps a passage at 40,000 characters a read.
 MAX_STARTS = 200  # words that fit in more places than this are no one stretch, and cost seconds
 
 _GERESH = "'׳’"

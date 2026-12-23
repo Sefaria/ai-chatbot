@@ -9,12 +9,21 @@ from chat.V2.agent.catalog_service import CatalogService
 from chat.V2.agent.sefaria_client import SefariaClient
 
 from ..quotes import plain_text
-from .base import Entry, Hit, Link, Listing, NotFound, Passage, Resolved, Segment, Version
-
-# Of one read, over both versions. A longer passage is cut between segments, and says so.
-MAX_PASSAGE_CHARS = 40_000
-MAX_LINKS = 60
-MAX_ENTRIES = 100
+from .base import (
+    MAX_ENTRIES,
+    MAX_LINKS,
+    MAX_PASSAGE_CHARS,
+    Entry,
+    Hit,
+    Link,
+    Listing,
+    NotFound,
+    Passage,
+    Resolved,
+    Segment,
+    Version,
+    limit_passage,
+)
 
 _ADDRESS = re.compile(r" (\d+[ab]?(?::\d+)*)$")
 _RANGE = re.compile(r"^(.* \d+[ab]?(?::\d+)*):(\d+)-\d+$")
@@ -137,17 +146,7 @@ class SefariaBackend:
             raise NotFound(ref)
 
         total = max(len(v.segments) for v in versions)
-        kept, size = 0, 0
-        while kept < total:
-            size += sum(len(v.segments[kept].text) for v in versions if kept < len(v.segments))
-            if kept and size > MAX_PASSAGE_CHARS:
-                break
-            kept += 1
-        if kept < total:
-            versions = [
-                Version(v.version_title, v.language, v.direction, v.segments[:kept])
-                for v in versions
-            ]
+        versions, kept = limit_passage(versions, MAX_PASSAGE_CHARS)
         return Passage(name, data.get("heRef", ""), versions, total, cut=kept < total)
 
     async def links(self, ref: str) -> list[Link]:
@@ -167,4 +166,6 @@ class SefariaBackend:
 
 
 def _entry(node: dict) -> Entry:
-    return Entry(node["path"], node["title"], node.get("heTitle") or "")
+    path = node["path"]  # a list in the compiled index, a string in the catalog's answers
+    path = path if isinstance(path, str) else "/".join(path)
+    return Entry(path, node["title"], node.get("heTitle") or "")
