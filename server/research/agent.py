@@ -209,8 +209,9 @@ _REPORT = _object(
     title=_text("What the report is about, in its language."),
     short_answer={
         **_ITEMS,
-        "description": "The answer in brief: a few items, each saying one thing. "
-        + _ITEMS["description"],
+        "description": "What a reader needs who reads nothing else: the answer itself, the main "
+        "dispute and who leads each side, in about four or five sentences in all. Lesser voices, "
+        "proofs and history go in the findings, which lose nothing by it. " + _ITEMS["description"],
     },
     findings={
         "type": "array",

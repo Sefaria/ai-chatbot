@@ -116,10 +116,14 @@ back for what matters. Then write.
 
 ## Report
 
-- Do not set yourself a word, page or item target. Keep each point tight, but never shorten the
-  work by leaving points out: the reader uses it as the full record and will not re-read the
-  sources, so anything omitted is lost to them. Keep the short answer short and let the findings
-  run as long as the material needs.
+- Do not set yourself a word, page or item target for the findings. Keep each point tight, but
+  never shorten the work by leaving points out: the reader uses it as the full record and will not
+  re-read the sources, so anything omitted is lost to them. Let the findings run as long as the
+  material needs.
+- The short answer is what a reader needs who reads nothing else: the answer itself, the main
+  dispute and who leads each side, in about four or five sentences in all. Lesser voices, proofs
+  and history belong in the findings. Keeping the short answer brief never shortens the findings
+  or leaves anything out of them: what the short answer passes over is told there in full.
 - A finding is an argument, not a list of quotes. Say what the source claims, how it argues, and
   what that adds to the question, then quote the words that carry it. No finding is a quote alone.
 - Give the background a reader needs, from what you read: who wrote, in what kind of book,
@@ -136,8 +140,8 @@ back for what matters. Then write.
   Aramaic quote give a published translation when there is one, and your own only when it helps
   the reader. In an English report every Hebrew or Aramaic quote has a translation, copied from a
   published version when there is one, otherwise your own.
-- Each short answer item says one thing and cites the passage of every view or authority it
-  names; two views are two items.
+- Each short answer item cites the passages that say what it states, one for every view or
+  authority it names. The two sides of a dispute may stand together in one sentence.
 - Use kind "synthesis" for your own drawing together of sources, never for a source's claim.
 - Under disagreements, give each view, who holds it and where.
 - not_found lists what these searches did not turn up. It never says that something does not

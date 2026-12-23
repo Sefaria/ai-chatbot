@@ -20,7 +20,11 @@ def schemas():
     [
         "correct_report",
         "a Hebrew quote has no translation",
-        "Each short answer item says one thing",
+        "what a reader needs who reads nothing else",
+        "the main dispute and who leads each side, in about four or five sentences in all",
+        "Lesser voices, proofs and history belong in the findings",
+        "never shortens the findings or leaves anything out of them",
+        "Each short answer item cites the passages that say what it states",
         "whose text says it",
         "look at its links",
         "share a numbering",
@@ -54,6 +58,15 @@ def test_the_translation_field_says_when_to_leave_it_out():
     quote = schemas()["submit_report"]["properties"]["short_answer"]["items"]["oneOf"][1]
 
     assert "Empty for a Hebrew quote" in quote["properties"]["translation"]["description"]
+
+
+def test_the_short_answer_field_asks_for_the_answer_and_not_a_list_of_names():
+    said = schemas()["submit_report"]["properties"]["short_answer"]["description"]
+
+    assert "reads nothing else" in said
+    assert "about four or five sentences in all" in said
+    assert "findings" in said
+    assert "two views are two items" not in PROMPT_TEXT
 
 
 @pytest.mark.django_db
