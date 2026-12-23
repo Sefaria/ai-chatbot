@@ -186,3 +186,40 @@ test('with forced colours the chosen path still stands out', async ({ page, cont
   await expect(map.figure.locator('path.chosen').first()).toHaveCSS('stroke', await map.systemColor('Highlight'));
   await expect(map.figure.locator('path.faint').first()).toHaveCSS('stroke', await map.systemColor('CanvasText'));
 });
+
+/** The boxes of the whole drawing's place, the drawing itself, and its controls. */
+// Found by class, so that any language will do
+const boxes = (map) => map.root.locator('figure.drawn').evaluate((figure) => {
+  const [place, viewport, drawing, tools] = [figure, ...['.viewport', '.canvas > g > g', '.tools'].map((q) => figure.querySelector(q))]
+    .map((el) => el.getBoundingClientRect());
+  return { place, viewport, drawing, tools };
+});
+
+// In a narrow panel a column of controls took a fifth of the width: the drawing was 244px wide
+// in the 300px panel, and 260px on a 320px phone
+for (const lang of ['en', 'he']) {
+  for (const [name, width, height] of [['300px panel', 1280, 720], ['320px phone', 320, 568]]) {
+    test(`the controls stand under the drawing, which gets the full width: ${lang}, ${name}`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      const { map } = await opened(page, context, lang);
+      await expect.poll(async () => {
+        const { place, drawing } = await boxes(map);
+        return place.width - drawing.width;
+      }).toBeLessThanOrEqual(20); // 56px or more short, with the column
+      const { place, viewport, drawing, tools } = await boxes(map);
+      expect(viewport.width).toBe(place.width);
+      expect(tools.top).toBeGreaterThanOrEqual(viewport.bottom);
+      expect(tools.top).toBeGreaterThanOrEqual(drawing.bottom);
+      expect(await map.outside()).toEqual([]);
+    });
+  }
+}
+
+test('in a wide full screen the controls stay in a column beside the drawing', async ({ page, context }) => {
+  const { map } = await opened(page, context);
+  await map.button('full').click();
+  await expect(map.root).toHaveClass(/full/);
+  const { viewport, tools } = await boxes(map);
+  expect(tools.left).toBeGreaterThanOrEqual(viewport.right);
+  expect(tools.height).toBeGreaterThan(tools.width);
+});

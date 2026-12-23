@@ -92,7 +92,8 @@
     moved = true;
   }
 
-  /** Move as little as it takes for a node to be seen. */
+  /** Move as little as it takes for a node to be seen. The person didn't move it: a fitted
+   * drawing is fitted again when its place changes, as when the details close. */
   function reveal(node) {
     const by = (start, length, room) => {
       if (start < PAD) return PAD - start;
@@ -100,7 +101,10 @@
     };
     const dx = by(view.x + node.x * view.k, node.w * view.k, size.width);
     const dy = by(view.y + node.y * view.k, node.h * view.k, size.height);
-    if (dx || dy) pan(dx, dy);
+    if (!dx && !dy) return;
+    const kept = moved;
+    pan(dx, dy);
+    moved = kept;
   }
 
   $effect(() => {
@@ -110,11 +114,8 @@
       // While a node's details take part of the place, the picture keeps its size and moves
       // only as far as it takes to show the node
       const node = selected && drawing.nodes.find((item) => item.id === selected);
-      if (node) {
-        const kept = moved;
-        reveal(node);
-        moved = kept;
-      } else if (!moved) view = fitted();
+      if (node) reveal(node);
+      else if (!moved) view = fitted();
     });
   });
 
@@ -389,7 +390,7 @@
 
 <style>
   .drawn { position: relative; display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; margin: 0; container-type: size; }
-  /* The buttons stand beside the drawing and cover none of it; where the place is tall, under it */
+  /* The buttons stand beside the drawing and cover none of it; where the place is narrow or tall, under it */
   .stage { display: flex; flex: 1 1 0; min-height: 0; }
   .aslist {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0;
@@ -435,7 +436,8 @@
   }
   :global(.mode-fullscreen) .tools button { width: 44px; height: 44px; }
   .tools button:focus-visible { outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall); }
-  @container (max-aspect-ratio: 3/4) {
+  /* A column would take a fifth of a narrow panel's width, or of a phone's */
+  @container (max-width: 480px) or (max-aspect-ratio: 3/4) {
     .stage { flex-direction: column; }
     .tools { flex-direction: row; justify-content: flex-end; }
   }
