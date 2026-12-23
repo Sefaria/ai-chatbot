@@ -461,6 +461,16 @@ export class AssistantPage {
     return this.host.locator('footer');
   }
 
+  /** The bordered box around the text box and its buttons (only with deep research). */
+  get composerBox() {
+    return this.footer.locator('.composer-box');
+  }
+
+  /** The button in Send's place while something can be stopped. */
+  stopButton(key = 'assistant.research.stop') {
+    return this.footer.getByRole('button', { name: t(key), exact: true });
+  }
+
   /** Ask a question in research mode. */
   async askResearch(text) {
     await this.researchChip.click();

@@ -642,6 +642,7 @@
   $effect(() => {
     inputText;
     researchComposer; // a longer placeholder may need another line
+    research.enabled; // the composer box gives the text a different width
     const element = inputRef;
     let cancelled = false;
     tick().then(() => { if (!cancelled) sizePrompt(element); });
@@ -3109,6 +3110,12 @@
             rows="1"
             disabled={isCurrentSessionFinalizing || limitReached || researchComposer === 'plan' || researchComposer === 'busy'}
           ></textarea>
+          {#if research.enabled}
+            <!-- The one bordered box, drawn behind the text box and its buttons. A sibling, not a
+                 wrapper, so the text box is never remounted and nothing changes without research. -->
+            <div class="composer-box" role="presentation"
+              onmousedown={(e) => e.preventDefault()} onclick={() => inputRef?.focus()}></div>
+          {/if}
           {#if research.enabled && !limitReached && (researchComposer === 'open' || researchComposer === 'answer')}
             <ResearchChip on={research.modeOn()} unavailable={!research.available}
               fixed={researchComposer === 'answer'} onToggle={research.setMode} />
@@ -4946,10 +4953,6 @@
     border-top: 1px solid var(--lc-border);
   }
 
-  /* With the research chip: text box and button in one row, the chip under them */
-  .lc-chatbot-input.with-research { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .lc-chatbot-input.with-research > :global(:last-child) { grid-column: 2; grid-row: 1; }
-
   .lc-chatbot-input textarea {
     flex: 1;
     min-height: 40px;
@@ -4980,6 +4983,53 @@
     background: var(--lc-bg-secondary);
     cursor: not-allowed;
     overflow: hidden;
+  }
+
+  /* With deep research, one bordered box: the text on top; under it the chip at the inline
+     start and Send (or Stop) at the inline end. The help line goes below the box. */
+  .lc-chatbot-input.with-research {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: 0;
+  }
+
+  .composer-box {
+    grid-area: 1 / 1 / 3 / -1;
+    align-self: stretch;
+    border: 1px solid var(--lc-border);
+    border-radius: calc(var(--lc-radius) - 4px);
+    background: var(--surface-page);
+    cursor: text;
+    transition: border-color 0.15s ease;
+  }
+
+  .lc-chatbot-input.with-research textarea {
+    grid-area: 1 / 1 / 2 / -1;
+    position: relative;
+    /* Part of the top space is margin, so scrolled text is cut off clear of the box's border */
+    margin: 7px 1px 0;
+    padding-top: 4px;
+    max-height: calc(4.2em + 14px); /* three text lines and the padding; the border is the box's */
+    border: 0;
+    background: transparent;
+  }
+
+  .lc-chatbot-input textarea:focus ~ .composer-box {
+    border-color: var(--border-strong);
+  }
+
+  .lc-chatbot-input textarea:disabled ~ .composer-box {
+    background: var(--lc-bg-secondary);
+    cursor: not-allowed;
+  }
+
+  /* Send, or the tooltip around Stop */
+  .lc-chatbot-input.with-research > :global(:last-child) {
+    grid-area: 2 / 2;
+    position: relative;
+    margin-block: var(--spacing-2xsmall) 9px;
+    margin-inline-end: 9px;
   }
 
   .send-btn {

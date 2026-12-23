@@ -61,6 +61,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 4: the report has no thumbs up or down: feedback needs a trace id, and research is not traced.
 - Step 4: a status poll is every 2 s, and every 10 s while hidden or waiting for the person.
 - Step 4: copy added beyond the design spec (`planning.title`, `refused.question`, failed step names, more announcements).
+- Step 4: with research on, the text box, the chip (inline start) and Send or Stop (inline end) share one bordered box, and the help line is under it. With research off the footer is unchanged.
 - Step 5: history adds `researchRunId` to a run's question and saved answer, and `researchStatus` to list rows, from `research/history.py`; not at all when the flag is off, and `chat/serializers.py` is unchanged.
 - Step 5: deleting a conversation empties its runs and deletes their events and passages; the empty row stays so the daily limits still count it, and the run endpoints answer `not_found`. It does so with the flag off too.
 - Step 5: `purge_research` deletes whole runs older than `RESEARCH_RETENTION_DAYS` (run, events, passages); the report is then only its saved message, which the widget shows when the run is gone.

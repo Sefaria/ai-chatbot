@@ -501,3 +501,146 @@ test('the chip and the plan editor make their own element ids', async ({ page, c
   await expect(assistant.planEditor).toHaveAccessibleDescription(t('assistant.research.edit.error.empty'));
   await expect(assistant.planEditor).not.toHaveAttribute('aria-describedby', 'lc-research-edit-error');
 });
+
+/** The on-screen rectangle of a locator. */
+const rect = (locator) => locator.evaluate((el) => {
+  const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+  return { left, right, top, bottom, width, height };
+});
+
+function expectInside(inner, outer) {
+  expect(inner.left).toBeGreaterThanOrEqual(outer.left);
+  expect(inner.right).toBeLessThanOrEqual(outer.right);
+  expect(inner.top).toBeGreaterThanOrEqual(outer.top);
+  expect(inner.bottom).toBeLessThanOrEqual(outer.bottom);
+}
+
+test.describe('the composer box', () => {
+  for (const width of [320, 420, 640]) {
+    for (const lang of ['en', 'he']) {
+      test(`holds the text box, then the chip and Send (${lang}, ${width}px)`, async ({ page, context }) => {
+        await page.setViewportSize({ width, height: 800 });
+        const { assistant } = await setUp(page, context);
+        if (lang === 'he') await assistant.setInterfaceLanguage('he');
+        // Names change with the language, so find the parts by place
+        const chip = assistant.footer.locator('.research-chip');
+        const send = assistant.footer.locator('.send-btn');
+        const input = assistant.footer.locator('textarea');
+        await chip.click();
+        await input.fill(QUESTION);
+        const help = assistant.footer.locator('.research-help');
+        await expect(help).toBeVisible();
+
+        const [box, text, chipBox, sendBox, helpBox] =
+          await Promise.all([assistant.composerBox, input, chip, send, help].map(rect));
+        for (const part of [text, chipBox, sendBox]) expectInside(part, box);
+        expect(chipBox.top).toBeGreaterThanOrEqual(text.bottom);
+        expect(sendBox.top).toBeGreaterThanOrEqual(text.bottom);
+        // One row: their middles line up
+        expect(Math.abs((chipBox.top + chipBox.bottom) - (sendBox.top + sendBox.bottom))).toBeLessThanOrEqual(2);
+        const [start, end] = lang === 'he' ? [sendBox, chipBox] : [chipBox, sendBox];
+        expect(start.right).toBeLessThan(end.left);
+        expect(start.left - box.left).toBeLessThan(16);
+        expect(box.right - end.right).toBeLessThan(16);
+        expect(helpBox.top).toBeGreaterThanOrEqual(box.bottom);
+        // Nothing wraps, spills, or gets smaller to touch
+        const phone = width <= 600;
+        expect(chipBox.height).toBe(phone ? 44 : 32);
+        expect(sendBox.width).toBe(phone ? 44 : 40);
+        expect(sendBox.height).toBe(phone ? 44 : 40);
+        expect(text.height).toBeGreaterThanOrEqual(phone ? 44 : 40);
+        expect(await assistant.footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      });
+    }
+  }
+
+  test('shows the focus ring, and its empty space focuses the text box', async ({ page, context }) => {
+    const { assistant } = await setUp(page, context);
+    const border = () => assistant.composerBox.evaluate((el) => getComputedStyle(el).borderTopColor);
+    await assistant.input.blur();
+    const resting = await border();
+    await expect(assistant.input).toHaveCSS('border-top-width', '0px');
+    // White, as the text box is without the feature
+    await expect(assistant.composerBox).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+    // Between the chip and Send
+    const box = await rect(assistant.composerBox);
+    const chip = await rect(assistant.researchChip);
+    await page.mouse.click(box.left + box.width * 0.65, (chip.top + chip.bottom) / 2);
+    await expect(assistant.input).toBeFocused();
+    await expect.poll(border).not.toBe(resting);
+    // A second click there keeps it
+    await page.mouse.click(box.left + box.width * 0.65, (chip.top + chip.bottom) / 2);
+    await expect(assistant.input).toBeFocused();
+
+    await page.keyboard.type('Shema');
+    await page.keyboard.press('Tab');
+    await expect(assistant.researchChip).toBeFocused();
+    await expect.poll(border).toBe(resting);
+    await page.keyboard.press('Tab');
+    await expect(assistant.sendButton).toBeFocused();
+  });
+
+  test('grows with several lines up to three, then scrolls', async ({ page, context }) => {
+    const { assistant } = await setUp(page, context);
+    const before = await rect(assistant.composerBox);
+    await assistant.input.fill('one\ntwo\nthree');
+    await expect.poll(async () => (await rect(assistant.composerBox)).height).toBeGreaterThan(before.height);
+    // All three lines show
+    expect(await assistant.input.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+    const three = await rect(assistant.input);
+    // Scrolled text is cut off clear of the box's border, not against it
+    expect(three.top - (await rect(assistant.composerBox)).top).toBeGreaterThanOrEqual(6);
+    await assistant.input.fill('one\ntwo\nthree\nfour\nfive');
+    expect((await rect(assistant.input)).height).toBeCloseTo(three.height, 0);
+    expect((await rect(assistant.researchChip)).top).toBeGreaterThanOrEqual((await rect(assistant.input)).bottom);
+  });
+
+  test('keeps Send, then Stop, in the box while the plan waits and the research runs', async ({ page, context }) => {
+    const { assistant } = await setUp(page, context);
+    await assistant.askResearch(QUESTION);
+    await expect(assistant.heading('plan.title')).toBeVisible();
+    await expect(assistant.input).toBeDisabled();
+    await expect(assistant.researchChip).toHaveCount(0);
+    expectInside(await rect(assistant.sendButton), await rect(assistant.composerBox));
+
+    await assistant.researchButton('plan.start').click();
+    await expect(assistant.heading('running.title')).toBeVisible();
+    await expect(assistant.input).toBeDisabled();
+    const stop = await rect(assistant.stopButton());
+    expectInside(stop, await rect(assistant.composerBox));
+    expect(stop.top).toBeGreaterThanOrEqual((await rect(assistant.input)).bottom);
+  });
+
+  test('text being typed stays, with its focus, when the feature arrives late', async ({ page, context }) => {
+    await mockChatServer(context);
+    await mockResearchServer(context);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await context.route('**/api/v2/research/capability', async (route) => { await held; await route.fallback(); });
+    const assistant = new AssistantPage(page);
+    await assistant.logIn();
+    await assistant.open();
+    await assistant.input.pressSequentially('What is');
+    release();
+    await expect(assistant.composerBox).toBeVisible();
+    await expect(assistant.input).toBeFocused();
+    await page.keyboard.type(' Shabbat?');
+    await expect(assistant.input).toHaveValue('What is Shabbat?');
+  });
+
+  test('is not there for someone without the feature', async ({ page, context }) => {
+    await mockChatServer(context);
+    const server = await mockResearchServer(context);
+    server.errors.capability = { status: 404, json: { error: 'research_unavailable' } };
+    const assistant = new AssistantPage(page);
+    await assistant.logIn();
+    await assistant.open();
+    await expect.poll(() => server.paths()).toEqual(['capability']);
+
+    expect(await assistant.footer.evaluate((el) => [...el.children].map((child) => child.tagName)))
+      .toEqual(['TEXTAREA', 'BUTTON']);
+    await expect(assistant.footer).toHaveCSS('display', 'flex');
+    await expect(assistant.input).toHaveCSS('border-top-width', '1px');
+  });
+});
