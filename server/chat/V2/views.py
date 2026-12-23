@@ -40,6 +40,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from research.history import report_context
+
 from .. import anon_access
 from ..auth import (
     AuthenticationRequired,
@@ -507,6 +509,7 @@ def chat_stream_v2(request):
     msg_context = MessageContext(
         summary_text=summary_text,
         page_url=page_url or None,
+        report_text=report_context(data["sessionId"], actor.user_id_candidates),
         session_id=data["sessionId"],
         # Note: Anthropic endpoint reads origin from X-Origin header (anthropic_views.py).
         origin=resolve_origin(context.get("origin")),

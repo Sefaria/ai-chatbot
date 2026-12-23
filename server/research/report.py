@@ -16,6 +16,7 @@ from urllib.parse import quote as url_quote
 
 from django.utils import timezone
 
+from .absent import absent_works
 from .ledger import Ledger, Opened, ref_key
 from .quotes import found, inline_quotes, near, normalise, plain_text
 
@@ -258,6 +259,17 @@ _NOT_FOUND_PREFIX = {
 _SPEAKS_OF_SEARCHES = re.compile(r"these searches|בחיפושים (ה)?אל[הו]", re.I)
 
 
+_ABSENT = ("Not in Sefaria's library:", "אינו בספריית ספריא:")
+
+
+def _says_what_it_is(entry: str) -> bool:
+    """Speaks of these searches, or names a work checked as absent from the library."""
+    listed = (w[key] for w in absent_works() for key in ("en", "he"))
+    return bool(_SPEAKS_OF_SEARCHES.search(entry)) or (
+        entry.startswith(_ABSENT) and any(name in entry for name in listed)
+    )
+
+
 @dataclass
 class Checked:
     report: Report
@@ -483,7 +495,7 @@ def check(report: Report, ledger: Ledger) -> Checked:
                 )
     not_found = [
         entry
-        if _SPEAKS_OF_SEARCHES.search(entry)
+        if _says_what_it_is(entry)
         else _NOT_FOUND_PREFIX.get(lang, _NOT_FOUND_PREFIX["en"]) + entry
         for entry in map(plain_text, report.not_found)
     ]

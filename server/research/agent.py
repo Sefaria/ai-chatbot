@@ -13,6 +13,7 @@ from pathlib import Path
 from asgiref.sync import sync_to_async
 from django.db.models import Max
 
+from .absent import absent_works
 from .backends.base import NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
 from .category import Categories
@@ -54,13 +55,18 @@ def add_event(run_id, type: str, args: dict | None = None) -> None:
     ResearchEvent.objects.create(run_id=run_id, seq=last + 1, type=type, args=args or {})
 
 
-def system_prompt(sources: tuple[str, ...]) -> str:
-    """The research prompt, naming only what this run has."""
+def system_prompt(sources: tuple[str, ...], language: str = "") -> str:
+    """The research prompt, naming only what this run has and its report's language."""
+    has = set(sources) | ({"hebrew"} if language == "he" else set())
 
     def part(match: re.Match) -> str:
-        return match[2] if set(match[1].split()) <= set(sources) else ""
+        return match[2] if set(match[1].split()) <= has else ""
 
-    return _ONLY_IF.sub(part, PROMPT.read_text(encoding="utf-8"))
+    works = "; ".join(
+        f"{w['en']} ({w['he']}{', ' + w['by'] if 'by' in w else ''})" for w in absent_works()
+    )
+    text = _ONLY_IF.sub(part, PROMPT.read_text(encoding="utf-8"))
+    return text.replace("{absent_works}", works)
 
 
 def _object(required: tuple, **properties) -> dict:
@@ -187,7 +193,7 @@ class ResearchAgent:
 
     async def research(self, should_stop: ShouldStop) -> LoopResult:
         language = "Hebrew" if self.run.language == "he" else "English"
-        system = system_prompt(self.sources)
+        system = system_prompt(self.sources, self.run.language)
         system = system.replace("{language}", language)
         system = system.replace("{max_tool_calls}", str(self.run.limit_tool_calls))
         try:

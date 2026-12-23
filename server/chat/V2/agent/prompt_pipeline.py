@@ -30,11 +30,12 @@ def build_turn_prompt(
     core_prompt: str,
     context: MessageContext,
 ) -> PromptBuildResult:
-    """Build full prompt text (core prompt + summary/context + conversation)."""
+    """Build full prompt text (core prompt + report + summary/context + conversation)."""
     conversation_text = format_conversation(messages)
     full_prompt, summary_included = build_prompt(
         conversation_text,
         core_prompt=core_prompt,
+        report_text=context.report_text,
         summary_text=context.summary_text,
         page_url=context.page_url,
     )

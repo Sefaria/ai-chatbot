@@ -77,6 +77,10 @@ sequenceDiagram
 ```
 
 
+With deep research on, a turn in a conversation that has a research report also carries the owner's
+latest one (`research/history.py`, capped), as a data section of the agent's system prompt after the
+core prompt; the guardrail does not see it.
+
 ## Agent Architecture (`server/chat/V2/agent/`)
 
 ### Why the split exists
