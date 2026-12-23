@@ -304,5 +304,16 @@
     "assistant.research.choice.topics": "Topic pages",
     "assistant.research.choice.topics.help": "Sefaria's topics and their main sources.",
     "assistant.research.choice.dictionaries": "Dictionaries",
-    "assistant.research.choice.dictionaries.help": "For the meaning of words in Hebrew and Aramaic."
+    "assistant.research.choice.dictionaries.help": "For the meaning of words in Hebrew and Aramaic.",
+    "assistant.dictation.button": "Speak your question",
+    "assistant.dictation.starting": "Starting…",
+    "assistant.dictation.listening": "Listening",
+    "assistant.dictation.stopped": "Stopped listening",
+    "assistant.dictation.notice": "Your browser turns speech into text, and may send the sound to its maker.",
+    "assistant.dictation.refused": "The microphone is blocked. Allow it for this site in your browser's settings, then press it again.",
+    "assistant.dictation.service": "This device's speech recognition is off or unavailable. On iPhone or iPad, turn on Dictation or Siri in Settings.",
+    "assistant.dictation.network": "The browser couldn't reach its speech service. Check the connection and try again.",
+    "assistant.dictation.no_mic": "No microphone is available. Another app may be using it.",
+    "assistant.dictation.language": "This browser can't recognize speech in this language.",
+    "assistant.dictation.start": "Listening didn't start. You can try again, or type."
 }

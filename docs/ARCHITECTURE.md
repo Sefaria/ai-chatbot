@@ -276,6 +276,17 @@ Defined in `server/chat/urls.py`.
 }
 ```
 
+## Dictation (`src/lib/dictation.js`, `DictationButton.svelte`)
+
+A microphone beside Send writes speech into the text box, in ordinary chat and deep research
+alike; it never sends. It uses the browser's own speech recognition, so it shows only where the
+browser has it, and the sound may go to the browser's maker (a one-time line says so). Nothing is
+recorded, sent to our server or logged by the widget. It listens in the interface language.
+It shows only to someone the server offers deep research to (the state that shows the Deep
+research chip), and then in ordinary chat too. A host can set the attribute `dictation="true"`
+to show it without research, or `dictation="false"` to hide it. A change of user closes the
+microphone.
+
 ## Deep Research (`server/research/`)
 
 A large question, researched over many steps, with a report whose quotes are checked in code.

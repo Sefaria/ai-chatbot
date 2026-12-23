@@ -802,20 +802,23 @@ test.describe('the composer box', () => {
     // White, as the text box is without the feature
     await expect(assistant.composerBox).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 
-    // Between the chip and Send
+    // Between the chip and the microphone
     const box = await rect(assistant.composerBox);
     const chip = await rect(assistant.researchChip);
-    await page.mouse.click(box.left + box.width * 0.65, (chip.top + chip.bottom) / 2);
+    const mic = await rect(assistant.micButton);
+    await page.mouse.click((chip.right + mic.left) / 2, (chip.top + chip.bottom) / 2);
     await expect(assistant.input).toBeFocused();
     await expect.poll(border).not.toBe(resting);
     // A second click there keeps it
-    await page.mouse.click(box.left + box.width * 0.65, (chip.top + chip.bottom) / 2);
+    await page.mouse.click((chip.right + mic.left) / 2, (chip.top + chip.bottom) / 2);
     await expect(assistant.input).toBeFocused();
 
     await page.keyboard.type('Shema');
     await page.keyboard.press('Tab');
     await expect(assistant.researchChip).toBeFocused();
     await expect.poll(border).toBe(resting);
+    await page.keyboard.press('Tab');
+    await expect(assistant.micButton).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(assistant.sendButton).toBeFocused();
   });
