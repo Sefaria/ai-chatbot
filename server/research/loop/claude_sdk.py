@@ -12,6 +12,7 @@ import copy
 import logging
 import os
 import tempfile
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -158,7 +159,6 @@ class ClaudeSDKLoop:
         result = ApiResult("", "error")
         category = ""  # of a refusal, when the stream says it
         streaming: _Open | None = None
-        summaries = 0
         with tempfile.TemporaryDirectory(prefix="research-") as folder:
             options = self.options(system, tools, limits, Path(folder))
             try:
@@ -179,8 +179,8 @@ class ClaudeSDKLoop:
                                 )
                             elif isinstance(message, SystemMessage):
                                 if shortened := _shortened(message):
-                                    summaries += 1
-                                    await on_usage(f"summary-{summaries}", self.model, shortened)
+                                    summary = f"summary-{uuid.uuid4().hex}"
+                                    await on_usage(summary, self.model, shortened)
                             elif isinstance(message, ResultMessage):
                                 result.usage = _usage(message.usage)
                                 # The session's total may be cumulative: never added up

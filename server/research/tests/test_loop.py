@@ -174,12 +174,12 @@ def test_the_summary_of_a_full_context_is_charged():
     odd = SystemMessage(subtype="compact_boundary", data={})
     other = SystemMessage(subtype="init", data={})
     _, seen = run_loop(FakeClient([other, full, odd]))
+    _, again = run_loop(FakeClient([full]))
 
     # The summary's request reads the same conversation, from the prompt cache
-    assert [(i, u) for i, _, u in seen] == [
-        ("summary-1", Usage(0, 16_000, 0, 250_000)),
-        ("summary-2", Usage(0, 16_000)),
-    ]
+    assert [u for _, _, u in seen] == [Usage(0, 16_000, 0, 250_000), Usage(0, 16_000)]
+    # One budget may serve two loops (a fallback): no id comes twice
+    assert len({i for i, _, _ in seen + again}) == 3
 
 
 def test_a_whole_passage_reaches_the_model():
