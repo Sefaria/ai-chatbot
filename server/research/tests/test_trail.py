@@ -374,3 +374,14 @@ def test_a_dictionary_lookup_names_its_entries_in_hebrew(sefaria_tools):
 
     assert args(agent)["results"] == [{"ref": "BDB, x", "he": "BDB, א", "by": ["dictionary"]}]
     assert "BDB, א" not in reply.text
+
+
+def test_a_read_of_a_range_is_named_in_hebrew_with_its_book_once():
+    library = Library()
+    he = "רות א׳:א׳-רות א׳:ג׳"
+    library.passages = {"Ruth 1:1-3": passage("Ruth 1:1-3", he, ["Ruth 1:1"])}
+    agent = agent_for(library)
+
+    call(agent, "read", ref="Ruth 1:1-3")
+
+    assert args(agent, "read")["he"] == "רות א׳:א׳-ג׳"

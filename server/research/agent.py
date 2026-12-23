@@ -19,7 +19,7 @@ from .absent import absent_works
 from .backends.base import DATA_NOTICE, NotFound, SearchBackend, TooBroad, render
 from .budget import Budget
 from .category import Categories
-from .ledger import Ledger
+from .ledger import Ledger, short_he_ref
 from .loop.base import Limits, LoopResult, ModelLoop, Resume, ShouldStop, Tool, ToolReply
 from .models import ResearchEvent, ResearchRun
 from .report import Report, ReportError, check, correct, parse, parse_finding
@@ -681,7 +681,7 @@ class ResearchAgent:
         segments = [s.ref for version in passage.versions for s in version.segments if s.ref]
         args = {
             "ref": passage.ref,
-            "he": passage.he_ref,
+            "he": short_he_ref(passage.ref, passage.he_ref),
             "category": passage.category,
             **self.trail.came_from(passage.ref, *segments),
         }

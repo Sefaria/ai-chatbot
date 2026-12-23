@@ -14,6 +14,7 @@ from research.ledger import Ledger
 from research.models import ResearchRun
 from research.tests.helpers import make_run
 from research.tests.sefaria_fixtures import backend
+from research.trail import Trail
 
 pytestmark = pytest.mark.django_db
 
@@ -226,22 +227,6 @@ def opened(he_ref, ref, *segment_refs):
         ),
         # A single segment keeps the name it came with
         ("Genesis 1:1", "בראשית א׳:א׳", ["Genesis 1:1"], "Genesis 1:1", "בראשית א׳:א׳"),
-        # More than one section: the name of the whole is not the segment's, so it has none
-        (
-            "Berakhot 2a-2b",
-            "ברכות ב׳ א-ברכות ב׳ ב",
-            ["Berakhot 2a:3", "Berakhot 2b:3"],
-            "Berakhot 2b:3",
-            "",
-        ),
-        ("Genesis 1-2", "בראשית א׳-בראשית ב׳", ["Genesis 1:3", "Genesis 2:3"], "Genesis 2:3", ""),
-        (
-            "Genesis 1:31-2:2",
-            "בראשית א׳:ל״א-בראשית ב׳:ב׳",
-            ["Genesis 1:31", "Genesis 2:1", "Genesis 2:2"],
-            "Genesis 2:1",
-            "",
-        ),
     ],
 )
 def test_a_cited_segment_has_its_own_hebrew_name_or_none(ref, he_ref, segments, cited, expected):
@@ -274,3 +259,134 @@ def test_a_segment_takes_its_name_from_whichever_read_gives_one():
     )
 
     assert ledger.find("Berakhot 2a:3").he_ref == "ברכות ב׳ א:ג׳"
+
+
+GUIDE = "Guide for the Perplexed"
+MT = "Mishneh Torah"
+MT_HE = "משנה תורה, הלכות"
+ABARBANEL = f"Abarbanel on {GUIDE}, A Short Treatise on the Secrets of the Guide"
+
+
+def both_ends(book, first, last):
+    """A ranged Hebrew name as Sefaria writes it, the book named on both sides."""
+    return f"{book} {first}-{book} {last}"
+
+
+@pytest.mark.parametrize(
+    "ref, he_ref, cited, expected",
+    [
+        # A range within a chapter
+        (
+            f"{MT}, Repentance 8:1-3",
+            both_ends(f"{MT_HE} תשובה", "ח׳:א׳", "ח׳:ג׳"),
+            f"{MT}, Repentance 8:2",
+            f"{MT_HE} תשובה ח׳:ב׳",
+        ),
+        (
+            f"{MT}, Kings and Wars 12:1-5",
+            both_ends(f"{MT_HE} מלכים ומלחמות", "י״ב:א׳", "י״ב:ה׳"),
+            f"{MT}, Kings and Wars 12:1",
+            f"{MT_HE} מלכים ומלחמות י״ב:א׳",
+        ),
+        (
+            f"{GUIDE}, Part 2 42:1-3",
+            both_ends("מורה נבוכים, חלק ב'", "מ״ב:א׳", "מ״ב:ג׳"),
+            f"{GUIDE}, Part 2 42:1",
+            "מורה נבוכים, חלק ב' מ״ב:א׳",
+        ),
+        (
+            "Gevia Kesef 15:13-17",
+            both_ends("גביע כסף", "ט״ו:י״ג", "ט״ו:י״ז"),
+            "Gevia Kesef 15:16",
+            "גביע כסף ט״ו:ט״ז",
+        ),
+        # A range at depth 3
+        (
+            "Rambam on Mishnah Sanhedrin 10:1:11-14",
+            both_ends('רמב"ם על משנה סנהדרין', "י׳:א׳:י״א", "י׳:א׳:י״ד"),
+            "Rambam on Mishnah Sanhedrin 10:1:12",
+            'רמב"ם על משנה סנהדרין י׳:א׳:י״ב',
+        ),
+        # A range of top sections
+        (
+            "Iggerot HaRambam, Iggeret Kanaut 54-60",
+            both_ends('איגרות הרמב"ם, איגרת קנאות', "נ״ד", "ס׳"),
+            "Iggerot HaRambam, Iggeret Kanaut 55",
+            'איגרות הרמב"ם, איגרת קנאות נ״ה',
+        ),
+        # A named section, with no number of its own
+        (
+            f"{GUIDE}, Part 1, Introduction",
+            "מורה נבוכים, חלק א', הקדמה",
+            f"{GUIDE}, Part 1, Introduction 8",
+            "מורה נבוכים, חלק א', הקדמה ח׳",
+        ),
+        (
+            f"{GUIDE}, Letter to R Joseph son of Judah",
+            'מורה נבוכים, איגרת אל ר\' יוסף ש"ץ ב"ר יהודה',
+            f"{GUIDE}, Letter to R Joseph son of Judah 3",
+            'מורה נבוכים, איגרת אל ר\' יוסף ש"ץ ב"ר יהודה ג׳',
+        ),
+        (
+            ABARBANEL,
+            "אברבנאל על מורה נבוכים, באור סוד ספר מורה נבוכים",
+            f"{ABARBANEL} 45",
+            "אברבנאל על מורה נבוכים, באור סוד ספר מורה נבוכים מ״ה",
+        ),
+        # A number that is part of the node's name, not of an address
+        (
+            "Sefer HaIkkarim, Maamar 1",
+            "ספר העקרים, מאמר א",
+            "Sefer HaIkkarim, Maamar 1 2",
+            "ספר העקרים, מאמר א ב׳",
+        ),
+        # A range over chapters
+        (
+            "Genesis 1:31-2:2",
+            both_ends("בראשית", "א׳:ל״א", "ב׳:ב׳"),
+            "Genesis 2:1",
+            "בראשית ב׳:א׳",
+        ),
+        ("Genesis 1-2", both_ends("בראשית", "א׳", "ב׳"), "Genesis 2:3", "בראשית ב׳:ג׳"),
+        ("Berakhot 2a-2b", both_ends("ברכות", "ב׳ א", "ב׳ ב"), "Berakhot 2b:3", "ברכות ב׳ ב:ג׳"),
+        # A child with a name of its own is not known from its parent's
+        (
+            f"Narboni on {GUIDE}, Introduction",
+            "נרבוני על מורה נבוכים, הקדמה",
+            f"Narboni on {GUIDE}, Introduction, Author's Introduction 2",
+            "",
+        ),
+        # The two addresses don't line up
+        ("Genesis 1-2", both_ends("בראשית", "א׳", "ג׳"), "Genesis 2:3", ""),
+        ("Genesis 1", "בראשית ב׳", "Genesis 1:3", ""),
+        ("Book, Introduction", "ספר, הקדמה א׳", "Book, Introduction 2", ""),
+    ],
+)
+def test_a_part_of_a_range_or_named_section_is_named_from_its_address(ref, he_ref, cited, expected):
+    assert opened(he_ref, ref, cited).find(cited).he_ref == expected
+
+
+@pytest.mark.parametrize(
+    "ref, he_ref, expected",
+    [
+        (
+            f"{MT}, Repentance 8:1-3",
+            both_ends(f"{MT_HE} תשובה", "ח׳:א׳", "ח׳:ג׳"),
+            f"{MT_HE} תשובה ח׳:א׳-ג׳",
+        ),
+        ("Genesis 1:31-2:2", both_ends("בראשית", "א׳:ל״א", "ב׳:ב׳"), "בראשית א׳:ל״א-ב׳:ב׳"),
+        ("Genesis 1-2", both_ends("בראשית", "א׳", "ב׳"), "בראשית א׳-ב׳"),
+        ("Berakhot 2a-2b", both_ends("ברכות", "ב׳ א", "ב׳ ב"), "ברכות ב׳ א-ב׳ ב"),
+        # Already short, or not understood: left as it came
+        ("Ketubot 105a:7-9", "כתובות ק״ה א:ז׳-ט׳", "כתובות ק״ה א:ז׳-ט׳"),
+        ("Genesis 1-2", "בראשית, פרק ראשון-שני", "בראשית, פרק ראשון-שני"),
+    ],
+)
+def test_a_ranged_hebrew_name_names_its_book_once(ref, he_ref, expected):
+    ledger = opened(he_ref, ref, "Somewhere 1:1")
+    trail = Trail(ledger)
+
+    assert ledger.find(ref).he_ref == expected
+    assert trail.he(ref) == expected
+    trail.name(ref, he_ref)  # as a search or a link list gives it
+    assert trail.he(ref) == expected

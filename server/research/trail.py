@@ -7,7 +7,7 @@ whole research as a map. Synchronous where the ledger is asked: call through syn
 
 import re
 
-from .ledger import Ledger, ref_key
+from .ledger import Ledger, ref_key, short_he_ref
 from .models import ResearchEvent
 
 TOP = 8  # results an event names
@@ -74,7 +74,7 @@ class Trail:
 
     def name(self, ref: str, he: str) -> None:
         if he:
-            self._he[ref_key(ref)] = he
+            self._he[ref_key(ref)] = short_he_ref(ref, he)
 
     def he(self, ref: str) -> str:
         if he := self._he.get(ref_key(ref)):

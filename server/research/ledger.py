@@ -56,35 +56,87 @@ def _hebrew_number(number: int) -> str:
     return f"{letters[:-1]}״{letters[-1]}" if len(letters) > 1 else f"{letters}׳"
 
 
-def _section_he(source: ResearchSource, section: str) -> str:
-    """The Hebrew name of `section`, when the opened passage's name tells it, else ""."""
-    key = ref_key(section)
-    if key == ref_key(source.ref):
-        return source.he_ref
-    # A range of lines inside it: its name is the section's, then ":ז׳-ט׳"
-    within = re.fullmatch(r"(.*):\d+[-–]\d+", source.ref)
-    if within and key == ref_key(within[1]):
-        name, _, last = source.he_ref.rpartition(":")
-        if re.search("[-–]", last):
-            return name
-    return ""
+_NUMBER = r"\d+[ab]?"  # a section, or a folio and its side
+_ADDRESS = rf"{_NUMBER}(?::{_NUMBER})*"
+
+
+def _numerals(address: list[str]) -> str:
+    """["8", "2"] → ח׳:ב׳, and a folio as Sefaria writes it: ["15a", "3"] → ט״ו א:ג׳."""
+    return ":".join(
+        _hebrew_number(int(part[:-1])) + (" א" if part[-1] == "a" else " ב")
+        if part[-1] in "ab"
+        else _hebrew_number(int(part))
+        for part in address
+    )
+
+
+@dataclass(frozen=True)
+class _Named:
+    """A Hebrew name split by the address its ref has."""
+
+    title: str  # the name before the address
+    start: list[str]
+    end: list[str]  # of a range, in full; else empty
+    tail: list[str]  # of a range's end, from where it leaves the start
+
+
+def _split_name(ref: str, he_ref: str) -> _Named | None:
+    """`he_ref` split at `ref`'s address, or None when the two don't say the same one."""
+    parsed = re.fullmatch(rf".+? ({_ADDRESS})(?:[-–]({_ADDRESS}))?", ref)
+    if not parsed:
+        return None
+    start = parsed[1].split(":")
+    first = f" {_numerals(start)}"
+    if not parsed[2]:
+        return _Named(he_ref.removesuffix(first), start, [], []) if he_ref.endswith(first) else None
+    last = parsed[2].split(":")
+    end = start[: max(len(start) - len(last), 0)] + last  # "8:1-3" ends at 8:3
+    tail = next((end[i:] for i, (a, b) in enumerate(zip(start, end, strict=False)) if a != b), end)
+    # The name's own dash is the one between two sides that fit: a title may have others
+    for dash in re.finditer("-", he_ref):
+        left, right = he_ref[: dash.start()], he_ref[dash.end() :]
+        if left.endswith(first):
+            title = left.removesuffix(first)
+            if right in (f"{title} {_numerals(end)}", _numerals(tail)):
+                return _Named(title, start, end, tail)
+    return None
+
+
+def short_he_ref(ref: str, he_ref: str) -> str:
+    """A range's Hebrew name with its book named once: "... ח׳:א׳-ג׳". Any other as it came."""
+    named = _split_name(ref, he_ref)
+    if not (named and named.end):
+        return he_ref
+    return f"{named.title} {_numerals(named.start)}-{_numerals(named.tail)}"
+
+
+def _segment_he(source: ResearchSource, segment_ref: str) -> str:
+    """The Hebrew name of one segment, composed from its passage's name and its own address,
+    or "" when the passage's name does not surely give it."""
+    he_ref = source.he_ref
+    below = re.fullmatch(rf"{re.escape(source.ref)}([ :])({_ADDRESS})", segment_ref)
+    if he_ref and below:
+        if below[1] == ":":  # the passage's ref ends in an address, which its name must too
+            named = _split_name(source.ref, he_ref)
+            sure = named is not None and not named.end
+        else:  # a section with a name and no number, so its Hebrew name ends in none
+            sure = not re.search("׳$|״.$", he_ref)
+        return f"{he_ref}{below[1]}{_numerals(below[2].split(':'))}" if sure else ""
+    # Else the segment's ref is the passage's with another address: a line of a range
+    named = _split_name(source.ref, he_ref)
+    parsed = re.fullmatch(rf"(.+?) ({_ADDRESS})", segment_ref)
+    passage = re.fullmatch(rf"(.+?) {_ADDRESS}(?:[-–]{_ADDRESS})?", source.ref)
+    if not (named and parsed and passage and ref_key(parsed[1]) == ref_key(passage[1])):
+        return ""
+    return f"{named.title} {_numerals(parsed[2].split(':'))}"
 
 
 def _he_name(source: ResearchSource, segment_ref: str, end: str | None) -> str:
     """The Hebrew name of one segment, or of a range from it to number `end`, else "".
     The passage's name is never given to a part of it: parts would share a name."""
     if end is None and ref_key(segment_ref) == ref_key(source.ref):
-        return source.he_ref
-    section, _, number = segment_ref.rpartition(":")
-    if not (section and number.isdigit()):
-        return ""
-    first = _hebrew_number(int(number))
-    if ref_key(segment_ref) == ref_key(source.ref):
-        # A range from a line read alone: its name, when that ends with the line's number
-        name = source.he_ref if source.he_ref.rpartition(":")[2] == first else ""
-    else:
-        name = _section_he(source, section)
-        name = f"{name}:{first}" if name else ""
+        return short_he_ref(source.ref, source.he_ref)
+    name = _segment_he(source, segment_ref)
     return f"{name}-{_hebrew_number(int(end))}" if name and end else name
 
 
@@ -137,7 +189,8 @@ class Ledger:
         if passages:
             versions = [OpenedVersion(s.version_title, s.language, s.text) for s in passages]
             category = next((s.category for s in passages if s.category), "")
-            return Opened(passages[0].ref, passages[0].he_ref, versions, category)
+            he_ref = short_he_ref(passages[0].ref, passages[0].he_ref)
+            return Opened(passages[0].ref, he_ref, versions, category)
 
         span = re.fullmatch(r"(.*[ :.])(\d+)[-–](\d+)", ref.strip())
         if span:
