@@ -530,24 +530,27 @@
     padding: var(--spacing-small) var(--spacing-2xsmall); padding-inline-start: var(--spacing-small); container-type: inline-size;
     border-block-end: var(--border-width-thin) solid var(--border-default);
   }
-  h3 { flex: 1 1 0; min-width: 0; font-size: var(--lc-font-size-lg); line-height: 1.25; color: var(--module-primary); white-space: nowrap; }
+  h3 { flex: 1 1 0; min-width: 0; font-size: var(--lc-font-size-lg); line-height: 1.25; color: var(--module-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button { font-family: var(--lc-font); font-size: var(--lc-font-size); color: inherit; cursor: pointer; }
   .switch { display: flex; padding: 3px; border-radius: var(--lc-radius-sm); background: var(--surface-highlighted); }
   .switch button {
     min-height: 38px; min-width: 44px; padding: 0 var(--spacing-small); border: 0; border-radius: var(--lc-radius-sm);
     background: none; font-weight: 600; color: var(--action-primary);
   }
-  /* The floating panel is 300px: the name stays on one line beside the switch and both buttons */
-  @container (max-width: 340px) {
-    h3 { font-size: var(--lc-font-size); }
-    .switch { padding: 2px; }
-    .switch button { min-width: 40px; padding: 0 6px; }
-  }
   .switch button[aria-pressed='true'] { background: var(--surface-page); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); }
   :global(.mode-fullscreen) .switch button { min-height: 44px; }
   .icon {
     display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0;
     border-radius: var(--lc-radius-sm); background: none; color: var(--action-primary);
+  }
+  /* The floating panel is 300px: the name stays on one line beside the switch and both buttons */
+  @container (max-width: 340px) {
+    h3 { font-size: var(--lc-font-size); }
+    .switch { padding: 2px; }
+    .switch button { min-width: 36px; padding: 0 6px; }
+    /* Narrower, as tall, in the floating panel; on a phone the buttons stay 44px */
+    .icon { width: 36px; }
+    :global(.mode-fullscreen) .icon { width: 44px; }
   }
 
   .scroller {

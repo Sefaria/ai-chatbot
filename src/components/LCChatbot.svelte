@@ -5119,6 +5119,7 @@
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 0;
+    container-type: inline-size;
   }
 
   .composer-box {
@@ -5151,17 +5152,6 @@
     cursor: not-allowed;
   }
 
-  /* In the narrowest footers (the 300px panel, a 320px phone) the chip's words are a size
-     smaller, so that with its outline and padding it still fits on one line beside the microphone */
-  .lc-chatbot-input.with-research { container-type: inline-size; }
-
-  @container (max-width: 300px) {
-    .lc-chatbot-input.with-research:has(> :global(.dictation-btn)) > :global(.research-chip) {
-      font-size: var(--lc-font-size-sm);
-      column-gap: 4px;
-    }
-  }
-
   .lc-chatbot-input.with-research > :global(.dictation-btn) {
     grid-area: 2 / 2;
     position: relative;
@@ -5175,6 +5165,23 @@
     position: relative;
     margin-block: var(--spacing-2xsmall) 9px;
     margin-inline-end: 9px;
+  }
+
+  /* In the narrowest footers (the 300px panel, a 320px phone) the spacing gives way first, then
+     the size of the chip's words: with its outline and padding it stays on one line, also in a
+     fallback font wider than usual */
+  @container (max-width: 300px) {
+    .lc-chatbot-input.with-research > :global(.research-chip) {
+      margin-inline-start: 4px;
+      column-gap: 4px;
+      font-size: var(--lc-font-size-sm);
+    }
+    .lc-chatbot-input.with-research > :global(.dictation-btn) {
+      margin-inline-end: 0;
+    }
+    .lc-chatbot-input.with-research > :global(:last-child) {
+      margin-inline-end: 4px;
+    }
   }
 
   .send-btn {

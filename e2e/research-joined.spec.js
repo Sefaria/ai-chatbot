@@ -233,3 +233,52 @@ test('Enter while an answer is still being wrapped up leaves the microphone list
   await expect.poll(() => microphoneOpen(page)).toBe(true);
   await expect(assistant.input).toHaveValue('and why');
 });
+
+// Another machine's fallback font can be wider than this one's (CI's is): each letter is spaced
+// out by about 15% of its width, and nothing may wrap, be cut or lose its room
+const WIDER = '* { letter-spacing: 0.09em !important; }';
+
+for (const lang of ['en', 'he']) {
+  for (const [width, panel, phone] of [[1280, 300, false], [320, 320, true]]) {
+    test(`with a wider font the chip and the map's name stay on one line: ${lang}, ${panel}px panel`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const { server, assistant, map } = await setUp(page, context);
+      await assistant.setInterfaceLanguage(lang);
+      await assistant.host.evaluate((host, css) => {
+        host.shadowRoot.appendChild(document.createElement('style')).textContent = css;
+      }, WIDER);
+      const chip = assistant.host.locator('.research-chip');
+      const mic = assistant.host.locator('.dictation-btn');
+      const send = assistant.host.locator('.send-btn');
+      for (const on of [false, true]) {
+        if (on) await chip.click();
+        const label = await chip.locator('span').evaluate((el) => ({
+          // The chip's line height is "normal": one line is under two of its font's size
+          lines: Math.round(el.getBoundingClientRect().height / (parseFloat(getComputedStyle(el).fontSize) * 1.4)),
+          cut: el.scrollWidth > el.clientWidth
+        }));
+        expect(label).toEqual({ lines: 1, cut: false });
+        await expect(chip).toHaveCSS('padding', '6.4px 12.8px');
+        await expect(chip).toHaveCSS('border-top-width', '1px');
+        const [own, micBox, sendBox, outer] = await Promise.all(
+          [chip, mic, send, assistant.composerBox].map((part) => part.boundingBox())
+        );
+        expect(own.height).toBe(phone ? 44 : 36);
+        for (const other of [micBox, sendBox]) {
+          expect(own.x + own.width <= other.x || other.x + other.width <= own.x).toBe(true);
+          expect(other.width).toBe(phone ? 44 : 40);
+        }
+        expect(own.x).toBeGreaterThanOrEqual(outer.x);
+        expect(own.x + own.width).toBeLessThanOrEqual(outer.x + outer.width);
+      }
+
+      server.after.create = ['done', { plan, events, report, sourcesRead }];
+      await assistant.host.locator('footer textarea').fill('May one earn a living from Torah study?');
+      await send.click();
+      await map.cardLine.click();
+      expect(await map.titleFit()).toEqual({ lines: 1, cut: false });
+      expect(await map.overflow()).toBeLessThanOrEqual(0);
+      await expect(map.root.locator('header button').last()).toBeInViewport({ ratio: 1 });
+    });
+  }
+}

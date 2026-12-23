@@ -15,7 +15,7 @@
   aria-disabled={unavailable || fixed || undefined}
   onclick={() => { if (unavailable) asked = !asked; else if (!fixed) onToggle(!on); }}>
   <ResearchIcon name={on ? 'check' : 'search'} size={16} />
-  <span>{$_('assistant.research.mode')}</span>
+  <span class="label">{$_('assistant.research.mode')}</span>
   {#if on && !fixed}<ResearchIcon name="x" />{/if}
 </button>
 {#if unavailable}
@@ -33,7 +33,10 @@
     border: var(--border-width-thin) solid var(--icon-muted); border-radius: var(--radius-full);
     font-family: var(--lc-font); font-size: var(--lc-font-size); font-weight: 500; cursor: pointer;
     transition: background-color 0.15s ease;
+    min-width: 0; max-width: calc(100% - 4px);
   }
+  /* One line always. Were it ever cut, a screen reader still has the whole of it */
+  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .research-chip.on { background: var(--surface-highlighted); border-color: var(--action-primary); color: var(--action-primary); font-weight: 600; }
   .research-chip[aria-disabled='true'] { cursor: default; }
   .research-chip.unavailable { border-style: dashed; color: var(--text-muted); }
