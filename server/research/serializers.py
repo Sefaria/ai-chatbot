@@ -63,6 +63,13 @@ class ActiveSerializer(serializers.Serializer):
     sessionId = serializers.CharField(max_length=100)
 
 
+def _report(report: dict | None) -> dict | None:
+    """The report as the widget gets it: a sheet still being made (sheet.py) is not one."""
+    if report and "url" not in report.get("sheet", {"url": ""}):
+        return {key: value for key, value in report.items() if key != "sheet"}
+    return report
+
+
 def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
     """The run object, with the events after sequence number `after`, and again any earlier
     one that was completed since that one was the newest: the reader replaces it by `seq`."""
@@ -86,7 +93,7 @@ def run_payload(run: ResearchRun, owner_ids: list[str], after: int = 0) -> dict:
         "limitSeconds": run.limit_seconds,
         "stopReason": run.stop_reason or None,
         "events": list(events.values("seq", "type", "args")),
-        "report": run.report,
+        "report": _report(run.report),
         "reportMessageId": run.report_message_id or None,
         "runsLeft": limits.runs_left(owner_ids),
     }

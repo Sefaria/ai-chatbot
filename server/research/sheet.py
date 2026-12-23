@@ -3,15 +3,20 @@ A source sheet from a report, for the person to finish: its headings, and under 
 sources, each once, in the library's own words. None of the assistant's prose or translations.
 
 The sheet is saved unlisted, and its address is kept in the run's report, so there is one.
+While it is being made the report holds {"pending": <time>} in its place; no row stays locked.
+If Sefaria saved a sheet and its answer was lost, a retry makes a second unlisted one: Sefaria
+offers no key against that.
 """
 
 import asyncio
 import html
 import logging
+from datetime import datetime, timedelta
 
 import httpx
 from asgiref.sync import async_to_sync
 from django.db import transaction
+from django.utils import timezone
 
 from chat.auth import Actor
 from chat.V2.agent.sefaria_client import SefariaClient
@@ -24,7 +29,8 @@ from .report import _WORDS
 
 logger = logging.getLogger("chat.research")
 
-CLIENT_SECONDS = 15
+CLIENT_SECONDS = 15  # of one request
+TOTAL_SECONDS = 40  # of the whole sheet; a claim older than this is dead
 AT_ONCE = 8  # texts asked for together
 _SUMMARY = {
     "en": "Sources on the question: {question} Collected by Sefaria's Library Assistant (AI).",
@@ -34,6 +40,10 @@ _SUMMARY = {
 
 class SheetFailed(Exception):
     """The sheet was not made. Nothing was kept, so it can be asked for again."""
+
+
+class SheetPending(Exception):
+    """Another request is making this run's sheet now."""
 
 
 def _refs(items: list[dict]) -> list[str]:
@@ -111,29 +121,69 @@ async def _save(run: ResearchRun, actor: Actor, sections: list) -> dict:
     return {"id": sheet_id, "url": url, "skipped": len(refs) - len(texts)}
 
 
+def _locked(run_id) -> ResearchRun | None:
+    return ResearchRun.objects.select_for_update().filter(pk=run_id).first()
+
+
+def _keep(run: ResearchRun, sheet: dict | None) -> None:
+    """Put `sheet` in the run's report, or take the entry out. Call with the row locked."""
+    report = {key: value for key, value in run.report.items() if key != "sheet"}
+    run.report = {**report, "sheet": sheet} if sheet else report
+    run.save(update_fields=["report", "updated_at"])
+
+
+def _fresh(claim: dict) -> bool:
+    age = timezone.now() - datetime.fromisoformat(claim["pending"])
+    return age < timedelta(seconds=TOTAL_SECONDS)
+
+
+async def _save_in_time(run: ResearchRun, actor: Actor, sections: list) -> dict:
+    async with asyncio.timeout(TOTAL_SECONDS):
+        return await _save(run, actor, sections)
+
+
 def make_sheet(run_id, actor: Actor) -> dict:
     """The run's sheet, made on the first call: {"id", "url", "skipped"}.
 
-    The run's row stays locked while Sefaria is asked, so a second click waits for the first
-    and gets the same sheet.
+    The run is claimed, Sefaria is asked with no transaction open, and the sheet is then
+    stored. A second click meanwhile raises SheetPending.
     """
     with transaction.atomic():
-        run = ResearchRun.objects.select_for_update().get(pk=run_id)
-        if not run.report:
+        run = _locked(run_id)
+        if not run or not run.report:
             raise states.WrongState
         if sheet := run.report.get("sheet"):
-            return sheet
+            if "url" in sheet:
+                return sheet
+            if _fresh(sheet):
+                raise SheetPending
         sections = _sections(run.report)
         if not sections:
             raise states.WrongState
-        try:
-            sheet = async_to_sync(_save)(run, actor, sections)
-        except SheetFailed:
+        claim = {"pending": timezone.now().isoformat()}
+        _keep(run, claim)
+
+    try:
+        made = async_to_sync(_save_in_time)(run, actor, sections)
+    except BaseException as exc:
+        with transaction.atomic():
+            current = _locked(run_id)
+            if current and current.report and current.report.get("sheet") == claim:
+                _keep(current, None)
+        if not isinstance(exc, Exception) or isinstance(exc, SheetFailed):
             raise
-        except Exception as exc:
-            # The type only: messages of HTTP errors hold the ref.
-            logger.warning("research run=%s sheet error=%s", run.id, type(exc).__name__)
-            raise SheetFailed from exc
-        run.report = {**run.report, "sheet": sheet}
-        run.save(update_fields=["report", "updated_at"])
-    return sheet
+        # The type only: messages of HTTP errors hold the ref.
+        logger.warning("research run=%s sheet error=%s", run.id, type(exc).__name__)
+        raise SheetFailed from exc
+
+    with transaction.atomic():
+        current = _locked(run_id)
+        # Deleted with its chat meanwhile: nothing is put back, and the person still gets
+        # the address of the sheet that was saved.
+        if not current or not current.report:
+            return made
+        # Ours took too long and another's finished first
+        if "url" in (other := current.report.get("sheet") or {}):
+            return other
+        _keep(current, made)
+    return made

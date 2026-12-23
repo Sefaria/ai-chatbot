@@ -135,3 +135,25 @@ def test_a_second_claim_after_a_listed_work_is_not_kept():
     assert not_found(entry) == (
         "Not in Sefaria's library: Igrot Moshe. Meshiv Davar is not found in this research."
     )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "and no more weakly: keep its limits and reservations",
+        "hedge or humility stays as attribution",
+        'say whose time, never "today"',
+        "is not carried to another unless a source carries it",
+        "קשרו בין פריטים רק בקשר שהמקורות עצמם מראים",
+    ],
+)
+def test_the_voice_does_not_change_what_a_source_means(rule):
+    assert rule in said("he")
+
+
+def test_the_examples_are_on_another_subject_and_only_style():
+    examples = said("he").split("Examples of style only, never sources")[1].split("## Practice")[0]
+
+    assert "סוכה" in examples and "לדעתו" in examples
+    for copied in ("הציבור", "שכר", 'תשב"ץ', 'הרמב"ם'):
+        assert copied not in examples

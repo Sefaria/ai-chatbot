@@ -1,16 +1,18 @@
 """A source sheet from a report: an unlisted draft of its headings and sources."""
 
+import asyncio
 import json
 import threading
-import time
+from datetime import timedelta
 from urllib.parse import unquote
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from chat.V2.agent.sefaria_client import SefariaClient
-from research import states
+from research import sheet, states
 from research.models import ResearchRun
 from research.tests.helpers import OTHER_ID, STAFF_ID, make_run, token
 from research.tests.sefaria_fixtures import http_error
@@ -29,6 +31,7 @@ class Sefaria:
         self.texts = {}  # ref -> answer or exception, instead of the words of that ref
         self.answer = {"id": 613}
         self.slow = 0
+        self.saving = threading.Event()  # set when the sheet is being posted
 
     @property
     def sheet(self) -> dict:
@@ -56,7 +59,8 @@ def sefaria(monkeypatch, research_on):
 
         async def _post_form_json(self, endpoint, data, headers=None):
             assert endpoint == "api/sheets/"
-            time.sleep(fake.slow)
+            fake.saving.set()
+            await asyncio.sleep(fake.slow)
             fake.posts.append((json.loads(data["json"]), headers))
             return fake.answer
 
@@ -221,23 +225,93 @@ def test_a_deleted_research_has_no_sheet(sefaria):
     assert make_sheet(run).status_code == 404
 
 
+# --- While Sefaria is asked ---
+
+PENDING = (409, {"error": "sheet_pending"})
+
+
+def claimed(seconds_ago: float) -> ResearchRun:
+    at = timezone.now() - timedelta(seconds=seconds_ago)
+    return done(report=report(sheet={"pending": at.isoformat()}))
+
+
+def answered(response) -> tuple:
+    return response.status_code, response.json()
+
+
+def test_a_click_while_the_sheet_is_being_made_is_told_to_wait(sefaria):
+    assert answered(make_sheet(claimed(5))) == PENDING
+    assert not sefaria.asked and not sefaria.posts
+
+
+def test_a_claim_older_than_the_whole_limit_is_taken_over(sefaria):
+    run = claimed(sheet.TOTAL_SECONDS + 1)
+
+    assert make_sheet(run).json()["url"] == f"{SHEETS}613"
+
+
+def test_the_widget_is_not_given_a_claim_as_a_sheet(sefaria):
+    url = f"/api/v2/research/runs/{claimed(5).pk}"
+
+    body = APIClient().post(url, {"userId": token()}, format="json").json()
+
+    assert "sheet" not in body["report"] and body["report"]["title"]
+
+
+def test_the_whole_operation_has_one_limit_and_gives_up_its_claim(sefaria, monkeypatch):
+    monkeypatch.setattr(sheet, "TOTAL_SECONDS", 0.2)
+    sefaria.slow = 5
+    run = done()
+
+    assert answered(make_sheet(run)) == (502, {"error": "sheet_failed"})
+    assert "sheet" not in ResearchRun.objects.get(pk=run.pk).report
+
+
+def clicking(run, answers: list) -> threading.Thread:
+    """A click on its own connection, as another request has."""
+
+    def click():
+        try:
+            answers.append(answered(make_sheet(run)))
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=click)
+    thread.start()
+    return thread
+
+
+threaded = pytest.mark.skipif(connection.vendor != "postgresql", reason="needs row locks")
+
+
+@threaded
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="needs row locks")
 def test_two_clicks_at_once_make_one_sheet(sefaria):
     sefaria.slow = 0.5
     run, answers = done(), []
 
-    def click():
-        try:
-            answers.append(make_sheet(run).json())
-        finally:
-            connection.close()
-
-    clicks = [threading.Thread(target=click) for _ in range(2)]
-    for thread in clicks:
-        thread.start()
-    for thread in clicks:
+    first = clicking(run, answers)
+    assert sefaria.saving.wait(10)
+    second = clicking(run, answers)
+    for thread in (first, second):
         thread.join(timeout=20)
 
     assert len(sefaria.posts) == 1
-    assert answers == [{"url": f"{SHEETS}613", "skipped": 0}] * 2
+    assert answers == [PENDING, (200, {"url": f"{SHEETS}613", "skipped": 0})]
+
+
+@threaded
+@pytest.mark.django_db(transaction=True)
+def test_deleting_the_chat_does_not_wait_for_the_sheet(sefaria):
+    sefaria.slow = 1
+    run, answers = done(), []
+
+    click = clicking(run, answers)
+    assert sefaria.saving.wait(10)
+    states.discard(run.pk)
+    deleted_while_saving = click.is_alive()
+    click.join(timeout=20)
+
+    assert deleted_while_saving
+    assert ResearchRun.objects.get(pk=run.pk).report is None  # nothing put back
+    assert answers == [(200, {"url": f"{SHEETS}613", "skipped": 0})]

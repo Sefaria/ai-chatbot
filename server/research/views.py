@@ -47,6 +47,7 @@ ERROR_STATUS = {
     "daily_limit": 429,
     "busy": 429,
     "sheet_failed": 502,
+    "sheet_pending": 409,
 }
 
 
@@ -96,6 +97,8 @@ def research_endpoint(body_serializer=None):
                 return _error("wrong_state")
             except sheet.SheetFailed:
                 return _error("sheet_failed")
+            except sheet.SheetPending:
+                return _error("sheet_pending")
             except limits.LimitReached as exc:
                 return _error(exc.code)
             except planner.Refused as exc:
