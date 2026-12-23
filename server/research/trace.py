@@ -4,7 +4,9 @@ tool call, compaction of its context and model loop. record.py sends them as chi
 
 Only a run that is to be recorded (run.trace) is watched; any other keeps its loop as it is.
 Rows are written beside the work and in order: a tool has answered before its row is written,
-so neither the writing nor a failure of it can slow or change the research.
+so neither the writing nor a failure of it can change the research. Writing shares the worker's
+database thread, so the database cuts off a statement that stalls, and the end of a loop waits
+for its rows only so long.
 """
 
 import asyncio
@@ -19,7 +21,7 @@ from datetime import timedelta
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from . import record
@@ -31,6 +33,9 @@ logger = logging.getLogger("chat.research")
 
 # Of a tool's answer: the passages' full text is in ResearchSource.
 ANSWER_CHARS = 4000
+# Of each statement of a row's writing, a wait for a lock included, and of a flush.
+STATEMENT_MS = 2000
+FLUSH_SECONDS = 5
 
 # What the searches of the running tool call took (search.together).
 _SEARCHES: ContextVar[list | None] = ContextVar("research_searches", default=None)
@@ -53,6 +58,11 @@ def search_timed(name: str):
 
 def _insert(run_id, row: dict) -> None:
     with transaction.atomic():
+        if connection.vendor == "postgresql":  # until the commit
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('statement_timeout', %s, true)", [str(STATEMENT_MS)]
+                )
         # The lock a deletion takes (states.discard): nothing is written after one.
         live = ResearchRun.objects.select_for_update(no_key=True).filter(
             pk=run_id, trace__in=(record.PENDING, record.SENDING, record.SENT)
@@ -62,6 +72,8 @@ def _insert(run_id, row: dict) -> None:
             return
         ResearchTrace.objects.create(run_id=run_id, seq=last[0] + 1, **row)
         ResearchRun.objects.filter(pk=run_id).update(trace_seq=last[0] + 1)
+        # With the row, however late it is: a record already sent is to be sent again
+        record.changed(ResearchRun.objects.filter(pk=run_id))
 
 
 class Trace:
@@ -95,14 +107,12 @@ class Trace:
             logger.warning("research run=%s trace error=%s", self.run.pk, type(exc).__name__)
 
     async def flush(self) -> None:
-        """Wait for the rows; a record already sent is then to be sent again."""
+        """Wait for the rows, but not for long: those still to come are written meanwhile."""
         if not self._last:
             return
-        await asyncio.shield(self._last)
-        try:
-            await sync_to_async(record.changed)(ResearchRun.objects.filter(pk=self.run.pk))
-        except Exception as exc:
-            logger.warning("research run=%s trace error=%s", self.run.pk, type(exc).__name__)
+        done, _ = await asyncio.wait({self._last}, timeout=FLUSH_SECONDS)
+        if not done:
+            logger.warning("research run=%s trace error=TimeoutError", self.run.pk)
 
     def wrap(self, tool: Tool) -> Tool:
         async def run(data: dict):

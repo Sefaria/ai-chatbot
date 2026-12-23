@@ -425,8 +425,9 @@ root span's metrics hold only what no child has (the guardrail, a provider's hig
 run's whole cost and tokens are in its metadata. Spans are sent in requests of about 3 MB, with ids
 made from the run and the row's `seq`, so sending again replaces them. Rows are written only for a
 run that is to be recorded, beside the work and after each call has answered: a write that fails is
-logged (type only) and the research goes on. So production, with the setting empty, keeps no
-process.
+logged (type only) and the research goes on. Writing shares the worker's database thread, so the
+database cuts off a statement of it after 2 s and the end of a loop waits at most 5 s for its rows.
+So production, with the setting empty, keeps no process.
 
 The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
 status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`

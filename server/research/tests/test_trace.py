@@ -4,6 +4,7 @@ No model and no network: the loops are fakes. Its spans are in test_trace_spans.
 import io
 import json
 import logging
+import time
 from datetime import timedelta
 from decimal import Decimal
 
@@ -174,6 +175,59 @@ def test_writing_a_row_does_not_hold_up_the_call(recording, monkeypatch):
     async_to_sync(go)()
 
     assert order == ["answered", "written"]
+
+
+def written_alone(run, caplog, monkeypatch):
+    """One row written and flushed for `run`: the seconds the flush took."""
+    one = trace.Trace(run, "plan")
+    monkeypatch.setattr(logging.getLogger("chat"), "propagate", True)
+
+    async def go():
+        now = timezone.now()
+        one.add("tool", "look_find", now, now, {"input": {}})
+        started = time.monotonic()
+        await one.flush()
+        took = time.monotonic() - started
+        await one._last
+        return took
+
+    with caplog.at_level(logging.WARNING, "chat.research"):
+        return async_to_sync(go)()
+
+
+def test_a_slow_write_does_not_hold_up_the_run_and_its_row_is_still_sent(
+    recording, monkeypatch, caplog
+):
+    real = trace._insert
+
+    def slow(*args):
+        time.sleep(1)
+        real(*args)
+
+    monkeypatch.setattr(trace, "_insert", slow)
+    monkeypatch.setattr(trace, "FLUSH_SECONDS", 0.1, raising=False)
+    run = make_run(trace="sent", status="done")
+
+    assert written_alone(run, caplog, monkeypatch) < 0.8
+    assert "trace error=TimeoutError" in caplog.text
+    assert rows(run) and reload(run).trace == "pending"
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="Postgres only")
+def test_the_database_cuts_off_a_write_that_stalls(recording, monkeypatch, caplog):
+    """Heartbeats and events share the writer's thread and wait for its lock on the run."""
+
+    def stall(**kwargs):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_sleep(3)")
+
+    monkeypatch.setattr(ResearchTrace.objects, "create", stall)
+    monkeypatch.setattr(trace, "STATEMENT_MS", 100, raising=False)
+    run = make_run(trace="sent", status="done")
+
+    assert written_alone(run, caplog, monkeypatch) < 2
+    assert "trace error=OperationalError" in caplog.text
+    assert reload(run).trace == "sent" and not rows(run)
 
 
 def test_a_crash_and_a_second_attempt_go_on_numbering(recording):
