@@ -184,3 +184,35 @@ async def test_what_was_read_bears_out_quotes(search):
         connection.close()  # this thread's own
 
     await sync_to_async(check)()
+
+
+async def test_links_carry_a_hebrew_name_only_where_the_answer_has_one():
+    search, _ = backend(
+        {
+            "api/links/Genesis 1:1": [
+                {"sourceRef": "Rashi on Genesis 1:1:1", "sourceHeRef": "רש״י על בראשית א׳:א׳:א׳"},
+                {"sourceRef": "Ramban on Genesis 1:1:1"},
+            ]
+        }
+    )
+
+    links = await search.links("Genesis 1:1")
+
+    assert [(link.ref, link.he_ref) for link in links] == [
+        ("Rashi on Genesis 1:1:1", "רש״י על בראשית א׳:א׳:א׳"),
+        ("Ramban on Genesis 1:1:1", ""),
+    ]
+    assert "רש״י" not in render(links)
+
+
+async def test_pageindex_search_keeps_the_hebrew_name_of_each_hit(pageindex):
+    search = PageIndexBackend(url=pageindex.url, token=TOKEN, base_url=BASE_URL)
+    try:
+        hits = await search.find("evening Shema")
+    finally:
+        await search.close()
+
+    named = {hit.ref: hit.he_ref for hit in hits}
+    assert named["Jerusalem Talmud Berakhot 1:1"] == "תלמוד ירושלמי ברכות א׳:א׳"
+    assert all(named.values())
+    assert not any(he in render(hits) for he in named.values())

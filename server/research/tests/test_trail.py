@@ -319,3 +319,58 @@ def test_the_model_is_told_the_plan_lines_by_number():
 
     assert "1. When\n2. How late" in agent._task()
     assert "plan_line" in system_prompt(SOURCES)
+
+
+# --- Hebrew names for places that were never opened ---
+
+
+def test_a_search_names_in_hebrew_what_the_word_search_named(sefaria_tools):
+    sefaria_tools.meaning = MEANING
+    words = [Hit("Shabbat 137a:18", "result text", "שבת קל״ז א:י״ח"), Hit("Ruth 1:1", "x")]
+    agent = agent_for(Library(words))
+
+    reply = call(agent, "find", query="q")
+
+    assert args(agent)["results"] == [
+        {"ref": "Shabbat 137a:18", "he": "שבת קל״ז א:י״ח", "by": ["words"]},
+        {"ref": "Berakhot 2a:1", "by": ["meaning"]},
+        {"ref": "Ruth 1:1", "by": ["words"]},
+    ]
+    assert "שבת" not in reply.text  # the model reads what it read before
+
+
+def test_a_links_step_names_in_hebrew_what_the_library_named(sefaria_tools):
+    class Linked(Library):
+        async def links(self, ref, work=""):
+            return [Link("Exodus 2:2", "Tanakh", he_ref="שמות ב׳:ב׳"), Link("Ruth 1:1", "Tanakh")]
+
+    agent = agent_for(Linked())
+
+    reply = call(agent, "links", ref="Genesis 1:1")
+
+    assert args(agent, "links")["results"] == [
+        {"ref": "Exodus 2:2", "he": "שמות ב׳:ב׳"},
+        {"ref": "Ruth 1:1"},
+    ]
+    assert "שמות" not in reply.text
+
+
+def test_the_links_of_a_place_a_search_named_are_titled_in_hebrew(sefaria_tools):
+    agent = agent_for(Library([Hit("Genesis 1:1", "x", "בראשית א׳:א׳")]))
+    call(agent, "find", query="q")
+
+    call(agent, "links", ref="Genesis 1:1")
+
+    assert args(agent, "links")["he"] == "בראשית א׳:א׳"
+
+
+def test_a_dictionary_lookup_names_its_entries_in_hebrew(sefaria_tools):
+    sefaria_tools.entries = [
+        {"ref": "BDB, x", "he_ref": "BDB, א", "headword": "x", "text": "meaning of x"}
+    ]
+    agent = agent_for()
+
+    reply = call(agent, "dictionary", word="חסד")
+
+    assert args(agent)["results"] == [{"ref": "BDB, x", "he": "BDB, א", "by": ["dictionary"]}]
+    assert "BDB, א" not in reply.text

@@ -113,7 +113,7 @@ def sefaria_tools(monkeypatch):
         async def clarify_name_argument(self, name, limit=None, type_filter=None):
             return await stub.answer("clarify_name", stub.names, name, type_filter)
 
-        async def search_in_dictionaries(self, query):
+        async def search_in_dictionaries(self, query, with_he_ref=False):
             return await stub.answer("search_in_dictionaries", stub.entries, query)
 
         async def close(self):

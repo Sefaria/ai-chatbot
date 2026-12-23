@@ -57,6 +57,7 @@ class DictionaryEntry:
     headword: str
     lexicon: str
     text: str
+    he_ref: str = ""
 
 
 def _status(exc: Exception) -> int | None:
@@ -157,13 +158,14 @@ class SefariaTools:
         return list(dict.fromkeys(keys))[:MAX_SUGGESTIONS]
 
     async def dictionary(self, word: str) -> list[DictionaryEntry]:
-        found = await self.client.search_in_dictionaries(word)
+        found = await self.client.search_in_dictionaries(word, with_he_ref=True)
         return [
             DictionaryEntry(
                 e["ref"],
                 e.get("headword") or "",
                 e.get("lexicon_name") or "",
                 _short(plain_text(e.get("text") or ""), MAX_ENTRY_CHARS),
+                e.get("he_ref") or "",
             )
             for e in found[:MAX_ENTRIES]
             if e.get("ref")

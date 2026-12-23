@@ -351,7 +351,8 @@ class PageIndexBackend:
             snippet = plain_text(_string(hit["sentence"]))
             if hit["kind"] == "node":  # its sentence is a summary, not the library's words
                 snippet = f"(summary) {snippet}"
-            hits.setdefault(hit["ref"], Hit(_string(hit["ref"]), snippet))
+            he_ref = _string(hit.get("he_ref") or "")
+            hits.setdefault(hit["ref"], Hit(_string(hit["ref"]), snippet, he_ref))
         return list(hits.values())[:limit]
 
     # --- browse ---

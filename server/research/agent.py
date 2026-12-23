@@ -605,6 +605,9 @@ class ResearchAgent:
                 search["failed"] = silent[search["name"]]
             else:
                 search["hits"] = len(hits[search["name"]])
+        for _, results in found:
+            for hit in results:
+                self.trail.name(hit.ref, hit.he_ref)
         merged = merge(found)
         await sync_to_async(self._done)(seq, args, [(hit.ref, by) for hit, by in merged])
         notes += [f"The search by {name} did not answer this time." for name in silent]
@@ -638,6 +641,8 @@ class ResearchAgent:
             await sync_to_async(self._done)(seq, args, [])
             raise
         args["searches"][0]["hits"] = len(entries)
+        for entry in entries:
+            self.trail.name(entry.ref, entry.he_ref)
         results = [(entry.ref, ["dictionary"]) for entry in entries]
         await sync_to_async(self._done)(seq, args, results)
         return render_entries(entries)
@@ -678,11 +683,12 @@ class ResearchAgent:
 
     async def _links(self, ref: str, work: str) -> str:
         links = await self.backend.links(ref, work=work)
-        opened = await sync_to_async(self.ledger.find)(ref)
+        for link in links:
+            self.trail.name(link.ref, link.he_ref)
         args = {
             "ref": ref,
             **({"work": work} if work else {}),
-            "he": opened.he_ref if opened else "",
+            "he": await sync_to_async(self.trail.he)(ref),
             **self.trail.came_from(ref),
             "hits": len(links),
         }

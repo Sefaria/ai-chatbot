@@ -168,7 +168,10 @@ class SefariaBackend:
         data = await self._get("api/links", ref, {"with_text": "0"})
         links = {
             link["sourceRef"]: Link(
-                link["sourceRef"], link.get("category", ""), link.get("index_title") or ""
+                link["sourceRef"],
+                link.get("category", ""),
+                link.get("index_title") or "",
+                link.get("sourceHeRef") or "",
             )
             for link in data
             if link.get("sourceRef")

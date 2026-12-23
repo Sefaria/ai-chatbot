@@ -53,6 +53,7 @@ class BackendError(Exception):
 class Hit:
     ref: str
     snippet: str
+    he_ref: str = ""  # its Hebrew name, when the search's own answer has it
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ class Link:
     ref: str
     category: str
     work: str = ""  # the book it is in; "" when the backend does not say
+    he_ref: str = ""  # its Hebrew name, when the answer has it
 
 
 class Links(list):

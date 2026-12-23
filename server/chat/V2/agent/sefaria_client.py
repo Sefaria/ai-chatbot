@@ -407,8 +407,14 @@ class SefariaClient:
             return {"error": f"Could not find valid filter path for book '{book_name}'"}
         return await self.text_search(query, [filter_path], size)
 
-    async def search_in_dictionaries(self, query: str) -> list[dict[str, Any]]:
-        """Search within Jewish reference dictionaries."""
+    async def search_in_dictionaries(
+        self, query: str, with_he_ref: bool = False
+    ) -> list[dict[str, Any]]:
+        """Search within Jewish reference dictionaries.
+
+        `with_he_ref` adds each entry's Hebrew ref. The chat tool leaves it out, so that what
+        its model reads stays as it was.
+        """
         response = await self._search(query, LEXICON_SEARCH_FILTERS, 8)
         hits = response.get("hits", {}).get("hits", [])
 
@@ -420,6 +426,7 @@ class SefariaClient:
                     hit.get("_source", {}).get("path", ""), hit.get("_source", {}).get("path", "")
                 ),
                 "text": hit.get("_source", {}).get("exact"),
+                **({"he_ref": hit.get("_source", {}).get("heRef")} if with_he_ref else {}),
             }
             for hit in hits
         ]
