@@ -67,6 +67,13 @@ class FakePageIndex:
         async def call_tool(ctx, params):
             args = dict(params.arguments or {})
             self.calls.append((params.name, args))
+            if "Oversize 1" in args.values():
+                text = json.dumps({"text": "x" * 3_000_000})
+                return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
+            if "Hang 1" in args.values():
+                import anyio
+
+                await anyio.sleep(30)
             text, is_error = self.answers.get(
                 call_key(params.name, args), (f"no fixture for {params.name}", True)
             )

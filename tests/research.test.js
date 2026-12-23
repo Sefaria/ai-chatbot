@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
-  parsePlan, clock, refLink, groupSources, isLastSearch, numberSources, readSoFar, withResearchRuns, historyStatusKey
+  parsePlan, clock, refLink, groupSources, hebrewNumber, isLastSearch, labelOf, numberSources, readSoFar, withResearchRuns, historyStatusKey
 } from '../src/lib/research.js';
 
 const contract = (name) => JSON.parse(readFileSync(
@@ -202,7 +202,7 @@ test('sources are grouped by category in the library\'s order, each name once', 
   ];
   const shape = (lang) => groupSources(sources, lang).map(({ category, items }) => [category.key, items.length]);
   assert.deepEqual(shape('en'), [['mishnah', 1], ['talmud', 2], ['commentary', 1], ['other', 2]]);
-  assert.deepEqual(shape('he'), [['mishnah', 1], ['talmud', 1], ['commentary', 1], ['other', 2]]);
+  assert.deepEqual(shape('he'), [['mishnah', 1], ['talmud', 2], ['commentary', 1], ['other', 2]]);
 });
 
 test('what a run has read links to the Sefaria the widget is on', () => {
@@ -225,7 +225,7 @@ test('a report numbers its sources in the order they are read, one number a name
   assert.deepEqual([...numberSources(report, sources, 'en')],
     [['Avot 4:5', 1], ['Ketubot 105a:11', 2], ['Ketubot 105a:7', 3], ['Unlisted 3', 4], ['Never cited 1', 5]]);
   assert.deepEqual([...numberSources(report, sources, 'he')],
-    [['אבות ד׳:ה׳', 1], ['כתובות ק״ה א', 2], ['Unlisted 3', 3], ['Never cited 1', 4]]);
+    [['אבות ד׳:ה׳', 1], ['כתובות ק״ה א:י״א', 2], ['כתובות ק״ה א:ז׳', 3], ['Unlisted 3', 4], ['Never cited 1', 5]]);
 });
 
 test('the last search left cannot be switched off', () => {
@@ -233,4 +233,18 @@ test('the last search left cannot be switched off', () => {
   assert.equal(isLastSearch(sources, 'semantic'), false);
   assert.equal(isLastSearch({ ...sources, pageindex: false }, 'semantic'), true);
   assert.equal(isLastSearch({ ...sources, pageindex: false }, 'topics'), false);
+});
+
+test('a line of a page has its own Hebrew name', () => {
+  const name = (ref, he) => labelOf({ ref, he }, 'he');
+  assert.equal(name('Ketubot 105a:7', 'כתובות ק״ה א'), 'כתובות ק״ה א:ז׳');
+  assert.equal(name('Genesis 1:26', 'בראשית א׳'), 'בראשית א׳:כ״ו');
+  assert.equal(name('Ran on Nedarim 37a:5:1', 'ר״ן על נדרים ל״ז א'), 'ר״ן על נדרים ל״ז א:ה׳:א׳');
+  assert.equal(name('Genesis 1:1-3', 'בראשית א׳'), 'בראשית א׳:א׳-ג׳');
+  // Named in full already, or not by numbers
+  assert.equal(name("Shulchan Arukh, Yoreh De'ah 246:5", 'שולחן ערוך, יורה דעה רמ״ו:ה׳'), 'שולחן ערוך, יורה דעה רמ״ו:ה׳');
+  assert.equal(name('Sefer HaTashbetz, Part I 142', 'ספר התשב״ץ, חלק ראשון קמ״ב'), 'ספר התשב״ץ, חלק ראשון קמ״ב');
+  assert.equal(name('Kuzari, Introduction', 'כוזרי, הקדמה'), 'כוזרי, הקדמה');
+  assert.equal(labelOf({ ref: 'Genesis 1:26', he: 'בראשית א׳' }, 'en'), 'Genesis 1:26');
+  assert.deepEqual([15, 16, 115, 246, 7, 500].map(hebrewNumber), ['ט״ו', 'ט״ז', 'קט״ו', 'רמ״ו', 'ז׳', 'ת״ק']);
 });

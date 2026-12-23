@@ -18,6 +18,7 @@ from claude_agent_sdk import (
     ClaudeAgentOptions,
     ClaudeSDKClient,
     ResultMessage,
+    SystemMessage,
     TextBlock,
     ToolAnnotations,
     create_sdk_mcp_server,
@@ -32,6 +33,7 @@ SERVER = "research"
 # A whole passage must reach the model: the ledger holds what it was shown.
 MAX_RESULT_CHARS = 200_000
 INTERRUPT_SECONDS = 2
+SUMMARY_TOKENS = 8_000  # written when the CLI shortens a full context, about
 _ENDINGS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget"}
 
 
@@ -54,6 +56,15 @@ def _usage(data: dict | None, before: Usage | None = None) -> Usage:
         data.get("cache_creation_input_tokens") or before.cache_creation_tokens,
         data.get("cache_read_input_tokens") or before.cache_read_tokens,
     )
+
+
+def _shortened(message: SystemMessage) -> Usage | None:
+    """What it cost, about, when the CLI put a summary in place of a full context. It reports no
+    usage for that call, though its own total and its budget include it."""
+    if message.subtype != "compact_boundary":
+        return None
+    read = (message.data.get("compact_metadata") or {}).get("pre_tokens")
+    return Usage(read if isinstance(read, int) else 0, SUMMARY_TOKENS)
 
 
 class _Open:
@@ -114,6 +125,7 @@ class ClaudeSDKLoop:
     ) -> LoopResult:
         result = LoopResult("", "error")
         streaming: _Open | None = None
+        summaries = 0
         with tempfile.TemporaryDirectory(prefix="research-") as folder:
             options = self.options(system, tools, limits, Path(folder))
             try:
@@ -129,6 +141,10 @@ class ClaudeSDKLoop:
                             result.text = "".join(
                                 b.text for b in message.content if isinstance(b, TextBlock)
                             )
+                        elif isinstance(message, SystemMessage):
+                            if shortened := _shortened(message):
+                                summaries += 1
+                                await on_usage(f"summary-{summaries}", self.model, shortened)
                         elif isinstance(message, ResultMessage):
                             result.usage = _usage(message.usage)
                             result.cost_usd = message.total_cost_usd

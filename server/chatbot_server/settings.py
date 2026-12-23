@@ -333,9 +333,7 @@ RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
 DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
     os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "150")
 )
-DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(
-    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "0.4")
-)
+DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "2"))
 DEEP_RESEARCH_PLAN_SECONDS = int(os.environ.get("DEEP_RESEARCH_PLAN_SECONDS", "60"))
 # A question not answered or a plan not started expires after this long
 DEEP_RESEARCH_PLAN_TTL_HOURS = int(os.environ.get("DEEP_RESEARCH_PLAN_TTL_HOURS", "24"))

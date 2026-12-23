@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 from claude_agent_sdk.types import StreamEvent
 from django.core.exceptions import ImproperlyConfigured
@@ -164,6 +164,21 @@ def test_usage_is_reported_as_each_message_is_streamed():
     assert client.prompt == "Task."
     assert seen[0] == ("m1", MODEL, Usage(1000, 1))
     assert seen[-1] == ("m1", MODEL, Usage(1000, 300, 0, 50))
+
+
+def test_the_summary_of_a_full_context_is_charged():
+    full = SystemMessage(
+        subtype="compact_boundary",
+        data={"compact_metadata": {"trigger": "auto", "pre_tokens": 250_000}},
+    )
+    odd = SystemMessage(subtype="compact_boundary", data={})
+    other = SystemMessage(subtype="init", data={})
+    _, seen = run_loop(FakeClient([other, full, odd]))
+
+    assert [(i, u.input_tokens, u.output_tokens) for i, _, u in seen] == [
+        ("summary-1", 250_000, 8_000),
+        ("summary-2", 0, 8_000),
+    ]
 
 
 def test_a_whole_passage_reaches_the_model():

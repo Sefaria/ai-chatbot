@@ -184,13 +184,14 @@ def test_a_book_holds_both_searches(sefaria_tools):
     assert "does not cover every book" in reply.text
 
 
-def test_a_category_is_left_to_the_word_search(sefaria_tools):
+@pytest.mark.parametrize("category", ["Tanakh/Torah", "Talmud", "Jewish Thought"])
+def test_a_category_is_left_to_the_word_search(sefaria_tools, category):
     agent = agent_for(Words([]))
 
-    reply = call(agent, "find", query="q", book="Tanakh/Torah")
+    reply = call(agent, "find", query="q", book=category)
 
     assert not sefaria_tools.calls
-    assert "only the word search looked in Tanakh/Torah" in reply.text
+    assert f"only the word search looked in {category}" in reply.text
 
 
 def test_without_the_word_search_a_category_is_not_applied_and_said_so(sefaria_tools):

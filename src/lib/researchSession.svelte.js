@@ -27,6 +27,9 @@ export function createResearch(host) {
   // The run whose report is open over the chat, and where each report was left
   let reading = $state(null);
   const places = new Map();
+  // Where to search: the choice as shown, and as the server last had it
+  let choice = null;
+  let saved = null;
   let saving = null;
   let requested = '';
   let followed = null;
@@ -87,7 +90,10 @@ export function createResearch(host) {
     const mine = epoch;
     try {
       const result = await api().capability();
-      if (mine === epoch && result.enabled === true) capability = result;
+      if (mine === epoch && result.enabled === true) {
+        capability = result;
+        choice = saved = result.sources ?? null;
+      }
     } catch {
       // Not offered
     }
@@ -325,20 +331,27 @@ export function createResearch(host) {
     get sources() { return capability?.sources ?? null; },
     /** Switch one on or off, for this person from now on. False when it could not be saved. */
     async setSource(name, on) {
-      const before = capability.sources;
-      const next = { ...before, [name]: on };
       const mine = epoch;
-      capability.sources = next;
-      const request = api().preferences(Object.keys(next).filter((key) => next[key]));
+      const change = (chosen) => {
+        choice = chosen;
+        capability.sources = { ...chosen };
+      };
+      change({ ...(choice ?? capability.sources), [name]: on });
+      const asked = choice;
+      // One after another, so that the last choice is also the last one saved
+      const request = Promise.resolve(saving).then(() =>
+        api().preferences(Object.keys(asked).filter((key) => asked[key])));
       saving = request.then(() => {}, () => {});
+      let kept;
       try {
-        const { sources } = await request;
-        if (mine === epoch) capability.sources = sources;
-        return true;
+        ({ sources: kept } = await request);
       } catch {
-        if (mine === epoch) capability.sources = before;
-        return false;
+        // Kept as it was: what is on the server now is what to show
       }
+      if (mine !== epoch) return true;
+      if (kept) saved = kept;
+      if (choice === asked) change(saved ?? { ...asked, [name]: !on });
+      return !!kept;
     },
 
     /** Stop, or Cancel before it started: the question then goes back to the text box. */

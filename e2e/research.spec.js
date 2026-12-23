@@ -636,6 +636,30 @@ test('where to search is chosen on the plan and kept, with one search always on'
   await expect(assistant.heading('running.title')).toBeVisible();
 });
 
+test('quick changes to where to search end on the last one, also when an early one is not saved', async ({ page, context }) => {
+  const { assistant } = await setUp(page, context);
+  const sent = [];
+  await context.route('**/api/v2/research/preferences', async (route) => {
+    const { sources } = route.request().postDataJSON();
+    sent.push(sources);
+    const first = sent.length === 1;
+    await new Promise((resolve) => setTimeout(resolve, first ? 700 : 50));
+    if (first) return route.fulfill({ status: 500, json: {} });
+    const all = ['pageindex', 'semantic', 'topics', 'dictionaries'];
+    return route.fulfill({ json: { sources: Object.fromEntries(all.map((name) => [name, sources.includes(name)])) } });
+  });
+  await assistant.askResearch(QUESTION);
+  await assistant.research.getByRole('button', { name: /^Where to search/ }).click();
+  await assistant.searchSwitch('semantic').click();
+  await assistant.searchSwitch('topics').click();
+
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(assistant.research.getByRole('button', { name: 'Where to search (2 of 4)' })).toBeVisible();
+  expect(sent[1]).toEqual(['pageindex', 'dictionaries']);
+  await expect(assistant.searchSwitch('semantic')).not.toBeChecked();
+  await expect(assistant.searchSwitch('topics')).not.toBeChecked();
+});
+
 test('a server that gives no choice of sources shows none', async ({ page, context }) => {
   const { assistant } = await setUp(page, context, { capability: { sources: undefined } });
   await assistant.askResearch(QUESTION);

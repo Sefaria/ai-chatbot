@@ -35,6 +35,11 @@ PROMPT = Path(__file__).parent / "prompts" / "research.md"
 _ONLY_IF = re.compile(r"<!-- if ([a-z ]+) -->\n(.*?)<!-- end -->\n", re.DOTALL)
 # The event of a tool that failed: the widget knows these types only.
 _FAILED_AS = {"find": "search", "dictionary": "search", "topic": "browse"}
+# Names of the library's top categories: a part of the library, not a book.
+_CATEGORIES = frozenset(
+    "tanakh mishnah talmud midrash halakhah kabbalah liturgy tosefta chasidut musar responsa "
+    "reference targum".split()
+) | {"jewish thought", "second temple"}
 MAX_NOTES = 40
 # Turns beyond the tool calls: notes, the report, its repair and the closing word.
 EXTRA_TURNS = 20
@@ -353,7 +358,7 @@ class ResearchAgent:
     async def _find(self, query: str, book: str) -> str:
         await self._event("search", {"query": query})
         # Search by meaning can be held to one book, not to a part of the library.
-        category = "/" in book
+        category = "/" in book or book.casefold() in _CATEGORIES
         searches, notes = {}, []
         if WORDS in self.sources:
             searches["words"] = self.backend.find(query, book=book)

@@ -48,7 +48,7 @@ async def test_the_token_is_sent_only_in_the_authorization_header(fake, search, 
     assert TOKEN not in json.dumps(fake.calls)
     assert TOKEN not in caplog.text
     assert TOKEN not in render(passage)
-    assert TOKEN not in repr(search) + repr(vars(search).get("_client"))
+    assert TOKEN not in repr(search) + repr([vars(c) for c in vars(search)["_idle"]])
 
 
 async def test_no_log_line_holds_a_query_or_a_ref(fake, search, caplog):
@@ -110,6 +110,38 @@ async def test_a_call_that_hangs_is_given_up(fake, search, monkeypatch):
     fake.mode = "hang"
     with pytest.raises(BackendError):
         await search.read("Genesis 1:1")
+
+
+async def test_a_call_that_fails_or_hangs_takes_no_other_with_it(fake, search, monkeypatch):
+    import asyncio
+    import time
+
+    monkeypatch.setattr(pageindex, "CALL_SECONDS", 1)
+    monkeypatch.setattr(pageindex, "TOTAL_SECONDS", 1)
+    started = time.monotonic()
+    answers = await asyncio.gather(
+        search.resolve("Oversize 1"),
+        search.resolve("Hang 1"),
+        *[search.read("Genesis 1:1") for _ in range(4)],
+        return_exceptions=True,
+    )
+
+    assert [type(a).__name__ for a in answers] == ["BackendError"] * 2 + ["Passage"] * 4
+    # Read once each: none was cut off and asked again
+    assert sum(args.get("ref") == "Genesis 1:1" for _, args in fake.calls) == 4
+    assert time.monotonic() - started < 5
+
+
+async def test_a_call_given_up_from_outside_leaves_the_next_one_a_sound_connection(fake, search):
+    import asyncio
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await search.resolve("Hang 1")
+
+    assert (await search.read("Genesis 1:1")).ref == "Genesis 1:1"
+    await search.close()
+    assert not search._busy and not search._idle
 
 
 # --- Bad answers ---

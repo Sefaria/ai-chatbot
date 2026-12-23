@@ -53,7 +53,7 @@ MIN_SPELLING_LETTERS = 4  # שיר and שר are two words; לעסק and לעסו
 MAX_ABBREVIATED_WORDS = 4  # ה"מ is הני מילי
 MIN_OPENING_WORDS = 4  # of a quote that leaves out only a prefix of its first word
 NEGATION_LOOKBACK = 3  # words before a near stretch that may not negate it
-# Enough of a bound on the work: a search backend caps a passage at 40,000 characters a read.
+# Enough of a bound on the work: a search backend caps what it gives in one read.
 MAX_STARTS = 200  # words that fit in more places than this are no one stretch, and cost seconds
 
 _GERESH = "'׳’"

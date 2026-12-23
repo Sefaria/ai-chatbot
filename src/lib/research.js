@@ -152,10 +152,36 @@ const OTHER = { name: '', key: 'other', color: 'var(--text-muted)' };
 /** How a source's category is worded and coloured; a missing or unknown one is "other". */
 export const categoryOf = (name) => CATEGORIES.find((category) => category.name === name) ?? OTHER;
 
-/** A source's name in the reader's language. */
-export const labelOf = (source, lang) => (lang === 'he' && source.he) || source.ref;
+const HEBREW_NUMBERS = [[400, 'ת'], [300, 'ש'], [200, 'ר'], [100, 'ק'], [90, 'צ'], [80, 'פ'], [70, 'ע'], [60, 'ס'], [50, 'נ'],
+  [40, 'מ'], [30, 'ל'], [20, 'כ'], [10, 'י'], [9, 'ט'], [8, 'ח'], [7, 'ז'], [6, 'ו'], [5, 'ה'], [4, 'ד'], [3, 'ג'], [2, 'ב'], [1, 'א']];
 
-/** Each source once by the name it is shown under: a Hebrew name can cover several lines of a page. */
+/** 7 → ז׳, 26 → כ״ו, 15 → ט״ו */
+export function hebrewNumber(number) {
+  let left = number;
+  let letters = '';
+  for (const [value, letter] of HEBREW_NUMBERS) {
+    while (left >= value) {
+      letters += letter;
+      left -= value;
+    }
+  }
+  letters = letters.replace('יה', 'טו').replace('יו', 'טז');
+  return letters.length > 1 ? `${letters.slice(0, -1)}״${letters.at(-1)}` : `${letters}׳`;
+}
+
+/**
+ * A source's name in the reader's language. A line of a page has the page's Hebrew name, so the
+ * parts it lacks come from the ref: "Ketubot 105a:7" is כתובות ק״ה א:ז׳.
+ */
+export function labelOf(source, lang) {
+  if (lang !== 'he' || !source.he) return source.ref;
+  const place = source.ref.match(/ (\d+[ab]?(?::\d+)*(?:-\d+)?)$/)?.[1].split(':') ?? [];
+  const missing = place.slice(source.he.split(':').length);
+  const hebrew = (part) => part.split('-').map((number) => hebrewNumber(+number)).join('-');
+  return [source.he, ...missing.map(hebrew)].join(':');
+}
+
+/** Each source once by the name it is shown under. */
 export function distinct(sources, lang) {
   const seen = new Set();
   return sources.filter((source) => !seen.has(labelOf(source, lang)) && seen.add(labelOf(source, lang)));

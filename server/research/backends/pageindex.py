@@ -264,13 +264,24 @@ class PageIndexBackend:
         """`base_url` is the run's Sefaria, for links to what was read."""
         self.url, self._token = url, token
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
-        self._client: _Connection | None = None
+        # Calls run beside each other, each on a connection of its own while it lasts, so that
+        # one that fails, hangs or is given up takes no other with it.
+        self._idle: list[_Connection] = []
+        self._busy: set[_Connection] = set()
+        self._closing: set[asyncio.Task] = set()
         self._slots = asyncio.Semaphore(CONCURRENT_CALLS)
 
     async def close(self) -> None:
-        connection, self._client = self._client, None
-        if connection:
-            await connection.close()
+        for connection in [*self._idle, *self._busy]:
+            self._drop(connection)
+        self._idle.clear()
+        await asyncio.gather(*self._closing)
+
+    def _drop(self, connection: _Connection) -> None:
+        """Close it without waiting: whoever gave up on it has no time for that."""
+        task = asyncio.create_task(connection.close())
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
 
     async def _send(self, tool: str, args: dict) -> tuple[str, bool]:
         """(text, is it an error) of one tool call, retried while it does not get through."""
@@ -280,24 +291,29 @@ class PageIndexBackend:
         deadline = loop.time() + TOTAL_SECONDS
         delays = list(RETRY_DELAYS)
         while True:
-            connection = self._client
-            if connection is None:
-                connection = self._client = _Connection(self.url, self._token)
+            connection = self._idle.pop() if self._idle else _Connection(self.url, self._token)
+            self._busy.add(connection)
+            answered = False
             try:
                 async with asyncio.timeout(min(CALL_SECONDS, max(deadline - loop.time(), 0))):
                     client = await connection.connected()
                     result = await client.call_tool_mcp(tool, args)
-                return result.content[0].text, bool(result.is_error)
+                text = result.content[0].text
+                answered = True
+                return text, bool(result.is_error)
             except Exception as exc:
                 why = connection.why(exc)
-                if self._client is connection:
-                    self._client = None
-                await connection.close()
                 final = connection.wire.too_large or connection.wire.status in (401, 403)
                 if final or not delays or loop.time() + delays[0] >= deadline:
                     logger.warning("pageindex tool=%s failed: %s", tool, why)
                     raise BackendError(why) from None
-                await asyncio.sleep(delays.pop(0))
+            finally:
+                self._busy.discard(connection)
+                if answered:
+                    self._idle.append(connection)
+                else:
+                    self._drop(connection)
+            await asyncio.sleep(delays.pop(0))
 
     async def _call(self, tool: str, **args) -> dict:
         args = {k: v[:MAX_ARGUMENT_CHARS] if isinstance(v, str) else v for k, v in args.items()}
