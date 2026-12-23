@@ -82,19 +82,47 @@ def _schema(may_ask: bool) -> dict:
     return {"type": "object", "properties": properties, "required": ["language"]}
 
 
-def _parse(data: dict, may_ask: bool) -> Plan | None:
+def _parse(data: dict, may_ask: bool) -> Plan | str:
+    """The plan or the question; else what is wrong with the submission.
+
+    A plan wins over a question sent beside it: models repeat the person's question there.
+    """
     language = data.get("language")
     question, lines = data.get("question"), data.get("plan")
-    if language not in ("he", "en") or bool(question) == bool(lines):
-        return None
-    if question:
-        ok = may_ask and isinstance(question, str) and len(question) <= MAX_PLAN_LINE_CHARS * 2
-        return Plan(question=question.strip(), language=language) if ok else None
-    if not isinstance(lines, list) or not MIN_PLAN_LINES <= len(lines) <= MAX_PLAN_LINES:
-        return None
-    if not all(isinstance(x, str) and 0 < len(x.strip()) <= MAX_PLAN_LINE_CHARS for x in lines):
-        return None
-    return Plan(lines=[x.strip() for x in lines], language=language)
+    if language not in ("he", "en"):
+        return 'Set language to "he" or "en".'
+    if lines:
+        if problem := _plan_problem(lines):
+            return problem
+        return Plan(lines=[x.strip() for x in lines], language=language)
+    if not question:
+        return "You sent neither a plan nor a question."
+    if not may_ask:
+        return "Your one question was already asked. Send a plan."
+    if not isinstance(question, str):
+        return "The question is not text."
+    if len(question) > MAX_PLAN_LINE_CHARS * 2:
+        return f"The question is {len(question)} characters; the most is {MAX_PLAN_LINE_CHARS * 2}."
+    return Plan(question=question.strip(), language=language)
+
+
+def _plan_problem(lines) -> str:
+    wanted = f"send {MIN_PLAN_LINES} to {MAX_PLAN_LINES} short lines"
+    if not isinstance(lines, list):
+        return f"The plan must be a list: {wanted}."
+    if not MIN_PLAN_LINES <= len(lines) <= MAX_PLAN_LINES:
+        return f"The plan has {len(lines)} lines; {wanted}."
+    for number, line in enumerate(lines, start=1):
+        if not isinstance(line, str):
+            return f"Plan line {number} is not text."
+        if not line.strip():
+            return f"Plan line {number} is empty."
+        if len(line.strip()) > MAX_PLAN_LINE_CHARS:
+            return (
+                f"Plan line {number} is {len(line.strip())} characters; "
+                f"the most is {MAX_PLAN_LINE_CHARS}."
+            )
+    return ""
 
 
 def _task(run: ResearchRun) -> str:
@@ -116,15 +144,11 @@ async def make_plan(
     async def submit(data: dict) -> ToolReply:
         if accepted:
             return ToolReply("Already submitted.")
-        if plan := _parse(data, may_ask):
+        plan = _parse(data, may_ask)
+        if isinstance(plan, Plan):
             accepted.append(plan)
             return ToolReply("Accepted. Write nothing more.")
-        allowed = "either a question or a plan" if may_ask else "a plan, with no question,"
-        return ToolReply(
-            f"Not accepted. Send language and {allowed}; a plan has {MIN_PLAN_LINES} to "
-            f"{MAX_PLAN_LINES} short lines.",
-            is_error=True,
-        )
+        return ToolReply(f"Not accepted. {plan}", is_error=True)
 
     result = await loop.run(
         PROMPT.read_text(encoding="utf-8"),
