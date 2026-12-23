@@ -334,6 +334,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   gives a run with only a draft back, to be resumed; any other end of it (a limit, an error, a
   refusal, no second report) is `partial` with that reason and shows the draft. A turn that ends
   without a report is answered with "go on", at most twice.
+- The person's words and the run's notes reach the planner and the research between tags
+  (`tags.py`); a closing tag inside them is defused. What is stored and shown is not changed.
 - The planner thinks at `medium`; research at `DEEP_RESEARCH_EFFORT` (`high`). A turn may write
   128,000 tokens.
 - The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool

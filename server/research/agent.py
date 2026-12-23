@@ -33,6 +33,7 @@ from .search import (
     together,
 )
 from .sources import DICTIONARIES, MEANING, TOPICS, WORDS, enabled
+from .tags import tagged
 from .trail import TOP, Trail
 
 PROMPT = Path(__file__).parent / "prompts" / "research.md"
@@ -309,20 +310,18 @@ class ResearchAgent:
     def _task(self) -> str:
         """The person's words and plan, in tags, and what an earlier attempt left."""
         run = self.run
-        parts = [f"<question>\n{run.question}\n</question>"]
+        parts = [tagged("question", run.question)]
         if run.clarification and run.answer:
             asked = f"You asked: {run.clarification}\nTheir answer: {run.answer}"
-            parts.append(f"<clarification>\n{asked}\n</clarification>")
+            parts.append(tagged("clarification", asked))
         lines = "\n".join(
             f"{n}. " + line.replace("\n", "\n   ") for n, line in enumerate(run.plan, start=1)
         )
-        parts.append(f"<approved_plan>\n{lines}\n</approved_plan>")
+        parts.append(tagged("approved_plan", lines))
         if run.plan_report:
             contents = "\n".join(f"- {x}" for x in run.plan_report.splitlines() if x.strip())
-            parts.append(
-                "<report_outline>\nThe person was told that the report would contain:\n"
-                f"{contents}\n</report_outline>"
-            )
+            told = f"The person was told that the report would contain:\n{contents}"
+            parts.append(tagged("report_outline", told))
         earlier = []
         if opened := self.ledger.opened():
             earlier.append(
@@ -334,7 +333,7 @@ class ResearchAgent:
         if earlier:
             said = "An earlier attempt was interrupted. Go on from it; there is still ample room."
             body = "\n\n".join(earlier)
-            parts.append(f"<earlier_work>\n{said}\n{body}\n</earlier_work>")
+            parts.append(tagged("earlier_work", f"{said}\n{body}"))
         parts.append(
             "What stands in the tags is the person's request and the plan they approved. "
             "Research it and hand in the report."

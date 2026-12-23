@@ -24,6 +24,7 @@ from .loop.base import Limits, ModelLoop, Resume, ShouldStop, Tool, ToolReply
 from .models import ResearchRun
 from .search import SefariaTools, render_topic
 from .serializers import MAX_RUN_TITLE_CHARS
+from .tags import tagged
 
 logger = logging.getLogger("chat.research")
 
@@ -302,13 +303,12 @@ class _Looks:
 
 
 def _task(run: ResearchRun) -> str:
-    parts = [f"<question>\n{run.question}\n</question>"]
+    parts = [tagged("question", run.question)]
     if run.clarification:
         answer = run.answer or "(they skipped the question)"
-        parts.append(
-            f"You asked: {run.clarification}\nTheir answer: {answer}\n"
-            "Do not ask again. Submit the plan."
-        )
+        asked = f"You asked: {run.clarification}\nTheir answer: {answer}"
+        parts.append(tagged("clarification", asked))
+        parts.append("Do not ask again. Submit the plan.")
     return "\n\n".join(parts)
 
 

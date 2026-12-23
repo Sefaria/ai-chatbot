@@ -123,7 +123,7 @@ def test_the_planner_task_is_tagged_too():
     text = _task(run)
 
     assert text.startswith(f"<question>\n{run.question}\n</question>")
-    assert "Their answer: (they skipped the question)\nDo not ask again." in text
+    assert "Their answer: (they skipped the question)\n</clarification>\n\nDo not ask" in text
 
 
 def test_the_review_lists_what_was_dropped_and_never_opened(sefaria_tools):
