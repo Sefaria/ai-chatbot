@@ -286,8 +286,9 @@ for (const lang of ['en', 'he']) {
         expect(own.height).toBe(phone ? 44 : 36);
         for (const other of [micBox, sendBox]) {
           expect(own.x + own.width <= other.x || other.x + other.width <= own.x).toBe(true);
-          expect(other.width).toBe(phone ? 44 : 40);
         }
+        // With a pointer the microphone gives 4px to the gap beside Send; on touch both stay 44
+        expect([micBox.width, sendBox.width]).toEqual(phone ? [44, 44] : [36, 40]);
         expect(own.x).toBeGreaterThanOrEqual(outer.x);
         expect(own.x + own.width).toBeLessThanOrEqual(outer.x + outer.width);
       }
@@ -301,6 +302,27 @@ for (const lang of ['en', 'he']) {
       expect(await map.titleFit()).toEqual({ lines: 1, cut: false });
       expect(await map.overflow()).toBeLessThanOrEqual(0);
       await expect(map.root.locator('header button').last()).toBeInViewport({ ratio: 1 });
+    });
+  }
+}
+
+// The microphone and Send never touch: 4px in the narrowest footers, 8px where there is room
+for (const lang of ['en', 'he']) {
+  for (const [width, panel, gap] of [[1280, 300, 4], [320, 320, 4], [420, 420, 8]]) {
+    test(`the microphone keeps clear of Send, idle and listening: ${lang}, ${panel}px panel`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const { assistant } = await setUp(page, context);
+      await assistant.setInterfaceLanguage(lang);
+      const mic = assistant.host.locator('.dictation-btn');
+      const between = async () => {
+        const [a, b] = await Promise.all([mic, assistant.host.locator('.send-btn')].map((part) => part.boundingBox()));
+        return Math.round(Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width)));
+      };
+      await expect(mic).toBeVisible();
+      expect(await between()).toBeGreaterThanOrEqual(gap);
+      await mic.click();
+      await expect(mic).toHaveAttribute('aria-pressed', 'true');
+      expect(await between()).toBeGreaterThanOrEqual(gap);
     });
   }
 }

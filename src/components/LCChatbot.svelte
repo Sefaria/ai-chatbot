@@ -5177,7 +5177,11 @@
       font-size: var(--lc-font-size-sm);
     }
     .lc-chatbot-input.with-research > :global(.dictation-btn) {
-      margin-inline-end: 0;
+      margin-inline-end: 4px;
+    }
+    /* With a pointer, the microphone's box closes in around its icon; a touch size stays */
+    .lc-chatbot-container:not(.mode-fullscreen) .lc-chatbot-input.with-research > :global(.dictation-btn) {
+      width: 36px;
     }
     .lc-chatbot-input.with-research > :global(:last-child) {
       margin-inline-end: 4px;
