@@ -160,7 +160,8 @@
     {:else if kind === 'running'}
       {@render heading('assistant.research.running.title')}
       <div class="research-time" aria-hidden="true">
-        <bdi>{clock(elapsed)}</bdi><span>{$_('assistant.research.running.limit', { values: { max: run.minutes[1] } })}</span>
+        <bdi>{clock(elapsed)}</bdi><span>{$_(run.minutes[0] === run.minutes[1] ? 'assistant.research.running.usual.one' : 'assistant.research.running.usual',
+          { values: { min: run.minutes[0], max: run.minutes[1] } })}</span>
         <span class="bar"><span style:inline-size={`${share}%`}></span></span>
       </div>
       {#if entry.offline}

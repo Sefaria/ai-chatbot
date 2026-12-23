@@ -320,6 +320,30 @@ test('a stop that cannot be confirmed says so and can be tried again', async ({ 
   await expect(assistant.researchButton('stop')).toBeEnabled();
 });
 
+for (const [lang, minutes, says] of [
+  ['en', [10, 40], 'usually 10 to 40 minutes'],
+  ['he', [10, 40], 'בדרך כלל בין 10 ל-40 דקות'],
+  ['en', [8, 8], 'usually about 8 minutes'],
+  ['he', [8, 8], 'בדרך כלל כ-8 דקות']
+]) {
+  test(`a running research says the usual time, not a limit: ${says}`, async ({ page, context }) => {
+    const { server, assistant } = await running(page, context);
+    if (lang === 'he') await assistant.setInterfaceLanguage('he');
+    server.now('running', { minutes, elapsedSeconds: 60 });
+    await expect(assistant.research.locator('.research-time')).toContainText(says);
+  });
+}
+
+test('past the usual time the bar stays full and nothing says the research is late', async ({ page, context }) => {
+  const { server, assistant } = await running(page, context);
+  server.now('running', { minutes: [10, 40], elapsedSeconds: 4000 });
+  const time = assistant.research.locator('.research-time');
+  await expect(time).toContainText('usually 10 to 40 minutes');
+  await expect(time.locator('.bar span')).toHaveAttribute('style', /inline-size: 100%/);
+  await expect(assistant.heading('running.title')).toBeVisible();
+  await expect(assistant.research).not.toContainText(/late|over|limit|longer/i);
+});
+
 for (const [stopReason, lang, says] of [
   ['time_limit', 'en', 'the research reached its time limit (12 minutes) before'],
   ['tool_limit', 'en', 'the research used all its searches and readings before'],
