@@ -324,6 +324,10 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   run, $90 a day for the site, 2 runs at once. The time shown with a plan and behind the progress
   bar is the usual one, `DEEP_RESEARCH_USUAL_MINUTES` (10,40), capped by the limit. The model is
   told none of these numbers.
+- The CLI would shorten a 1M model's conversation near 400K tokens, to save money. A research
+  sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 900000 (`loop/claude_sdk.py`), so that it is shortened
+  only near 867K, where one turn of 128K still fits. The CLI caps the value at a smaller model's
+  window.
 - A plan is 3 to 7 steps (8 after editing), each one string: a title, then a "- " line for each
   question under it. `plan_report` (`planReport`) says what the report will contain. The planner
   may first take 4 quick looks into the library, which write no step and take no tool call.

@@ -318,6 +318,15 @@ def test_each_loop_has_its_effort_and_room_to_write(tmp_path, settings, asked, u
     assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "128000"
 
 
+def test_a_research_is_shortened_only_near_the_models_whole_window(tmp_path):
+    env = ClaudeSDKLoop("claude-opus-5-6").options("S.", [], Limits(3, Decimal("1")), tmp_path).env
+
+    window = int(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
+    # The CLI shortens about 33K under the window; a whole turn must still fit after that
+    assert 800_000 < window - 33_000 <= 1_000_000 - int(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"])
+    assert not {"DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"} & set(env)
+
+
 # --- The prompts ---
 
 

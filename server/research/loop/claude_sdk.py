@@ -53,6 +53,7 @@ SERVER = "research"
 MAX_RESULT_CHARS = 200_000
 INTERRUPT_SECONDS = 2
 MAX_OUTPUT_TOKENS = 128_000  # of one turn, thinking included: a long report needs the room
+COMPACT_WINDOW = 900_000  # unset, the CLI shortens near 400K; this leaves a full turn within 1M
 SUMMARY_TOKENS = 16_000  # written when the CLI shortens a full context, about
 _ENDINGS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget"}
 
@@ -163,6 +164,7 @@ class ClaudeSDKLoop:
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "MAX_MCP_OUTPUT_TOKENS": str(MAX_RESULT_CHARS),
                 "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(COMPACT_WINDOW),
             },
         )
 
