@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from asgiref.sync import async_to_sync
 
-from research.backends.base import NotFound, Passage, Segment, Version
+from research.backends.base import NotFound, Passage, Segment, Version, source_only
 from research.category import Categories
 from research.ledger import Ledger
 from research.models import ResearchRun
@@ -390,3 +390,126 @@ def test_a_ranged_hebrew_name_names_its_book_once(ref, he_ref, expected):
     assert trail.he(ref) == expected
     trail.name(ref, he_ref)  # as a search or a link list gives it
     assert trail.he(ref) == expected
+
+
+# --- What the ledger holds is what was shown, over every read ---
+
+# (Hebrew, English) of each line; the second has no source
+ODD = {"Odd 1:1": ("אחת", "One."), "Odd 1:2": ("", "Two only."), "Odd 1:3": ("שלש", "Three.")}
+READS = {
+    "Odd 1:1": ["Odd 1:1"],
+    "Odd 1:2": ["Odd 1:2"],
+    "Odd 1:3": ["Odd 1:3"],
+    "Odd 1:1-2": ["Odd 1:1", "Odd 1:2"],
+    "Odd 1": list(ODD),
+}
+
+
+def shown(ref, translation=False, cut=None):
+    """A read of `ref` as a backend gives it, ended after `cut` lines."""
+    lines = READS[ref][:cut]
+    versions = [
+        Version(f"{language} text", language, "", [Segment(r, ODD[r][i]) for r in lines])
+        for i, language in enumerate(("he", "en"))
+        if any(ODD[r][i] for r in lines)
+    ]
+    if not translation:
+        versions, _ = source_only(versions)
+    return Passage(ref, "", versions, len(READS[ref]), cut=cut is not None)
+
+
+ORDERS = {
+    "a line, then its chapter with translation": [("Odd 1:1",), ("Odd 1", True)],
+    "a chapter with translation, then a line": [("Odd 1", True), ("Odd 1:1",)],
+    "a chapter, then a line with translation": [("Odd 1",), ("Odd 1:1", True)],
+    "a line with translation, then its chapter": [("Odd 1:1", True), ("Odd 1",)],
+    "a range, then its chapter": [("Odd 1:1-2", True), ("Odd 1",)],
+    "a chapter, then a range": [("Odd 1",), ("Odd 1:1-2", True)],
+    "the same ref, with and without": [("Odd 1", True), ("Odd 1",)],
+    "the same ref, without and with": [("Odd 1",), ("Odd 1", True)],
+    "line by line": [("Odd 1:1",), ("Odd 1:2",), ("Odd 1:3", True)],
+    "line by line, backwards": [("Odd 1:3",), ("Odd 1:2",), ("Odd 1:1",)],
+    "a cut chapter, then the rest": [("Odd 1", False, 1), ("Odd 1:2",), ("Odd 1:3", True)],
+    "the rest, then a cut chapter": [("Odd 1:3",), ("Odd 1", True, 1)],
+    "a cut chapter, then the whole": [("Odd 1", True, 1), ("Odd 1",)],
+    "a whole chapter, then a cut one": [("Odd 1", True), ("Odd 1", False, 1)],
+    "a cut range, then the rest": [("Odd 1:1-2", True, 1), ("Odd 1:2",)],
+}
+CITED = ["Odd 1:1", "Odd 1:2", "Odd 1:3", "Odd 1:1-2", "Odd 1:1-3", "Odd 1"]
+
+
+def held(opened_):
+    return None if opened_ is None else [(v.language, v.text) for v in opened_.versions]
+
+
+def expected(reads, cited):
+    """The rule, said again from the reads: each version has, of the cited lines, those some
+    read showed of it, in order."""
+    passages = [shown(*read) for read in reads]
+    seen = {
+        (v.language, s.ref): s.text
+        for p in passages
+        for v in p.versions
+        for s in v.segments
+        if s.text
+    }
+    lines = {ref for _, ref in seen}
+    if cited in [p.ref for p in passages]:
+        under = [r for r in ODD if cited == "Odd 1" or r in READS[cited]]
+    else:
+        # Not opened as such: known only when every line of it was
+        under = [r for r in ODD if r in READS.get(cited, list(ODD))]
+        if cited == "Odd 1" or not set(under) <= lines:
+            return None
+    versions = [
+        (language, "\n".join(seen[language, r] for r in under if (language, r) in seen))
+        for language in ("he", "en")
+    ]
+    return [(language, text) for language, text in versions if text]
+
+
+@pytest.mark.parametrize("reads", ORDERS.values(), ids=ORDERS)
+def test_the_ledger_returns_what_was_shown_whatever_the_order(reads):
+    run = make_run()
+    ledger = Ledger(run)
+    for read in reads:
+        ledger.save(shown(*read))
+
+    for cited in CITED:
+        wanted = expected(reads, cited)
+        assert held(ledger.find(cited)) == wanted, cited
+        assert held(Ledger(run).find(cited)) == wanted, f"{cited}, on a resumed run"
+
+
+def test_a_shorter_text_of_a_line_never_takes_the_place_of_a_longer_one():
+    ledger = Ledger(make_run())
+    for ref, text in (("Long 1", "all of the line"), ("Long 1:1", "all"), ("Long 1", "")):
+        version = Version("v", "he", "rtl", [Segment("Long 1:1", text)])
+        ledger.save(Passage(ref, "", [version], 1))
+
+    assert held(ledger.find("Long 1:1")) == [("he", "all of the line")]
+    assert held(ledger.find("Long 1")) == [("he", "all of the line")]
+
+
+def test_another_version_of_the_same_language_stays_apart():
+    ledger = Ledger(make_run())
+    for ref, title in (("Two 1:1", "first"), ("Two 1", "second")):
+        version = Version(title, "en", "ltr", [Segment("Two 1:1", f"the {title}")])
+        ledger.save(Passage(ref, "", [version], 1))
+
+    for cited in ("Two 1:1", "Two 1"):
+        versions = ledger.find(cited).versions
+        assert [(v.version_title, v.text) for v in versions] == [
+            ("first", "the first"),
+            ("second", "the second"),
+        ]
+
+
+def test_lines_with_no_ref_of_their_own_are_not_taken_for_each_other():
+    ledger = Ledger(make_run())
+    for ref, words in (("A", ("א", "ב")), ("B", ("ג", "ד"))):
+        version = Version("", "he", "rtl", [Segment("", word) for word in words])
+        ledger.save(Passage(ref, "", [version], 2))
+
+    assert held(ledger.find("A")) == [("he", "א\nב")]
+    assert held(ledger.find("B")) == [("he", "ג\nד")]
