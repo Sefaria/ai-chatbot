@@ -329,8 +329,11 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   may first take 4 quick looks into the library, which write no step and take no tool call.
 - Before its report the model calls `review` (no tool call is counted): the answer says what was
   opened for each line of the plan, what was opened and is in no note, and which works the
-  searches found and nothing was opened from. The first report sent without one is kept and sent
-  back once. A turn that ends without a report is answered with "go on", at most twice.
+  searches found and nothing was opened from. The first report sent without one is sent back once;
+  what holds of it is kept as a draft, not handed in. A Stop gives the person the draft. A shutdown
+  gives a run with only a draft back, to be resumed; any other end of it (a limit, an error, a
+  refusal, no second report) is `partial` with that reason and shows the draft. A turn that ends
+  without a report is answered with "go on", at most twice.
 - The planner thinks at `medium`; research at `DEEP_RESEARCH_EFFORT` (`high`). A turn may write
   128,000 tokens.
 - The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool

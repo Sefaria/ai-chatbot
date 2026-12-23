@@ -103,6 +103,10 @@ class Report:
     partial_reason: str | None = None
     stats: dict = field(default_factory=dict)
 
+    @property
+    def has_content(self) -> bool:
+        return bool(self.short_answer or self.findings or self.disagreements or self.not_found)
+
     def to_dict(self) -> dict:
         def items(values):
             return [{"kind": item.kind, **asdict(item)} for item in values]

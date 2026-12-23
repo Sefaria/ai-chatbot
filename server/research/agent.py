@@ -60,8 +60,8 @@ GO_ON = (
     "read so far support, and name in not_found what was not looked for."
 )
 REVIEW_FIRST = (
-    "Not handed in yet: call review first. Your report is kept. After the review, call "
-    "submit_report again, with whatever the review led you to change."
+    "Not handed in yet: call review first. {kept}After the review, call submit_report again, "
+    "with whatever the review led you to change."
 )
 
 logger = logging.getLogger("chat.research")
@@ -268,13 +268,17 @@ class ResearchAgent:
 
     @property
     def report(self) -> Report | None:
-        """The checked report the model handed in, if it did."""
-        return self._accepted or self._cleaned or self._held
+        """The checked report the model handed in, if it did and anything of it holds."""
+        report = self._accepted or self._cleaned
+        return report if report and report.has_content else None
 
     @property
-    def in_repair(self) -> Report | None:
-        """The cleaned report whose corrections have not come yet."""
-        return None if self._accepted else self._cleaned
+    def draft(self) -> Report | None:
+        """The last checked report short of an accepted one: the one waiting for corrections,
+        else the one sent before the review. A stop keeps it."""
+        if self._cleaned and self._cleaned.has_content:
+            return self._cleaned
+        return self._held
 
     async def research(self, should_stop: ShouldStop) -> LoopResult:
         language = "Hebrew" if self.run.language == "he" else "English"
@@ -791,8 +795,11 @@ class ResearchAgent:
         if self.review_required and not self._reviewed and self.budget.refusal() is None:
             self._reviewed = True  # asked once only
             # Kept: a run that ends before it is sent again still has a checked report
-            self._held = (await sync_to_async(check)(report, self.ledger)).report
-            return ToolReply(REVIEW_FIRST, is_error=True)
+            held = (await sync_to_async(check)(report, self.ledger)).report
+            if held.has_content:
+                self._held = held
+            kept = "Your report is kept. " if self._held else ""
+            return ToolReply(REVIEW_FIRST.format(kept=kept), is_error=True)
         await self._event("check")
         checked = await sync_to_async(check)(report, self.ledger)
         await self._keep_check(checked)

@@ -375,21 +375,20 @@ class Worker:
                 states.discard(run.pk)
             return
         ledger = Ledger(run)
-        report = agent.report
-        has_content = report and (
-            report.short_answer or report.findings or report.disagreements or report.not_found
-        )
-        in_repair = bool(has_content and agent.in_repair)
+        report, draft = agent.report, agent.draft
         notes = [parse_finding(note) for note in run.notes]
 
-        if run.status == S.STOPPING and in_repair:  # handed in and checked before the stop
-            to, reason = S.STOPPED, "user"
+        if run.status == S.STOPPING and draft:  # checked before the stop
+            to, reason, report = S.STOPPED, "user", draft
             report.partial, report.partial_reason = True, "stopped"
         elif run.status == S.STOPPING:
             to, reason, report = S.STOPPED, "user", partial(ledger, notes, "stopped")
-        elif has_content:
+        elif report:
             to, reason = (S.PARTIAL, limit) if limit else (S.DONE, "")
             report.partial, report.partial_reason = bool(limit), "limit" if limit else None
+        elif draft:  # never handed in: shown, and the run is not done
+            to, reason, report = S.PARTIAL, limit or "error", draft
+            report.partial, report.partial_reason = True, "limit" if limit else "failed"
         elif limit:
             to, reason, report = S.PARTIAL, limit, partial(ledger, notes, "limit")
         elif ledger.count():

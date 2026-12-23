@@ -228,7 +228,7 @@ def test_a_report_sent_before_the_review_is_not_lost():
 
     call(agent, "submit_report", **REPORT)
 
-    assert agent.report.findings[0].heading == "H"
+    assert agent.draft.findings[0].heading == "H" and agent.report is None
 
 
 @pytest.mark.parametrize("fields", [{"limit_tool_calls": 0}, {"limit_seconds": 0}])
