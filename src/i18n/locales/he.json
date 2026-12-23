@@ -305,5 +305,16 @@
     "assistant.research.choice.topics": "דפי נושא",
     "assistant.research.choice.topics.help": "הנושאים בספריא והמקורות המרכזיים שלהם.",
     "assistant.research.choice.dictionaries": "מילונים",
-    "assistant.research.choice.dictionaries.help": "לפירוש מילים בעברית ובארמית."
+    "assistant.research.choice.dictionaries.help": "לפירוש מילים בעברית ובארמית.",
+    "assistant.dictation.button": "להכתיב בקול",
+    "assistant.dictation.starting": "בהפעלה…",
+    "assistant.dictation.listening": "בהאזנה",
+    "assistant.dictation.stopped": "ההאזנה הופסקה",
+    "assistant.dictation.notice": "הדפדפן הופך את הדיבור לטקסט, וייתכן שהוא שולח את הקול ליצרן שלו.",
+    "assistant.dictation.refused": "המיקרופון חסום. יש לאשר אותו לאתר הזה בהגדרות הדפדפן, וללחוץ עליו שוב.",
+    "assistant.dictation.service": "זיהוי הדיבור במכשיר כבוי או לא זמין. באייפון ובאייפד אפשר להפעיל הכתבה או את Siri בהגדרות.",
+    "assistant.dictation.network": "הדפדפן לא הצליח להגיע לשירות זיהוי הדיבור. כדאי לבדוק את החיבור ולנסות שוב.",
+    "assistant.dictation.no_mic": "אין מיקרופון זמין. ייתכן שאפליקציה אחרת משתמשת בו.",
+    "assistant.dictation.language": "הדפדפן הזה לא מזהה דיבור בשפה הזו.",
+    "assistant.dictation.start": "ההאזנה לא התחילה. אפשר לנסות שוב, או להקליד."
 }

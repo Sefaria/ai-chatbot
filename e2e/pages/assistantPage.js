@@ -252,6 +252,29 @@ export class AssistantPage {
     return this.host.getByRole('button', { name: t('assistant.input.send.tooltip'), exact: true });
   }
 
+  /** The microphone: speaking a question into the box. */
+  get micButton() {
+    return this.host.getByRole('button', { name: t('assistant.dictation.button'), exact: true });
+  }
+
+  /** The word shown while the microphone is open. */
+  get listening() {
+    return this.host.getByTestId('la-dictation-listening');
+  }
+
+  get dictationProblem() {
+    return this.host.getByTestId('la-dictation-problem');
+  }
+
+  get dictationNotice() {
+    return this.host.getByTestId('la-dictation-notice');
+  }
+
+  /** What screen readers are told about dictation. */
+  get dictationStatus() {
+    return this.host.getByTestId('la-dictation-status');
+  }
+
   /** Type a question and send it with Enter, without waiting for an answer. */
   async send(text) {
     await this.input.fill(text);

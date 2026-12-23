@@ -39,6 +39,7 @@
   import ResearchIcon from './ResearchIcon.svelte';
   import ResearchReport from './ResearchReport.svelte';
   import ResearchRun from './ResearchRun.svelte';
+  import DictationButton from './DictationButton.svelte';
   import { createResearch } from '../lib/researchSession.svelte.js';
   import { historyStatusKey, viewOf } from '../lib/research.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
@@ -77,6 +78,9 @@
     // account. Absent (logged out, or a host that doesn't save it): this browser's choice.
     'hide-launcher': hideLauncherAttr = null,
     'interface-lang': interfaceLang = 'en',
+    // The microphone goes with deep research: the host can switch it on without it ("true")
+    // or off altogether ("false")
+    dictation: dictationAttr = null,
     // A Sefaria/design-system branch or commit to preview on top of the bundled tokens. Only
     // non-production hosts pass it (see src/lib/designSystem.js).
     'design-system-preview': designSystemPreview = ''
@@ -497,6 +501,15 @@
   // Phones: history covers the chat, and the report with it
   let reportShown = $derived(openReport && !(isFullscreen && showHistoryPanel));
 
+  // The microphone beside Send (DictationButton.svelte): closed whenever the box can't be
+  // written or is covered
+  let dictation = $state();
+  let dictationShown = $derived(String(dictationAttr) === 'true'
+    || (String(dictationAttr) !== 'false' && research.enabled));
+  let dictationLang = $derived(interfaceLang === 'he' ? 'he' : 'en');
+  let dictationOff = $derived(isCurrentSessionFinalizing || limitReached || !!openReport || showSettings
+    || researchComposer === 'plan' || researchComposer === 'busy' || (isFullscreen && showHistoryPanel));
+
   /** Ask `question` as if typed; what is in the text box meanwhile stays there. */
   async function sendQuestion(question) {
     if (!question) return;
@@ -508,6 +521,10 @@
   }
 
   function onPanelKeydown(e) {
+    if (e.key === 'Escape' && dictation?.stop()) {
+      e.stopPropagation();
+      return;
+    }
     if (e.key !== 'Escape' || !reportShown) return;
     if (e.target.closest('.chat-history-panel, .menu-container, .feedback-modal-overlay')) return;
     closeReport();
@@ -1587,6 +1604,9 @@
 
   // `source`: where on the host page the question was asked from (only askInNewChat passes one)
   async function handleSend({ source = '' } = {}) {
+    // Before anything waits: what is in the box now is what is sent
+    dictation?.abort();
+    dictation?.dismiss();
     await loggedOutChatsClaimed;
     const text = inputText.trim();
     if (!isCurrentSessionSending && !limitReached && research.send(text, interfaceLang)) return;
@@ -2107,6 +2127,11 @@
   }
 
   function handleKeydown(e) {
+    // Escape stops the microphone first, and only that
+    if (e.key === 'Escape' && dictation?.stop()) {
+      e.stopPropagation();
+      return;
+    }
     if (e.key === 'Escape' && research.modeOn() && researchComposer === 'open') {
       e.stopPropagation();
       research.setMode(false);
@@ -3138,6 +3163,7 @@
             bind:this={inputRef}
             bind:value={inputText}
             onkeydown={handleKeydown}
+            oninput={() => dictation?.dismiss()}
             ontouchstart={keyboard.onTouchStart}
             ontouchend={keyboard.onTouchEnd}
             maxlength={effectiveMaxInputChars}
@@ -3156,6 +3182,10 @@
           {#if research.enabled && !limitReached}
             <ResearchChip on={research.modeOn() || researchComposer === 'busy'} unavailable={!research.available && researchComposer === 'open'}
               fixed={researchComposer !== 'open'} onToggle={research.setMode} />
+          {/if}
+          {#if dictationShown && !limitReached}
+            <DictationButton bind:this={dictation} bind:text={inputText} field={inputRef}
+              max={effectiveMaxInputChars} lang={dictationLang} chat={`${userId} ${sessionId}`} off={dictationOff} />
           {/if}
           {#if isCurrentSessionFinalizing || research.canStop}
             {@const stopLabel = research.canStop ? 'assistant.research.stop' : 'assistant.stop.aria'}
@@ -5009,7 +5039,9 @@
   }
 
   .lc-chatbot-input {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 8px;
     padding: 16px 16px 16px 18px;
@@ -5053,9 +5085,9 @@
      start and Send (or Stop) at the inline end. The help line goes below the box. */
   .lc-chatbot-input.with-research {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
-    row-gap: 0;
+    gap: 0;
   }
 
   .composer-box {
@@ -5088,9 +5120,21 @@
     cursor: not-allowed;
   }
 
+  .lc-chatbot-input.with-research > :global(.dictation-btn) {
+    grid-area: 2 / 2;
+    position: relative;
+    margin-block: var(--spacing-2xsmall) 9px;
+    margin-inline-end: 8px;
+  }
+
+  /* The chip gives the microphone room, so its words stay on one line in a narrow panel */
+  .lc-chatbot-input.with-research:has(> :global(.dictation-btn)) > :global(.research-chip) {
+    padding-inline: 8px;
+  }
+
   /* Send, or the tooltip around Stop */
   .lc-chatbot-input.with-research > :global(:last-child) {
-    grid-area: 2 / 2;
+    grid-area: 2 / 3;
     position: relative;
     margin-block: var(--spacing-2xsmall) 9px;
     margin-inline-end: 9px;
