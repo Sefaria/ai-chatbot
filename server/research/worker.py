@@ -26,7 +26,7 @@ from chat.models import ChatMessage, ChatSession, ConversationSummary
 
 from . import states
 from .agent import ResearchAgent, add_event
-from .backends.sefaria import SefariaBackend
+from .backends import backend_factory as chosen_backend
 from .budget import Budget
 from .ledger import Ledger
 from .loop.base import LoopResult, ModelLoop
@@ -38,6 +38,8 @@ logger = logging.getLogger("chat.research")
 
 S = ResearchRun.Status
 MAX_ATTEMPTS = 2  # the first try and one resume
+# How often the library is asked whether it is there. Under DEEP_RESEARCH_WORKER_STALE_SECONDS.
+BACKEND_CHECK_SECONDS = 15
 REPORT_KIND = "research_report"  # ChatMessage.message_kind of a saved report
 _WORKABLE = (S.PLANNING, S.QUEUED, S.RUNNING, S.STOPPING)
 _FAILED_TEXT = {
@@ -101,11 +103,31 @@ class Watch:
 
 
 class Worker:
-    def __init__(self, loop: ModelLoop, backend_factory=SefariaBackend):
+    def __init__(self, loop: ModelLoop, backend_factory=None):
+        """`backend_factory` makes a run's library from its base URL. One with a check()
+        says when there is none to research in; by default the settings choose it."""
         self.id = f"worker-{uuid.uuid4().hex[:12]}"
         self.loop = loop
-        self.backend_factory = backend_factory
+        self.backend_factory = backend_factory or chosen_backend()
         self.shutting_down = False
+        self._unavailable: str | None = None  # why the library could not be used
+        self._checked_at: float | None = None
+
+    def ready(self) -> bool:
+        """Whether there is a library to research in. While there is none this worker does
+        not count as available, and takes no run that needs one."""
+        check = getattr(self.backend_factory, "check", None)
+        if check is None:
+            return True
+        now = time.monotonic()
+        if self._checked_at is None or now - self._checked_at >= BACKEND_CHECK_SECONDS:
+            why = async_to_sync(check)()
+            if why and why != self._unavailable:
+                logger.warning("research %s unavailable: %s", self.id, why)
+            elif self._unavailable and not why:
+                logger.info("research %s available again", self.id)
+            self._unavailable, self._checked_at = why, now
+        return self._unavailable is None
 
     def shutdown(self, *args) -> None:
         """SIGTERM: give the current run back and exit."""
@@ -137,9 +159,14 @@ class Worker:
 
     def run_once(self) -> bool:
         """Work on the oldest waiting run. False when there is none."""
-        self.heartbeat()
+        ready = self.ready()
+        if ready:
+            self.heartbeat()
+        else:
+            ResearchWorker.objects.filter(worker_id=self.id).delete()
         self.expire()
-        run = self.claim()
+        # Ending a stopped run needs no library.
+        run = self.claim(_WORKABLE if ready else (S.STOPPING,))
         if run:
             async_to_sync(self.process)(run)
         return run is not None
@@ -155,11 +182,11 @@ class Worker:
                 states.move(run_id, S.EXPIRED)
 
     @transaction.atomic
-    def claim(self) -> ResearchRun | None:
+    def claim(self, statuses: tuple = _WORKABLE) -> ResearchRun | None:
         free = Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=timezone.now())
         run = (
             ResearchRun.objects.select_for_update(skip_locked=True)
-            .filter(free, status__in=_WORKABLE)
+            .filter(free, status__in=statuses)
             .order_by("created_at")
             .first()
         )

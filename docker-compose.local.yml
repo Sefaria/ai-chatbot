@@ -30,6 +30,9 @@ services:
       # Local development only: DEBUG on enables the dev secret fallbacks. Never reuse in a deployment.
       DJANGO_DEBUG: "true"
       DEEP_RESEARCH_MODE: ${DEEP_RESEARCH_MODE:-off}
+      DEEP_RESEARCH_BACKEND: ${DEEP_RESEARCH_BACKEND:-pageindex}
+      PAGEINDEX_MCP_URL: ${PAGEINDEX_MCP_URL:-}
+      PAGEINDEX_TOKEN: ${PAGEINDEX_TOKEN:-}
     entrypoint: ["gunicorn", "chatbot_server.wsgi:application", "--bind", "0.0.0.0:8001", "--worker-class", "gthread", "--threads", "4"]
     depends_on:
       postgres:

@@ -64,6 +64,7 @@ def configure() -> None:
         DJANGO_DEBUG="True",
         DEEP_RESEARCH_MODE="all",
         RESEARCH_LOOP="scripted",
+        DEEP_RESEARCH_BACKEND="sefaria",  # its client is what is stubbed below
         RESEARCH_SCRIPT=str(script),
         DEEP_RESEARCH_RUNS_PER_USER_PER_DAY="100",
         CHATBOT_USER_TOKEN_SECRET=SECRET,

@@ -11,6 +11,8 @@ from chat.V2.pricing import compute_cost
 from ...loop import make_loop
 from ...worker import Worker
 
+logger = logging.getLogger("chat.research")
+
 
 class Command(BaseCommand):
     help = "Run the deep research worker."
@@ -22,7 +24,8 @@ class Command(BaseCommand):
         # Request logs of the HTTP client hold queries and refs.
         logging.getLogger("httpx").setLevel(logging.WARNING)
 
-        worker = Worker(loop)
+        worker = Worker(loop)  # refuses an unknown DEEP_RESEARCH_BACKEND
+        logger.info("research backend=%s", settings.DEEP_RESEARCH_BACKEND)
         signal.signal(signal.SIGTERM, worker.shutdown)
         signal.signal(signal.SIGINT, worker.shutdown)
         worker.run_forever()
