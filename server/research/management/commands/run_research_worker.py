@@ -13,6 +13,8 @@ from ...worker import Worker
 
 logger = logging.getLogger("chat.research")
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
 
 class Command(BaseCommand):
     help = "Run the deep research worker."
@@ -21,6 +23,8 @@ class Command(BaseCommand):
         loop = make_loop()
         if compute_cost(settings.DEEP_RESEARCH_MODEL, 0, 0) is None:
             raise CommandError("DEEP_RESEARCH_MODEL has no price in model_pricing.json")
+        if settings.DEEP_RESEARCH_EFFORT not in EFFORTS:
+            raise CommandError(f"DEEP_RESEARCH_EFFORT must be one of {', '.join(EFFORTS)}")
         # Request logs of the HTTP client hold queries and refs.
         logging.getLogger("httpx").setLevel(logging.WARNING)
 

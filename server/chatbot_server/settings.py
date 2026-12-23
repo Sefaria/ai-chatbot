@@ -248,6 +248,7 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
+from .model_defaults import RESEARCH_EFFORT, RESEARCH_MODEL
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
@@ -320,7 +321,9 @@ RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
 # Research is shown as unavailable when no worker was seen for this long
 DEEP_RESEARCH_WORKER_STALE_SECONDS = int(os.environ.get("DEEP_RESEARCH_WORKER_STALE_SECONDS", "60"))
 # The research worker (manage.py run_research_worker)
-DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", AGENT_MODEL)
+DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", RESEARCH_MODEL)
+# How much the model thinks: low, medium, high, xhigh or max. Its thinking cannot be turned off.
+DEEP_RESEARCH_EFFORT = os.environ.get("DEEP_RESEARCH_EFFORT", RESEARCH_EFFORT).strip().lower()
 # claude, or scripted (plays RESEARCH_SCRIPT instead of calling a model; debug only)
 RESEARCH_LOOP = os.environ.get("RESEARCH_LOOP", "claude").strip().lower()
 RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")

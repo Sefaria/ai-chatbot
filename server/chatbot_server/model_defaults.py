@@ -9,6 +9,10 @@ AGENT_MODEL = "claude-sonnet-4-6"
 AGENT_MAX_TOKENS = 8000
 AGENT_TEMPERATURE = 0.7
 
+# Deep research (server/research). Its own model: it does not follow the chat agent's.
+RESEARCH_MODEL = "claude-sonnet-5-6"
+RESEARCH_EFFORT = "medium"
+
 # The topic appetizer uses the same model as the main agent by default.
 APPETIZER_MODEL = AGENT_MODEL
 

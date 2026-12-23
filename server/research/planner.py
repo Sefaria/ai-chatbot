@@ -69,16 +69,26 @@ class Plan:
 
 def _schema(may_ask: bool) -> dict:
     properties = {
-        "language": {"type": "string", "enum": ["he", "en"]},
+        "language": {
+            "type": "string",
+            "enum": ["he", "en"],
+            "description": "The language of the person's question.",
+        },
         "plan": {
             "type": "array",
             "items": {"type": "string", "maxLength": MAX_PLAN_LINE_CHARS},
+            "description": "One thing to look for in each line, in the question's language.",
             "minItems": MIN_PLAN_LINES,
             "maxItems": MAX_PLAN_LINES,
         },
     }
     if may_ask:
-        properties["question"] = {"type": "string", "maxLength": MAX_PLAN_LINE_CHARS * 2}
+        properties["question"] = {
+            "type": "string",
+            "maxLength": MAX_PLAN_LINE_CHARS * 2,
+            "description": "What you need to ask the person before you can plan; "
+            "leave it out when you send a plan.",
+        }
     return {"type": "object", "properties": properties, "required": ["language"]}
 
 

@@ -40,6 +40,13 @@ def _object(required: tuple, **properties) -> dict:
 
 _STRING = {"type": "string"}
 _REFS = {"type": "array", "items": _STRING}
+
+
+def _text(description: str) -> dict:
+    return {**_STRING, "description": description}
+
+
+_REF = _text('A ref as the tools spell it, for example "Berakhot 2a:3".')
 _ITEMS = {
     "type": "array",
     "items": {
@@ -63,27 +70,42 @@ _ITEMS = {
         ]
     },
 }
-_FINDING = _object(("heading", "items"), heading=_STRING, items=_ITEMS)
+_ITEMS["description"] = (
+    "claim: what a source says. synthesis: your own drawing together. quote: exact words."
+)
+_FINDING = _object(("heading", "items"), heading=_text("What the finding is about."), items=_ITEMS)
 _POSITION = _object(("holder", "text", "refs"), holder=_STRING, text=_STRING, refs=_REFS)
 _REPORT = _object(
     ("title", "short_answer", "findings"),
-    title=_STRING,
+    title=_text("What the report is about, in its language."),
     short_answer=_ITEMS,
-    findings={"type": "array", "items": _FINDING},
+    findings={"type": "array", "items": _FINDING, "description": "The body, one heading a topic."},
     disagreements={
         "type": "array",
+        "description": "Where authorities differ: a topic needs at least two positions.",
         "items": _object(
             ("topic", "positions"),
             topic=_STRING,
             positions={"type": "array", "items": _POSITION},
         ),
     },
-    not_found={"type": "array", "items": _STRING},
+    not_found={
+        "type": "array",
+        "items": _STRING,
+        "description": "What the searches did not turn up, and apart from it what was not looked for.",
+    },
 )
 _CORRECTION = _object(
     ("id",), id=_STRING, text=_STRING, ref=_STRING, refs=_REFS, translation=_STRING
 )
-_CORRECTIONS = _object(("corrections",), corrections={"type": "array", "items": _CORRECTION})
+_CORRECTIONS = _object(
+    ("corrections",),
+    corrections={
+        "type": "array",
+        "items": _CORRECTION,
+        "description": "The id of each item as submit_report listed it, and its changed fields.",
+    },
+)
 
 
 class ResearchAgent:
@@ -146,44 +168,61 @@ class ResearchAgent:
         return [
             self._research_tool(
                 "find",
-                "Search the library by keywords, in Hebrew, Aramaic or English; book limits it "
-                "to one book or part of the library. Results are leads: read a passage before "
-                "citing it.",
-                _object(("query",), query=_STRING, book=_STRING),
+                "Search the words of the library, in Hebrew, Aramaic or English. Gives up to 10 "
+                "places, each with its ref and a snippet. It matches words, so ask in the terms a "
+                "source would use; the same question in another language finds other places.",
+                _object(
+                    ("query",),
+                    query=_text("A few words the passage itself would hold."),
+                    book=_text("Search only in this book or part of the library."),
+                ),
                 self._find,
             ),
             self._research_tool(
                 "browse",
-                "The contents of a category, a book or a place in one; a few words find titles "
-                "or places that fit. An empty path lists the top categories.",
-                _object((), path=_STRING),
+                "See what is in a category, a book or a place in one, or find titles and places "
+                "from a few words about a topic. Gives names and refs to open, not text.",
+                _object(
+                    (), path=_text("A path, title or a few words. Empty lists the top categories.")
+                ),
                 self._browse,
             ),
             self._research_tool(
                 "read",
-                "The full text of a ref, in the original and in translation.",
-                _object(("ref",), ref=_STRING),
+                "The text of a ref, segment by segment, in the original and, where the library has "
+                "one, in translation. A long passage is cut and says so; a whole book is refused.",
+                _object(("ref",), ref=_REF),
                 self._read,
             ),
             self._research_tool(
                 "links",
-                "The texts linked to a ref: commentaries, sources, parallels.",
-                _object(("ref",), ref=_STRING),
+                "The texts tied to a ref, by kind: the commentaries on it, its sources, parallels "
+                "and later works that cite it. Gives up to 60 refs to read, not their text. It "
+                "finds the commentary that disputes a passage when a word search does not.",
+                _object(("ref",), ref=_REF),
                 self._links,
             ),
             self._research_tool(
                 "resolve",
-                "Check that a ref exists and get its canonical form.",
-                _object(("ref",), ref=_STRING),
+                "Check that a ref exists and get its canonical English and Hebrew form. It gives "
+                "no text; an answer that names only the book has not found the place in it.",
+                _object(("ref",), ref=_REF),
                 self._resolve,
             ),
             Tool(
                 "note",
-                "Save a short finding with its refs.",
+                "Save a short finding with its refs. Notes are kept if the research is cut off, "
+                "and the report is then built from them.",
                 _FINDING,
                 self._note,
             ),
-            Tool("submit_report", "Hand in the finished report.", _REPORT, self._submit),
+            Tool(
+                "submit_report",
+                "Hand in the finished report. Code checks each quote against the passage it cites "
+                "and each ref against what was read, then accepts it or lists what to correct.",
+                _REPORT,
+                self._submit,
+            ),
             Tool(
                 "correct_report",
                 "After submit_report listed problems: correct those items by their ids, in one "

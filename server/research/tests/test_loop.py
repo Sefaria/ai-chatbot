@@ -14,6 +14,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
+from chat.V2.pricing import compute_cost
 from research.agent import ResearchAgent
 from research.budget import Budget
 from research.loop import claude_sdk, make_loop
@@ -31,6 +32,29 @@ TOOLS = ["find", "browse", "read", "links", "resolve", "note", "submit_report", 
 def research_tools():
     run = ResearchRun(limit_tool_calls=40, limit_cost_usd=Decimal("2"), limit_seconds=480)
     return ResearchAgent(run, None, None, Budget(run)).tools()
+
+
+def test_the_model_thinks_at_the_effort_that_is_set(tmp_path, settings):
+    settings.DEEP_RESEARCH_EFFORT = "high"
+
+    options = ClaudeSDKLoop(MODEL).options("System.", research_tools(), LIMITS, tmp_path)
+
+    assert (options.thinking, options.effort) == ({"type": "adaptive"}, "high")
+
+
+def test_the_default_research_model_has_a_price_and_is_not_the_chat_model():
+    from chatbot_server import model_defaults
+
+    assert model_defaults.RESEARCH_MODEL == "claude-sonnet-5-6"
+    assert compute_cost(model_defaults.RESEARCH_MODEL, 1_000_000, 1_000_000) == pytest.approx(12)
+
+
+@pytest.mark.parametrize("effort", ["", "extreme"])
+def test_the_command_refuses_an_unknown_effort(settings, effort):
+    settings.DEEP_RESEARCH_EFFORT = effort
+
+    with pytest.raises(CommandError, match="DEEP_RESEARCH_EFFORT"):
+        call_command("run_research_worker")
 
 
 def test_the_model_is_given_the_research_tools_and_nothing_else(tmp_path):

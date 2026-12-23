@@ -24,6 +24,7 @@ from claude_agent_sdk import (
     tool,
 )
 from claude_agent_sdk.types import StreamEvent
+from django.conf import settings
 
 from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
 
@@ -87,7 +88,8 @@ class ClaudeSDKLoop:
             max_turns=limits.max_turns,
             max_budget_usd=float(limits.max_cost_usd),
             include_partial_messages=True,
-            thinking={"type": "disabled"},
+            thinking={"type": "adaptive"},
+            effort=settings.DEEP_RESEARCH_EFFORT,
             # The CLI's own messages can quote the research, so they are dropped.
             stderr=lambda line: None,
             env={

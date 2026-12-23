@@ -63,7 +63,3 @@ def test_a_second_question_is_refused_as_such():
 
     assert result is None
     assert "already asked" in replies[0].text
-
-
-def test_the_prompt_says_a_plan_goes_without_a_question():
-    assert "leave question out" in " ".join(PROMPT.read_text(encoding="utf-8").split())

@@ -21,6 +21,8 @@ def schemas():
         "correct_report",
         "a Hebrew quote has no translation",
         "Each short answer item says one thing",
+        "whose text says it",
+        "look at its links",
         "share a numbering",
         "as in the ref you read",
         "Not looked for in these searches:",
@@ -30,6 +32,22 @@ def schemas():
 def test_the_research_prompt_says(said):
     assert said in PROMPT_TEXT
     assert "submit the whole report once more" not in PROMPT_TEXT
+
+
+def test_every_tool_and_every_input_is_described():
+    run = ResearchRun(limit_tool_calls=40)
+    for tool in ResearchAgent(run, None, None, Budget(run)).tools():
+        assert len(tool.description) > 80, tool.name
+        for name, schema in tool.schema["properties"].items():
+            assert schema.get("description"), f"{tool.name}.{name}"
+
+
+def test_the_plan_tool_says_what_its_question_is_for():
+    from research.planner import _schema
+
+    question = _schema(may_ask=True)["properties"]["question"]
+
+    assert "leave it out when you send a plan" in question["description"]
 
 
 def test_the_translation_field_says_when_to_leave_it_out():
