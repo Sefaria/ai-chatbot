@@ -12,6 +12,7 @@ from django.db.migrations.loader import MigrationLoader
 SERVER = Path(__file__).parents[2]
 STAND_IN = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$CALLS"
+echo "mode=$DEEP_RESEARCH_MODE" >> "$CALLS"
 case "$*" in *migrate*) exit 0 ;; esac
 trap 'echo "$(basename "$0") stopped" >> "$CALLS"; exit 0' TERM
 while :; do sleep 0.05; done
@@ -49,10 +50,9 @@ def wait_for(calls, text):
     "env",
     [
         {},
-        {"COOLIFY_BRANCH": "pull/398/head"},
-        {"DEEP_RESEARCH_PREVIEW_PR": "398"},
-        {"DEEP_RESEARCH_PREVIEW_PR": "398", "COOLIFY_BRANCH": "main"},
-        {"DEEP_RESEARCH_PREVIEW_PR": "398", "COOLIFY_BRANCH": "pull/3981/head"},
+        {"DEEP_RESEARCH_MODE": "all"},
+        {"COOLIFY_BRANCH": "main"},
+        {"COOLIFY_BRANCH": "pull/3981/head"},
     ],
 )
 def test_only_the_web_server_anywhere_else(serve, env):
@@ -63,11 +63,12 @@ def test_only_the_web_server_anywhere_else(serve, env):
     process.wait(timeout=5)
 
     assert "python" not in calls.read_text()
+    assert f"mode={env.get('DEEP_RESEARCH_MODE', '')}\n" in calls.read_text()
 
 
 @pytest.mark.parametrize("branch", ["pull/398/head", '"pull/398/head"'])
 def test_the_named_preview_also_runs_the_worker_and_stops_both(serve, branch):
-    process, calls = serve(DEEP_RESEARCH_PREVIEW_PR="398", COOLIFY_BRANCH=branch)
+    process, calls = serve(COOLIFY_BRANCH=branch)
     wait_for(calls, "gunicorn chatbot_server.wsgi")
     wait_for(calls, "python manage.py run_research_worker")
     time.sleep(0.2)
@@ -76,6 +77,7 @@ def test_the_named_preview_also_runs_the_worker_and_stops_both(serve, branch):
 
     lines = calls.read_text().splitlines()
     assert "python manage.py migrate research --noinput" in lines
+    assert "mode=all" in lines and "mode=" not in lines
     assert {"gunicorn stopped", "python stopped"} <= set(lines)
 
 

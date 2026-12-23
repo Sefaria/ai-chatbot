@@ -326,10 +326,11 @@ image, with the same database and keys and a writable temporary folder, and a da
 and network access to that service, or `DEEP_RESEARCH_BACKEND=sefaria`. Without a live worker
 the widget shows research as unavailable.
 
-**In a Coolify PR preview** there is one container, no second process and no `migrate`. With
-`DEEP_RESEARCH_PREVIEW_PR=<number>`, `server/scripts/serve.sh` runs the worker beside the web server
-in the preview of that pull request only, and first migrates the `research` app alone, because all
-previews share one database. Unset, the entrypoint is only gunicorn.
+**In a Coolify PR preview** there is one container, no second process and no `migrate`. In the
+preview of the pull request named by `PREVIEW_PR` in `server/scripts/serve.sh`, research is on for
+everyone signed in (`DEEP_RESEARCH_MODE` overrides that) and the worker runs beside the web server.
+It first migrates the `research` app alone, because all previews share one database. Anywhere else
+the entrypoint is only gunicorn.
 
 ## Directory Structure
 
