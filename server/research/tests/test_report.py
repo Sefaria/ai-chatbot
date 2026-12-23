@@ -323,7 +323,6 @@ def test_markdown_for_history(ledger):
         "## The Mishnah",
         f"> {HEBREW}",
         "Translation by the assistant",
-        "The assistant's synthesis",
         "## Disagreements",
         "## Not found in these searches",
         "## Sources",

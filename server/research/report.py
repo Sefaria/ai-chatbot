@@ -536,7 +536,6 @@ _WORDS = {
         "not_found": "Not found in these searches",
         "sources": "Sources",
         "partial": "Partial report: the research did not finish.",
-        "synthesis": "The assistant's synthesis",
         "translation_own": "Translation by the assistant",
         "translation": "Translation",
         "translation_unnamed": "Translation from the library",
@@ -547,7 +546,6 @@ _WORDS = {
         "not_found": "מה לא נמצא בחיפושים אלה",
         "sources": "מקורות",
         "partial": "דוח חלקי: המחקר לא הושלם.",
-        "synthesis": "סיכום של העוזר",
         "translation_own": "תרגום של העוזר",
         "translation": "תרגום",
         "translation_unnamed": "תרגום מהספרייה",
@@ -590,8 +588,7 @@ def to_markdown(report: Report) -> str:
                     label = words["translation_unnamed"]
                 block += f"\n\n*{label}:* {_md(value.translation)}"
             return block
-        label = f"*{words['synthesis']}:* " if isinstance(value, Synthesis) else ""
-        return f"{label}{_md(value.text)} {links(value.refs)}"
+        return f"{_md(value.text)} {links(value.refs)}"
 
     blocks = [f"# {_md(report.title)}"]
     if report.partial:

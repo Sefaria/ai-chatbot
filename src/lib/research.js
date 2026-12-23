@@ -34,6 +34,7 @@ export function researchApi(apiBaseUrl, userId) {
 
   return {
     capability: () => post('capability'),
+    preferences: (sources) => post('preferences', { sources }),
     create: (body) => post('runs', body),
     status: (runId, after, signal) => post(`runs/${runId}`, { after }, signal),
     answer: (runId, body) => post(`runs/${runId}/answer`, body),
@@ -168,10 +169,30 @@ export function groupSources(sources, lang) {
     .filter(({ items }) => items.length);
 }
 
+/** The refs of a report in the order they are read, each name numbered once: name -> number. */
+export function numberSources(report, sources, lang) {
+  const items = [
+    ...report.short_answer,
+    ...report.findings.flatMap((finding) => finding.items),
+    ...report.disagreements.flatMap((dispute) => dispute.positions)
+  ];
+  const cited = items.flatMap((item) => (item.kind === 'quote' ? [item.ref] : item.refs ?? []));
+  const find = (ref) => sources.find((source) => source.ref === ref) ?? { ref };
+  const names = [...cited.map(find), ...sources].map((source) => labelOf(source, lang));
+  return new Map([...new Set(names)].map((name, index) => [name, index + 1]));
+}
+
 /** What a run has read so far, as sources. */
 export const readSoFar = (run, base = SEFARIA_URL) =>
   run.events.filter(({ type, args }) => type === 'read' && args.ref)
     .map(({ args }) => ({ ref: args.ref, he: args.he, category: args.category, href: `${base}/${urlRef(args.ref)}` }));
+
+// One of these must stay on: without a search there is nothing to read
+const SEARCHES = ['pageindex', 'semantic'];
+
+/** Whether a source is the last search left, which can't be switched off. */
+export const isLastSearch = (sources, name) =>
+  SEARCHES.includes(name) && sources[name] && SEARCHES.filter((search) => sources[search]).length === 1;
 
 const FAILED_STEPS = ['search', 'read', 'links', 'browse', 'check', 'write'];
 

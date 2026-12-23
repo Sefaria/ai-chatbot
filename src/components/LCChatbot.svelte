@@ -3184,7 +3184,8 @@
         {#key openReport.run.id}
           <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
-            at={research.place(openReport.run.id)} onScroll={(top) => research.setPlace(openReport?.run.id, top)} />
+            onLink={handleMessageLinkClick}
+            at={research.place(openReport.run.id)} onPlace={research.setPlace.bind(null, openReport.run.id)} />
         {/key}
       {/if}
       {/if}
@@ -4400,7 +4401,7 @@
   .interface-hebrew .report-back :global(svg) { transform: scaleX(-1); }
 
   /* Research cards and the open report */
-  :global(.research-text a), :global(.research-run a) { color: var(--text-link); text-underline-offset: 2px; }
+  :global(.research-text a:not(.cite:hover)), :global(.research-run a) { color: var(--text-link); text-underline-offset: 2px; }
   :global(.research-text .research-meta) { color: var(--text-secondary); font-size: var(--lc-font-size-sm); }
   :global(.research-info) {
     display: flex; gap: var(--spacing-small); align-items: flex-start;

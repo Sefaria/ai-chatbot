@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
-  parsePlan, clock, refLink, groupSources, readSoFar, withResearchRuns, historyStatusKey
+  parsePlan, clock, refLink, groupSources, isLastSearch, numberSources, readSoFar, withResearchRuns, historyStatusKey
 } from '../src/lib/research.js';
 
 const contract = (name) => JSON.parse(readFileSync(
@@ -210,4 +210,27 @@ test('what a run has read links to the Sefaria the widget is on', () => {
   assert.deepEqual(rest, []);
   assert.deepEqual([source.ref, source.category, source.href],
     ['Mishnah Berakhot 1:1', 'Mishnah', 'https://www.sefaria.org.il/Mishnah_Berakhot.1.1']);
+});
+
+test('a report numbers its sources in the order they are read, one number a name', () => {
+  const sources = [
+    { ref: 'Never cited 1' }, { ref: 'Ketubot 105a:7', he: 'כתובות ק״ה א' }, { ref: 'Ketubot 105a:11', he: 'כתובות ק״ה א' },
+    { ref: 'Avot 4:5', he: 'אבות ד׳:ה׳' }
+  ];
+  const report = {
+    short_answer: [{ kind: 'claim', refs: ['Avot 4:5'] }],
+    findings: [{ items: [{ kind: 'quote', ref: 'Ketubot 105a:11' }, { kind: 'synthesis', refs: ['Avot 4:5', 'Ketubot 105a:7'] }] }],
+    disagreements: [{ positions: [{ refs: ['Unlisted 3'] }] }]
+  };
+  assert.deepEqual([...numberSources(report, sources, 'en')],
+    [['Avot 4:5', 1], ['Ketubot 105a:11', 2], ['Ketubot 105a:7', 3], ['Unlisted 3', 4], ['Never cited 1', 5]]);
+  assert.deepEqual([...numberSources(report, sources, 'he')],
+    [['אבות ד׳:ה׳', 1], ['כתובות ק״ה א', 2], ['Unlisted 3', 3], ['Never cited 1', 4]]);
+});
+
+test('the last search left cannot be switched off', () => {
+  const sources = { pageindex: true, semantic: true, topics: true };
+  assert.equal(isLastSearch(sources, 'semantic'), false);
+  assert.equal(isLastSearch({ ...sources, pageindex: false }, 'semantic'), true);
+  assert.equal(isLastSearch({ ...sources, pageindex: false }, 'topics'), false);
 });

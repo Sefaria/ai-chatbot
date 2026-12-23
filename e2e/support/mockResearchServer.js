@@ -15,7 +15,8 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
   const server = {
     /** [path, body] of every research request */
     requests: [],
-    capability: { enabled: true, available: true, runs_left: 2, runs_total: 3, minutes: [3, 8], ...capability },
+    capability: { enabled: true, available: true, runs_left: 2, runs_total: 3, minutes: [3, 8],
+      sources: { pageindex: true, semantic: true, topics: true, dictionaries: true }, ...capability },
     /** Path suffix → { status, json }: answer that request with an error */
     errors: {},
     run: null,
@@ -44,6 +45,10 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
     if (error) return route.fulfill({ status: error.status, json: error.json ?? {} });
 
     if (action === 'capability') return route.fulfill({ json: server.capability });
+    if (action === 'preferences') {
+      const sources = Object.fromEntries(Object.keys(server.capability.sources).map((name) => [name, body.sources.includes(name)]));
+      return route.fulfill({ json: { sources } });
+    }
     if (action === 'create') {
       server.ids = { sessionId: body.sessionId, messageId: body.messageId, question: body.text };
     }

@@ -2,10 +2,11 @@
   import { tick } from 'svelte';
   import { _ } from '../i18n/index.js';
   import { parsePlan } from '../lib/research.js';
+  import ResearchChoice from './ResearchChoice.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
 
   // `onStart(lines)` resolves to an error code, or null. `lines` is undefined when unchanged.
-  let { run, total, onStart, onCancel } = $props();
+  let { run, total, sources = null, onSource, onStart, onCancel } = $props();
   let id = $props.id();
   let editId = `${id}-edit`;
   let errorId = `${id}-edit-error`;
@@ -88,6 +89,7 @@
       {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}
+  {#if sources && !editing}<ResearchChoice {sources} onChange={onSource} />{/if}
   {#if notice}
     <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}

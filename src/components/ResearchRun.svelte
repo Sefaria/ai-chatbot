@@ -130,7 +130,7 @@
       </div>
     {:else if kind === 'plan'}
       {@render heading('assistant.research.plan.title')}
-      <ResearchPlan {run} total={research.total} onStart={(lines) => research.start(run.id, lines)}
+      <ResearchPlan {run} total={research.total} sources={research.sources} onSource={research.setSource} onStart={(lines) => research.start(run.id, lines)}
         onCancel={() => research.stop(run.id)} />
     {:else if kind === 'queued'}
       {@render heading('assistant.research.queued.title', false)}

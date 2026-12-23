@@ -118,16 +118,23 @@ test('the whole journey: a question back, the plan, the steps and the report', a
   await assistant.readReport();
   await expect(assistant.report.getByRole('heading', { level: 3 })).toBeFocused();
   await expect(assistant.report.getByRole('heading', { level: 3 })).toBeInViewport();
-  for (const section of ['short', 'findings', 'disagreements', 'sources.title', 'notfound']) {
+  for (const section of ['short', 'findings', 'disagreements']) {
     await expect(assistant.report.getByRole('heading', { name: t(`assistant.research.report.${section}`), exact: true })).toBeVisible();
   }
   await expect(assistant.report).toContainText('Deep research · 1 source · 3 min');
-  await expect(assistant.report.locator('blockquote')).toHaveCSS('direction', 'rtl');
+  await expect(assistant.report.locator('.quoted')).toHaveCSS('direction', 'rtl');
   await expect(assistant.report).toContainText(t('assistant.research.report.translation'));
+  // A source is a number in the text, and the same number in the list
+  await expect(assistant.citations.first()).toHaveText('1');
+  await expect(assistant.citations.first()).toHaveAccessibleName('Source 1: Mishnah Berakhot 1:1');
+  await expect(assistant.citations.first()).toHaveAttribute('href', 'https://www.sefaria.org/Mishnah_Berakhot.1.1');
+  // What was not found and the sources open on request
+  await expect(assistant.report).not.toContainText(t('assistant.research.report.notfound.note'));
+  await assistant.reportFold('notfound').click();
   await expect(assistant.report).toContainText(t('assistant.research.report.notfound.note'));
-  await expect(assistant.report.getByRole('link', { name: 'Mishnah Berakhot 1:1' }).first())
-    .toHaveAttribute('href', 'https://www.sefaria.org/Mishnah_Berakhot.1.1');
-  await expect(assistant.report).toContainText('Torat Emet 357');
+  await expect(assistant.reportFold('sources')).toHaveAttribute('aria-expanded', 'false');
+  await assistant.reportFold('sources').click();
+  await expect(assistant.report.getByRole('listitem').last()).toHaveText(/^1\s*Mishnah Berakhot 1:1 Torat Emet 357, Hebrew$/);
 
   // Ordinary chat again
   await assistant.reportBack.click();
@@ -160,6 +167,7 @@ test('a version the library does not name is left out', async ({ page, context }
   });
   await assistant.readReport();
   await expect(assistant.report).toContainText(t('assistant.research.report.translation.library'));
+  await assistant.reportFold('sources').click();
   await expect(assistant.report).not.toContainText('Torat Emet 357');
 });
 
@@ -432,7 +440,7 @@ test('in Hebrew the steps run right to left and the report follows its own langu
   await open.click();
   await expect(assistant.report).toHaveAttribute('dir', 'rtl');
   await expect(assistant.report).toHaveAttribute('lang', 'he');
-  await expect(assistant.report.getByRole('link', { name: 'משנה ברכות א׳:א׳' }).first()).toBeVisible();
+  await expect(assistant.citations.first()).toHaveAccessibleName('מקור 1: משנה ברכות א׳:א׳');
 });
 
 test('the whole journey by keyboard', async ({ page, context }) => {
@@ -453,6 +461,8 @@ test('the whole journey by keyboard', async ({ page, context }) => {
 
   // The disabled text box hands focus to the plan's heading
   await expect(assistant.researchHeading).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(assistant.research.getByRole('button', { name: /^Where to search/ })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(assistant.researchButton('plan.start')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -600,8 +610,37 @@ test('a source without a category is listed all the same', async ({ page, contex
   // As a report saved before categories were kept
   server.now('done', { report: { ...report, sources: report.sources.map(({ category, ...source }) => source) } });
   await assistant.readReport();
+  await assistant.reportFold('sources').click();
   await expect(assistant.report.getByRole('region', { name: t('assistant.research.category.other') })
     .getByRole('link', { name: 'Mishnah Berakhot 1:1' })).toBeVisible();
+});
+
+test('where to search is chosen on the plan and kept, with one search always on', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context);
+  await assistant.askResearch(QUESTION);
+  await assistant.research.getByRole('button', { name: 'Where to search (4 of 4)' }).click();
+
+  await assistant.searchSwitch('dictionaries').uncheck();
+  await expect.poll(() => server.bodies('preferences').at(-1)?.sources).toEqual(['pageindex', 'semantic', 'topics']);
+  await assistant.searchSwitch('pageindex').uncheck();
+  await expect(assistant.searchSwitch('semantic')).toBeDisabled();
+  await expect(assistant.research.getByRole('button', { name: 'Where to search (2 of 4)' })).toBeVisible();
+
+  // Not saved: it says so and goes back
+  server.errors.preferences = { status: 500 };
+  await assistant.searchSwitch('topics').click();
+  await expect(assistant.researchText('choice.error')).toBeVisible();
+  await expect(assistant.searchSwitch('topics')).toBeChecked();
+
+  await assistant.researchButton('plan.start').click();
+  await expect(assistant.heading('running.title')).toBeVisible();
+});
+
+test('a server that gives no choice of sources shows none', async ({ page, context }) => {
+  const { assistant } = await setUp(page, context, { capability: { sources: undefined } });
+  await assistant.askResearch(QUESTION);
+  await expect(assistant.researchButton('plan.start')).toBeVisible();
+  await expect(assistant.research.getByRole('button', { name: /^Where to search/ })).toHaveCount(0);
 });
 
 test('the last research of the day says so', async ({ page, context }) => {

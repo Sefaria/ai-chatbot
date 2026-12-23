@@ -27,6 +27,7 @@ export function createResearch(host) {
   // The run whose report is open over the chat, and where each report was left
   let reading = $state(null);
   const places = new Map();
+  let saving = null;
   let requested = '';
   let followed = null;
   let user;
@@ -311,11 +312,34 @@ export function createResearch(host) {
     },
     read: (runId) => { reading = runId; },
     closeReport() { reading = null; },
-    place: (runId) => places.get(runId) ?? 0,
-    setPlace: (runId, top) => places.set(runId, top),
+    place: (runId) => places.get(runId),
+    setPlace: (runId, place) => places.set(runId, place),
 
     skip: (runId) => answer(runId, { skip: true }),
-    start: (runId, plan) => act(runId, () => api().start(runId, plan)),
+    // After a choice of sources still on its way: the run takes them when it starts
+    start: async (runId, plan) => {
+      await saving;
+      return act(runId, () => api().start(runId, plan));
+    },
+    /** Where research searches: { name: on }, or null when the server gives no choice. */
+    get sources() { return capability?.sources ?? null; },
+    /** Switch one on or off, for this person from now on. False when it could not be saved. */
+    async setSource(name, on) {
+      const before = capability.sources;
+      const next = { ...before, [name]: on };
+      const mine = epoch;
+      capability.sources = next;
+      const request = api().preferences(Object.keys(next).filter((key) => next[key]));
+      saving = request.then(() => {}, () => {});
+      try {
+        const { sources } = await request;
+        if (mine === epoch) capability.sources = sources;
+        return true;
+      } catch {
+        if (mine === epoch) capability.sources = before;
+        return false;
+      }
+    },
 
     /** Stop, or Cancel before it started: the question then goes back to the text box. */
     async stop(runId = currentItem()?.runId) {

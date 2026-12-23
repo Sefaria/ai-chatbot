@@ -468,6 +468,22 @@ export class AssistantPage {
     return this.researchButton('report.back');
   }
 
+  /** The numbers in the report's text, each a link to its source. */
+  get citations() {
+    return this.report.locator('a.cite');
+  }
+
+  /** A part of the report that opens and closes: 'notfound' or 'sources'. */
+  reportFold(name) {
+    const title = name === 'sources' ? /^Sources \(\d+\)$/ : t(`assistant.research.report.${name}`);
+    return this.report.getByRole('button', { name: title });
+  }
+
+  /** The switches of where to search, on the plan. */
+  searchSwitch(name) {
+    return this.research.getByRole('checkbox', { name: t(`assistant.research.choice.${name}`) });
+  }
+
   /** A button of the row that jumps between the report's sections. */
   reportSection(key) {
     return this.host.getByRole('navigation', { name: t('assistant.research.report.nav') })
