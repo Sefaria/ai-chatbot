@@ -166,7 +166,7 @@
       </div>
     {/if}
     <p class="research-meta">
-      {$_('assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}
+      {$_(run.minutes[0] === run.minutes[1] ? 'assistant.research.plan.time.one' : 'assistant.research.plan.time', { values: { min: run.minutes[0], max: run.minutes[1] } })}
       {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}

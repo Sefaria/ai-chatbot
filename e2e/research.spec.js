@@ -335,6 +335,20 @@ for (const [lang, minutes, says] of [
   });
 }
 
+for (const [lang, says] of [
+  ['en', 'About 8 minutes.'],
+  ['he', 'כ-8 דקות.']
+]) {
+  test(`a plan whose shortest and longest time are one says it once: ${says}`, async ({ page, context }) => {
+    const { server, assistant } = await setUp(page, context);
+    server.after.create = ['plan_ready', { minutes: [8, 8] }];
+    await assistant.askResearch(QUESTION);
+    await assistant.setInterfaceLanguage(lang);
+    await expect(assistant.research).toContainText(says);
+    await expect(assistant.research).not.toContainText(lang === 'he' ? '8 עד 8' : '8 to 8');
+  });
+}
+
 test('past the usual time the bar stays full and nothing says the research is late', async ({ page, context }) => {
   const { server, assistant } = await running(page, context);
   server.now('running', { minutes: [10, 40], elapsedSeconds: 4000 });
