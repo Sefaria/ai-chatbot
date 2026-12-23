@@ -30,6 +30,7 @@ async function opened(page, context, changes) {
   const made = await finished(page, context, changes);
   await made.map.cardLine.click();
   await expect(made.map.title).toBeFocused();
+  await made.map.showSteps();
   return made;
 }
 
@@ -38,6 +39,7 @@ test('the map opens from the card, shows the whole path, and gives focus back on
   await expect(map.cardLine).toHaveText(/Research completed · 3 searches · 2 sources · 3 min/);
   await map.cardLine.click();
   await expect(map.title).toBeFocused();
+  await map.showSteps();
 
   await expect(map.totals).toHaveText([/3\s*searches/, /14\s*found/, /4\s*opened/, /2\s*cited/]);
   await expect(map.card('l1')).toHaveAttribute('aria-expanded', 'true');
@@ -71,7 +73,7 @@ test('the list holds the same steps as an ordered list', async ({ page, context 
   for (const text of ['evening Shema time', 'Links of Berakhot 2a', 'Opened directly', 'Exodus 2:2', 'not cited', 'No search was made']) {
     await expect(map.list).toContainText(text);
   }
-  await map.button('view.map').click();
+  await map.button('view.steps').click();
   await expect(map.card('q')).toBeVisible();
 });
 
@@ -79,6 +81,7 @@ test('a card tapped shows its details; Escape closes them, then the map, back on
   const { assistant, map } = await finished(page, context);
   await assistant.readReport();
   await map.reportButton.click();
+  await map.showSteps();
 
   await map.card('p2').click();
   await expect(map.sheet.getByRole('heading', { level: 4 })).toBeFocused();
@@ -127,10 +130,12 @@ test('in Hebrew at 320px nothing scrolls sideways, and Hebrew runs right to left
   const { assistant, map } = await finished(page, context);
   await assistant.setInterfaceLanguage('he');
   await map.cardLine.click();
+  await map.showSteps();
   await expect(map.root).toHaveAttribute('dir', 'rtl');
   await expect(map.card('p2')).toContainText('משנה ברכות א׳:א׳');
   await expect(map.root).toContainText('מפת המחקר');
-  await expect(map.root.locator('header').getByRole('button')).toHaveCount(3);
+  await expect(map.root.locator('header').getByRole('button')).toHaveCount(2);
+  await expect(map.switchButtons).toHaveText(['מפה', 'שלבים', 'רשימה']);
   expect(await map.overflow()).toBeLessThanOrEqual(0);
   await map.card('p2').click();
   await expect(map.sheet).toBeVisible();
@@ -178,6 +183,7 @@ for (const lang of ['he', 'en']) {
       const { assistant, map } = await finished(page, context, LONG_RUN);
       await assistant.setInterfaceLanguage(lang);
       await map.cardLine.click();
+      await map.showSteps();
       if (where === 'full screen') await map.root.locator('header button.icon').first().click();
       for (const id of ['p2', 's1']) {
         await map.card(id).click();
@@ -213,7 +219,7 @@ test('with forced colours the pressed switch, the chosen card and its path still
   await page.setViewportSize({ width: 1280, height: 800 });
   const { map } = await opened(page, context);
   const highlight = await map.systemColor('Highlight');
-  await expect(map.button('view.map')).toHaveCSS('background-color', highlight);
+  await expect(map.button('view.steps')).toHaveCSS('background-color', highlight);
   await expect(map.button('view.list')).not.toHaveCSS('background-color', highlight);
 
   await map.button('full').click();

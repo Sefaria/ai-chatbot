@@ -3,6 +3,7 @@
   import { _, locale } from '../i18n/index.js';
   import { labelOf, refLink } from '../lib/research.js';
   import { mapEdges, pathThrough, researchMap } from '../lib/researchMap.js';
+  import ResearchDrawing from './ResearchDrawing.svelte';
   import ResearchMapIcon from './ResearchMapIcon.svelte';
 
   // How a research was done, over the chat: cards from the question to the report, or the same
@@ -20,7 +21,9 @@
   let uid = $props.id();
   let dialog = $state(null);
   let board = $state(null);
-  let list = $state(false);
+  // The drawn map, its steps as cards, or the list
+  const VIEWS = ['map', 'steps', 'list'];
+  let view = $state(VIEWS[0]);
   let full = $state(false);
   let wide = $state(window.matchMedia(WIDE).matches);
   let folds = $state({});
@@ -30,10 +33,10 @@
 
   let lang = $derived($locale === 'he' ? 'he' : 'en');
   let model = $derived(researchMap(run));
-  let columns = $derived(full && wide && !list);
+  let columns = $derived(full && wide && view === 'steps');
   let edges = $derived(mapEdges(model));
-  // Full screen: the chosen card's path stays strong and the rest faint
-  let path = $derived(columns && selected ? pathThrough(edges, selected) : null);
+  // The drawing, and the cards in columns: the chosen path stays strong and the rest faint
+  let path = $derived((columns || view === 'map') && selected ? pathThrough(edges, selected) : null);
   let steps = $derived(model.lines.flatMap((group) => group.steps));
   let firstLine = $derived(model.lines.find((group) => group.steps.length));
   let middle = $derived(model.grouped ? model.lines.length : steps.length);
@@ -111,7 +114,8 @@
   async function choose(id) {
     selected = id;
     await tick();
-    node(id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // The drawing moves itself
+    if (view === 'steps') node(id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     dialog.querySelector('[data-sheet-title]')?.focus({ preventScroll: true });
   }
 
@@ -135,10 +139,23 @@
     }
   }
 
-  function show(asList) {
-    list = asList;
+  function show(next) {
+    view = next;
     selected = null;
   }
+
+  async function toList() {
+    show('list');
+    await tick();
+    dialog.querySelector('[data-view="list"]').focus();
+  }
+
+  // How the drawing words a step and a passage
+  const names = {
+    passage: (passage) => nameOf(passage),
+    step: (step) => stepTitle(step),
+    tools: (step) => step.tools.map((tool) => `, ${toolName(tool)}${toolSays(tool) ? `: ${toolSays(tool)}` : ''}`).join('')
+  };
 
   /** The same dialog, over the chat or over the whole window. */
   async function setFull(next) {
@@ -426,20 +443,22 @@
   dir={lang === 'he' ? 'rtl' : 'ltr'} onkeydown={keydown} onclick={click} oncancel={cancel}>
   <header>
     <h3 id={`${uid}-title`} tabindex="-1" data-map-title>{t('open')}</h3>
-    <div class="switch" role="group" aria-label={t('view')}>
-      <button type="button" aria-pressed={!list} onclick={() => show(false)}>{t('view.map')}</button>
-      <button type="button" aria-pressed={list} onclick={() => show(true)}>{t('view.list')}</button>
-    </div>
-    {#if wide}
-      <button type="button" class="icon" aria-label={t(full ? 'exit' : 'full')} title={t(full ? 'exit' : 'full')} onclick={() => setFull(!full)}>
-        <ResearchMapIcon name={full ? 'exit' : 'full'} size={18} />
-      </button>
-    {/if}
+    <button type="button" class="icon" aria-label={t(full ? 'exit' : 'full')} title={t(full ? 'exit' : 'full')} onclick={() => setFull(!full)}>
+      <ResearchMapIcon name={full ? 'exit' : 'full'} size={18} />
+    </button>
     <button type="button" class="icon" aria-label={t('close')} title={t('close')} onclick={onClose}>
       <ResearchMapIcon name="close" size={20} />
     </button>
   </header>
+  <div class="switch" role="group" aria-label={t('view')}>
+    {#each VIEWS as name (name)}
+      <button type="button" data-view={name} aria-pressed={view === name} onclick={() => show(name)}>{t(`view.${name}`)}</button>
+    {/each}
+  </div>
 
+  {#if view === 'map'}
+    <ResearchDrawing {model} {lang} {names} {selected} {path} onChoose={choose} onList={toList} />
+  {:else}
   <div class="scroller" class:columns>
     {#if !model.recorded}<p class="note">{t('old')}</p>{/if}
     {#if totals.length}
@@ -449,7 +468,7 @@
         {/each}
       </ul>
     {/if}
-    {#if list}
+    {#if view === 'list'}
       {@render asList()}
     {:else}
       <p class="key">
@@ -460,6 +479,7 @@
       {@render asMap()}
     {/if}
   </div>
+  {/if}
 
   {#if detail}
     <section class="sheet" aria-labelledby={`${uid}-sheet`}>
@@ -527,30 +547,24 @@
 
   header {
     display: flex; align-items: center; gap: var(--spacing-2xsmall);
-    padding: var(--spacing-small) var(--spacing-2xsmall); padding-inline-start: var(--spacing-small); container-type: inline-size;
-    border-block-end: var(--border-width-thin) solid var(--border-default);
+    padding: var(--spacing-2xsmall) var(--spacing-2xsmall) 0; padding-inline-start: var(--spacing-medium);
   }
   h3 { flex: 1 1 0; min-width: 0; font-size: var(--lc-font-size-lg); line-height: 1.25; color: var(--module-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button { font-family: var(--lc-font); font-size: var(--lc-font-size); color: inherit; cursor: pointer; }
-  .switch { display: flex; padding: 3px; border-radius: var(--lc-radius-sm); background: var(--surface-highlighted); }
+  /* A row of its own: three tabs don't fit beside the name in the 300px panel */
+  .switch {
+    display: flex; flex: none; margin: var(--spacing-2xsmall) var(--spacing-small) var(--spacing-xsmall); padding: 3px;
+    border-radius: var(--lc-radius-sm); background: var(--surface-highlighted); max-width: 360px;
+  }
   .switch button {
-    min-height: 38px; min-width: 44px; padding: 0 var(--spacing-small); border: 0; border-radius: var(--lc-radius-sm);
+    flex: 1 1 0; min-height: 38px; padding: 0 var(--spacing-xsmall); border: 0; border-radius: var(--lc-radius-sm);
     background: none; font-weight: 600; color: var(--action-primary);
   }
   .switch button[aria-pressed='true'] { background: var(--surface-page); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); }
   :global(.mode-fullscreen) .switch button { min-height: 44px; }
   .icon {
-    display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0;
+    display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0;
     border-radius: var(--lc-radius-sm); background: none; color: var(--action-primary);
-  }
-  /* The floating panel is 300px: the name stays on one line beside the switch and both buttons */
-  @container (max-width: 340px) {
-    h3 { font-size: var(--lc-font-size); }
-    .switch { padding: 2px; }
-    .switch button { min-width: 36px; padding: 0 6px; }
-    /* Narrower, as tall, in the floating panel; on a phone the buttons stay 44px */
-    .icon { width: 36px; }
-    :global(.mode-fullscreen) .icon { width: 44px; }
   }
 
   .scroller {

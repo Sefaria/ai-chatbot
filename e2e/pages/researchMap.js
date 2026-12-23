@@ -21,7 +21,7 @@ export class ResearchMapView {
     return this.root.getByRole('heading', { level: 3 });
   }
 
-  /** Map and List, found by place so that any language will do. */
+  /** The tabs, found by place so that any language will do. */
   get switchButtons() {
     return this.root.locator('.switch button');
   }
@@ -38,13 +38,60 @@ export class ResearchMapView {
     return this.root.locator('.totals li');
   }
 
-  /** A card by its node: q, l1, s1, p2, r. */
+  /** A tab: map (the drawing, shown first), steps (the cards) or list. */
+  tab(name) {
+    return this.root.locator(`.switch [data-view="${name}"]`);
+  }
+
+  async showSteps() {
+    await this.tab('steps').click();
+  }
+
+  /** A card of the steps by its node: q, l1, s1, p2, r. */
   card(id) {
-    return this.root.locator(`[data-node="${id}"]`);
+    return this.root.locator(`.board [data-node="${id}"]`);
   }
 
   get cards() {
-    return this.root.locator('[data-node]');
+    return this.root.locator('.board [data-node]');
+  }
+
+  // The drawing
+
+  get figure() {
+    return this.root.getByRole('figure', { name: t('assistant.research.map.draw.figure') });
+  }
+
+  drawn(id) {
+    return this.root.locator(`.drawn [data-node="${id}"]`);
+  }
+
+  get drawnNodes() {
+    return this.root.locator('.drawn [data-node]');
+  }
+
+  get viewport() {
+    return this.root.locator('.drawn .viewport');
+  }
+
+  /** How the drawing is moved and zoomed. */
+  view() {
+    return this.viewport.locator('.canvas > g').getAttribute('transform');
+  }
+
+  async scale() {
+    return Number((await this.view()).match(/scale\(([\d.]+)\)/)[1]);
+  }
+
+  /** The nodes that are not wholly inside the drawing's place. */
+  outside() {
+    return this.viewport.evaluate((box) => {
+      const room = box.getBoundingClientRect();
+      return [...box.querySelectorAll('[data-node]')].filter((node) => {
+        const own = node.getBoundingClientRect();
+        return own.left < room.left - 1 || own.right > room.right + 1 || own.top < room.top - 1 || own.bottom > room.bottom + 1;
+      }).map((node) => node.dataset.node);
+    });
   }
 
   get sheet() {
@@ -113,7 +160,8 @@ export class ResearchMapView {
   /** How far anything in the map is wider than its place, in pixels. */
   overflow() {
     return this.root.evaluate((dialog) => Math.max(
-      ...[dialog, dialog.querySelector('.scroller')].map((box) => box.scrollWidth - box.clientWidth)
+      // The steps and the list scroll in one box, the drawing is moved in another
+      ...[dialog, dialog.querySelector('.scroller, .drawn')].map((box) => box.scrollWidth - box.clientWidth)
     ));
   }
 }
