@@ -209,15 +209,39 @@ test('the lead model is chosen under where to search, and kept', async ({ page, 
   await expect(sonnet).toBeChecked();
 });
 
-test('the model is fixed when the research is asked for, and the card says so', async ({ page, context }) => {
+test('a model chosen while the plan waits is the one named for this research', async ({ page, context }) => {
   const changes = { ...PLANS.en, model: MODELS[0], modelFallbackFrom: null };
   const { assistant } = await setUp(page, context, { changes, capability: { ...WITH_MODELS } });
   await assistant.research.getByRole('button', { name: 'Where to search (4 of 4) · Opus 5.6' }).click();
   await assistant.research.getByRole('radio', { name: /^Sonnet 5\.6/ }).check();
-  // The row still names what leads this research
-  await expect(assistant.research.getByRole('button', { name: 'Where to search (4 of 4) · Opus 5.6' })).toBeVisible();
-  await expect(assistant.research).toContainText(t('assistant.research.choice.model.from'));
-  await expect(assistant.research).toContainText('This one is led by Opus 5.6.');
+  await expect(assistant.research.getByRole('button', { name: 'Where to search (4 of 4) · Sonnet 5.6' })).toBeVisible();
+  await expect(assistant.researchText('choice.model.help')).toBeVisible();
+});
+
+test('a model refused while planning is chosen but not named as the lead', async ({ page, context }) => {
+  const changes = { ...PLANS.en, model: MODELS[1], modelFallbackFrom: MODELS[0] };
+  const { assistant } = await setUp(page, context, { changes, capability: { ...WITH_MODELS } });
+  await assistant.research.getByRole('button', { name: 'Where to search (4 of 4) · Sonnet 5.6' }).click();
+  await expect(assistant.research.getByRole('radio', { name: /^Opus 5\.6/ })).toBeChecked();
+});
+
+test('Start waits for a model choice still being saved', async ({ page, context }) => {
+  const { server, assistant } = await setUp(page, context, { capability: { ...WITH_MODELS } });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let sent = 0;
+  await context.route('**/api/v2/research/preferences', async (route) => {
+    sent += 1;
+    await held;
+    return route.fulfill({ json: { model: route.request().postDataJSON().model } });
+  });
+  await assistant.research.getByRole('button', { name: /^Where to search/ }).click();
+  await assistant.research.getByRole('radio', { name: /^Sonnet 5\.6/ }).check();
+  await assistant.researchButton('plan.start').click();
+  await expect.poll(() => sent).toBe(1);
+  expect(server.bodies('start')).toEqual([]);
+  release();
+  await expect.poll(() => server.bodies('start').length).toBe(1);
 });
 
 test('with no list of models there is no choice of one', async ({ page, context }) => {

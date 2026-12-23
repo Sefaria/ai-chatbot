@@ -342,6 +342,9 @@ export function modelChoice({ models, model } = {}) {
   };
 }
 
+/** What will lead this run: the choice as it stands, unless that model was refused while planning. */
+export const leadModel = (run, chosen) => (!chosen || chosen === run.modelFallbackFrom ? run.model : chosen);
+
 export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 function urlRef(ref) {

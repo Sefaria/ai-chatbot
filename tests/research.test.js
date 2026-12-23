@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   researchApi, pollRun, pollDelay, mergeRun, lastSeq, viewOf, stepOf, announcementFor,
-  parsePlan, planText, splitStep, firstLine, modelChoice, modelName, clock, refLink, groupSources, hebrewNumber, isLastSearch, labelOf, numberSources, readSoFar, withResearchRuns, historyStatusKey
+  parsePlan, planText, splitStep, firstLine, leadModel, modelChoice, modelName, clock, refLink, groupSources, hebrewNumber, isLastSearch, labelOf, numberSources, readSoFar, withResearchRuns, historyStatusKey
 } from '../src/lib/research.js';
 
 const contract = (name) => JSON.parse(readFileSync(
@@ -122,6 +122,15 @@ test('the models to choose from come with names, and none without a choice', () 
   assert.equal(modelChoice({ models: ['claude-opus-5-6'], model: 'claude-opus-5-6' }), null);
   assert.equal(modelName('claude-haiku-5-5'), 'Haiku 5.5');
   assert.equal(modelName('something-else'), 'something-else');
+});
+
+test('the model chosen now leads, unless it was refused while planning', () => {
+  assert.equal(leadModel({ model: 'opus' }, 'sonnet'), 'sonnet');
+  assert.equal(leadModel({ model: 'sonnet', modelFallbackFrom: 'opus' }, 'opus'), 'sonnet');
+  assert.equal(leadModel({ model: 'sonnet', modelFallbackFrom: 'opus' }, 'haiku'), 'haiku');
+  // No choice of model: the run's own, when the server says it
+  assert.equal(leadModel({ model: 'opus' }, undefined), 'opus');
+  assert.equal(leadModel({}, undefined), undefined);
 });
 
 test('elapsed time and ref links', () => {

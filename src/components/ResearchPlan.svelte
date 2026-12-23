@@ -1,7 +1,7 @@
 <script>
   import { tick } from 'svelte';
   import { _ } from '../i18n/index.js';
-  import { parsePlan, planText, splitStep } from '../lib/research.js';
+  import { leadModel, parsePlan, planText, splitStep } from '../lib/research.js';
   import ResearchChoice from './ResearchChoice.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
 
@@ -170,7 +170,7 @@
       {#if run.runsLeft === 1}{$_('assistant.research.plan.last')}{/if}
     </p>
   {/if}
-  {#if (sources || models) && !editing}<ResearchChoice {sources} {models} runModel={run.model} onChange={onSource} {onModel} />{/if}
+  {#if (sources || models) && !editing}<ResearchChoice {sources} {models} lead={leadModel(run, models?.model)} onChange={onSource} {onModel} />{/if}
   {#if notice}
     <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}

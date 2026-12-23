@@ -5,8 +5,8 @@
 
   // Where research searches and which model leads it, kept for this person. `sources`:
   // { name: on }; `models`: { models, model } (lib/research.js). Either may be null.
-  // `runModel`: what leads this research, fixed when it was asked for.
-  let { sources = null, models = null, runModel = null, onChange, onModel } = $props();
+  // `lead`: the model that will lead this research (leadModel), if the server says.
+  let { sources = null, models = null, lead = null, onChange, onModel } = $props();
   let id = $props.id();
 
   let expanded = $state(false);
@@ -15,7 +15,7 @@
   let on = $derived(names.filter((name) => sources[name]).length);
   let title = $derived([
     sources ? $_('assistant.research.choice.title', { values: { on, all: names.length } }) : $_('assistant.research.choice.model'),
-    runModel ? modelName(runModel) : models?.models.find((model) => model.id === models.model)?.name
+    lead && (models?.models.find((model) => model.id === lead)?.name ?? modelName(lead))
   ].filter(Boolean).join(' · '));
 
   async function change(event, name) {
@@ -43,8 +43,7 @@
     {#if models}
       <fieldset>
         <legend>{$_('assistant.research.choice.model')}
-          <span class="research-meta">{$_('assistant.research.choice.model.from')}
-            {#if runModel}{$_('assistant.research.choice.model.now', { values: { model: modelName(runModel) } })}{/if}</span>
+          <span class="research-meta">{$_('assistant.research.choice.model.help')}</span>
         </legend>
         {#each models.models as model (model.id)}
           <label>
