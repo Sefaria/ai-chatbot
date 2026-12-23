@@ -157,3 +157,17 @@ def test_the_examples_are_on_another_subject_and_only_style():
     assert "סוכה" in examples and "לדעתו" in examples
     for copied in ("הציבור", "שכר", 'תשב"ץ', 'הרמב"ם'):
         assert copied not in examples
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        'Unseemly is not forbidden, a custom is not a law, "where that is the custom" stays',
+        "An item is a full sentence with its claim, never only a lead-in to a quote with a colon",
+        'A recent author\'s "today" is today',
+        'An earlier author\'s "now"',
+        "tentative reasoning is not a separate side in a dispute",
+    ],
+)
+def test_the_voice_keeps_the_force_of_a_passage_and_whole_items(rule):
+    assert rule in said("en")
