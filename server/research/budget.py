@@ -2,7 +2,8 @@
 What one run may still spend: dollars, seconds and tool calls, all enforced here.
 
 Cost and tool calls are written to the run as they happen, so they hold through a stop, a
-timeout or a crash. Research stops short of each limit, keeping a reserve for the report.
+timeout or a crash. Research stops short of each limit, keeping a reserve for the report; the
+reserve of money grows with what the research's conversation holds.
 """
 
 from decimal import Decimal
@@ -16,6 +17,10 @@ from chat.V2.pricing import compute_cost
 
 from .loop.base import Usage
 from .models import ResearchRun
+
+# Kept for the report's own words and one correction of it, beside reading the conversation
+# once more.
+REPORT_USD = Decimal("1.5")
 
 
 class UnknownModel(Exception):
@@ -47,6 +52,8 @@ class Budget:
         self._tokens_before = dict(run.usage or {})
         self._usage: dict[str, Usage] = {}
         self._reconciled = Decimal(0)  # of this stage's cost, what earlier loops account for
+        self._newest = ""  # the id of the newest message
+        self._context: tuple[str, int] | None = None  # its model, and the tokens it was sent
 
     @property
     def spent(self) -> Decimal:
@@ -60,6 +67,11 @@ class Budget:
         if usage == Usage():  # the CLI's own notices carry no tokens and no real model
             return
         cost = price(model, usage)
+        if message_id not in self._messages:
+            self._newest = message_id
+        if message_id == self._newest:
+            sent = usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens
+            self._context = (model, sent)
         if cost >= self._messages.get(message_id, Decimal(0)):
             self._usage[message_id] = usage
         self._messages[message_id] = max(cost, self._messages.get(message_id, Decimal(0)))
@@ -113,6 +125,18 @@ class Budget:
         """Whether research has this long left, beside what is kept for the report."""
         return self._seconds_left() - self._reserve_seconds() > seconds
 
+    @property
+    def reserve_usd(self) -> Decimal:
+        """The money kept for the report. After the prompt cache expired, writing it costs the
+        whole conversation again at the cache-write price, so a long research keeps more than
+        the setting. Never more than half the limit, so that a small one still does research."""
+        reserve = settings.DEEP_RESEARCH_REPORT_RESERVE_USD
+        if self._context:
+            model, tokens = self._context
+            if (again := compute_cost(model, 0, 0, tokens, 0)) is not None:
+                reserve = max(reserve, Decimal(str(round(again, 6))) + REPORT_USD)
+        return min(reserve, self.run.limit_cost_usd / 2)
+
     def exceeded(self) -> str | None:
         """A limit that ends the run now."""
         if self._seconds_left() <= 0:
@@ -123,12 +147,11 @@ class Budget:
 
     def refusal(self) -> str | None:
         """Why no more research may be done, though the report may still be written."""
-        reserve_usd = min(settings.DEEP_RESEARCH_REPORT_RESERVE_USD, self.run.limit_cost_usd / 2)
         if self.run.tool_calls >= self.run.limit_tool_calls:
             return "tool_limit"
         if self._seconds_left() <= self._reserve_seconds():
             return "time_limit"
-        if self.remaining <= reserve_usd:
+        if self.remaining <= self.reserve_usd:
             return "cost_limit"
         return None
 

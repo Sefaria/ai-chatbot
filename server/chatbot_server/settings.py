@@ -344,7 +344,8 @@ DEEP_RESEARCH_EFFORT = os.environ.get("DEEP_RESEARCH_EFFORT", RESEARCH_EFFORT).s
 RESEARCH_LOOP = os.environ.get("RESEARCH_LOOP", "claude").strip().lower()
 RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
 # Kept back from a run's limits for writing the report and correcting it. A real run took 93
-# seconds to write its report.
+# seconds to write its report. The money is the least kept: a long research keeps more, for its
+# conversation at the cache-write price (research/budget.py).
 DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
     os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "900")
 )

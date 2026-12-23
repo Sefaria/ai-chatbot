@@ -318,8 +318,15 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - A report with problems gets one repair: the model sends only the corrected items, by id, with
   `correct_report`, and the whole report is checked again. If time or money runs out meanwhile,
   the first report stands without what failed. Research stops early enough to leave
-  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (900) and `_USD` (3) for this. A report of the wrong
-  shape may be sent three times.
+  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (900) and money for this. A report of the wrong shape
+  may be sent three times.
+- The money kept is the larger of `DEEP_RESEARCH_REPORT_RESERVE_USD` (3) and what the newest
+  message's context (input, cache read and cache write) costs at its model's cache-write price,
+  plus $1.5 (`REPORT_USD`, `budget.py`) for the report and one correction: after the prompt cache
+  expired, writing the report costs the whole conversation again. At 850K tokens that is $5.75 on
+  Opus 5.6 and $3.63 on Sonnet 5.6. A shortened conversation or another model lowers it with its
+  next message. Before the first message, and without a price, the setting alone counts. It is
+  never more than half the run's limit, so that a run with a small limit still does research.
 - The limits are a safety net a normal run should not reach: 5400 s, 600 tool calls and $12 a
   run, $90 a day for the site, 2 runs at once. The time shown with a plan and behind the progress
   bar is the usual one, `DEEP_RESEARCH_USUAL_MINUTES` (10,40), capped by the limit. The model is
