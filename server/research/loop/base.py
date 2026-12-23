@@ -57,8 +57,9 @@ class Resume:
 
     # The model ended its turn: what to tell it so that it goes on, or None to stop there.
     on_end: Callable[[], str | None] = lambda: None
-    # The model refused: the task for a new start on another one (lead.FallbackLoop).
-    again: Callable[[], Awaitable[str]] | None = None
+    # The model refused: the task for a new start on another one (lead.FallbackLoop), or None
+    # when there is nothing left to start for.
+    again: Callable[[], Awaitable[str | None]] | None = None
 
 
 ShouldStop = Callable[[], bool]

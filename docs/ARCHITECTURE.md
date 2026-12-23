@@ -355,6 +355,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   refuses (400, 403, 404) gives way to Sonnet, once. A model that refuses a task
   (`stop_reason: refusal`) gives way to the other of the two, once, with a new task message that
   holds the notes and the passages opened; refused again, the run ends with what the notes hold.
+  A refusal while a handed-in report waits for its correction starts nothing again: that report is
+  the result.
   The run and the report's stats say which model led. The models the CLI falls back to by itself
   are priced in `model_pricing.json`.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all

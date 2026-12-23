@@ -294,13 +294,17 @@ class ResearchAgent:
                 # Nothing the model writes after an accepted report is used.
                 lambda: self._accepted is not None or should_stop(),
                 self.budget.on_usage,
-                Resume(self._go_on, sync_to_async(self._task)),
+                Resume(self._go_on, self._again),
             )
         finally:
             await self.categories.close()
             await self.sefaria.close()
         await self.budget.reconcile(result.cost_usd)
         return result
+
+    async def _again(self) -> str | None:
+        """The task for another model to start on; none once a report was handed in."""
+        return None if self.report else await sync_to_async(self._task)()
 
     def _task(self) -> str:
         """The person's words and plan, in tags, and what an earlier attempt left."""

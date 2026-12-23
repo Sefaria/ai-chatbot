@@ -106,7 +106,8 @@ class FallbackLoop:
         status = getattr(result, "api_status", None)
         if result.ended == "refused" and resume and resume.again and not should_stop():
             # A new task, never the refused conversation again
-            prompt = await resume.again()
+            if not (prompt := await resume.again()):
+                return result
         # A status after the model has worked is something else: that work is kept.
         elif self.on_status and not answered and status in _REFUSALS:
             logger.warning("research model refused status=%s, falling back", status)

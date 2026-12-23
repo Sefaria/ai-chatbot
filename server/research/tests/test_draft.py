@@ -6,7 +6,9 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from research.agent import ResearchAgent
+from research.loop.scripted import ScriptedLoop
 from research.models import ResearchRun
+from research.tests.test_worker import READ_GENESIS, with_one_bad_quote
 from research.tests.worker_fixtures import (
     BIG,
     READ,
@@ -94,3 +96,26 @@ def test_a_draft_with_nothing_left_in_it_is_not_held():
     assert "kept" not in w.loop.replies[1][1].text
     done = reload(run)
     assert (done.status, done.stop_reason) == (S.PARTIAL, "time_limit")
+
+
+def test_a_refusal_during_the_repair_does_not_start_the_research_again():
+    run = queued(model="claude-opus-5-6")
+    review = {"tool": "review", "input": {"lines": [], "not_looked_for": []}}
+    research = [READ, READ_GENESIS, review, with_one_bad_quote(), {"api_error": 529}]
+    w = worker(research=research)
+    w.loop = Refuses(w.loop.script, w.loop.model)
+
+    w.run_once()
+
+    done = reload(run)
+    assert len(w.loop.prompts) == 1 and done.model_fallback_from == ""
+    assert (done.status, done.stop_reason) == (S.DONE, "") and draft_shown(run)
+
+
+class Refuses(ScriptedLoop):
+    """The model refuses once its script has run."""
+
+    async def run(self, *args):
+        result = await super().run(*args)
+        result.ended = "refused"
+        return result
