@@ -37,11 +37,13 @@
   import Accordion from './Accordion.svelte';
   import ResearchChip from './ResearchChip.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
+  import ResearchMap from './ResearchMap.svelte';
   import ResearchReport from './ResearchReport.svelte';
   import ResearchRun from './ResearchRun.svelte';
   import DictationButton from './DictationButton.svelte';
   import { createResearch } from '../lib/researchSession.svelte.js';
   import { historyStatusKey, viewOf } from '../lib/research.js';
+  import { hasMap } from '../lib/researchMap.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
@@ -498,6 +500,7 @@
   });
   let researchComposer = $derived(research.composer());
   let openReport = $derived(showSettings ? null : research.reading);
+  let openMap = $derived(showSettings || (isFullscreen && showHistoryPanel) ? null : research.mapped);
   // Phones: history covers the chat, and the report with it
   let reportShown = $derived(openReport && !(isFullscreen && showHistoryPanel));
 
@@ -507,7 +510,7 @@
   let dictationShown = $derived(String(dictationAttr) === 'true'
     || (String(dictationAttr) !== 'false' && research.enabled));
   let dictationLang = $derived(interfaceLang === 'he' ? 'he' : 'en');
-  let dictationOff = $derived(isCurrentSessionFinalizing || limitReached || !!openReport || showSettings
+  let dictationOff = $derived(isCurrentSessionFinalizing || limitReached || !!openReport || !!openMap || showSettings
     || researchComposer === 'plan' || researchComposer === 'busy' || (isFullscreen && showHistoryPanel));
 
   /** Ask `question` as if typed; what is in the text box meanwhile stays there. */
@@ -525,9 +528,11 @@
       e.stopPropagation();
       return;
     }
-    if (e.key !== 'Escape' || !reportShown) return;
+    if (e.key !== 'Escape' || (!reportShown && !openMap)) return;
     if (e.target.closest('.chat-history-panel, .menu-container, .feedback-modal-overlay')) return;
-    closeReport();
+    // The map is on top of the report
+    if (openMap) research.closeMap();
+    else closeReport();
   }
 
   /** Back to the chat, where it was, with focus on the button that opened the report. */
@@ -3215,7 +3220,14 @@
           <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
             onLink={handleMessageLinkClick}
+            onMap={hasMap(openReport.run) ? (e) => research.showMap(openReport.run.id, e.currentTarget) : null}
             at={research.place(openReport.run.id)} onPlace={research.setPlace.bind(null, openReport.run.id)} />
+        {/key}
+      {/if}
+      {#if openMap}
+        {#key openMap.entry.run.id}
+          <ResearchMap run={openMap.entry.run} opener={openMap.opener} base={research.sefariaBase}
+            onClose={research.closeMap} onLink={handleMessageLinkClick} />
         {/key}
       {/if}
       {/if}

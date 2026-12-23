@@ -4,13 +4,14 @@
   import { PAGEINDEX_GUIDE, distinct, labelOf, numberSources, refLink } from '../lib/research.js';
   import { tooltip } from '../lib/tooltip.js';
   import ResearchIcon from './ResearchIcon.svelte';
+  import ResearchMapButton from './ResearchMapButton.svelte';
   import ResearchSources from './ResearchSources.svelte';
 
   // The report, over the whole chat. Everything from the model is rendered as text.
   // `banner`: why the report is partial, or null. `date`: set when seen again, not watched.
   // `at`: where the reader was and what was open, given back through `onPlace`. `onLink`: a click on a link, which
   // opens the source beside the chat where the page can do that.
-  let { report, banner = null, limitMinutes = 0, date = null, base = undefined, at = null, onPlace, onLink } = $props();
+  let { report, banner = null, limitMinutes = 0, date = null, base = undefined, at = null, onPlace, onLink, onMap = null } = $props();
 
   let lang = $derived(report.lang === 'he' ? 'he' : 'en');
   let titleId = $props.id();
@@ -138,6 +139,7 @@
         <p class="research-meta">
           {word('report.meta', { count: distinct(sources, lang).length, min: report.stats.minutes })}{#if date}{' · '}{word('report.date', { date: formatDate(date) })}{/if}
         </p>
+        {#if onMap}<ResearchMapButton onclick={onMap} />{/if}
       </header>
       {#if banner}
         <p class="research-info" lang={$locale} dir={$locale === 'he' ? 'rtl' : 'ltr'}>

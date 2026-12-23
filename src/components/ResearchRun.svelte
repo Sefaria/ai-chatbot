@@ -1,9 +1,11 @@
 <script>
   import { _, locale } from '../i18n/index.js';
   import { clock, distinct, readSoFar, stepOf, viewOf } from '../lib/research.js';
+  import { hasMap } from '../lib/researchMap.js';
   import Accordion from './Accordion.svelte';
   import ProgressTrail from './ProgressTrail.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
+  import ResearchMapButton from './ResearchMapButton.svelte';
   import ResearchPlan from './ResearchPlan.svelte';
   import ResearchSources from './ResearchSources.svelte';
 
@@ -192,9 +194,13 @@
       {#if run.report.short_answer.length}
         <p class="research-answer" dir="auto">{run.report.short_answer.map((part) => part.text).join(' ')}</p>
       {/if}
-      <p class="research-meta">
-        {$_('assistant.research.report.card', { values: { count: distinct(run.report.sources, run.report.lang).length, min: run.report.stats.minutes } })}
-      </p>
+      {#if hasMap(run)}
+        <ResearchMapButton {run} onclick={(e) => research.showMap(run.id, e.currentTarget)} />
+      {:else}
+        <p class="research-meta">
+          {$_('assistant.research.report.card', { values: { count: distinct(run.report.sources, run.report.lang).length, min: run.report.stats.minutes } })}
+        </p>
+      {/if}
       {#if view.banner}{@render info(`assistant.research.partial.${view.banner}`, { max: run.minutes[1] })}{/if}
       <div class="research-actions">
         {@render open('assistant.research.report.open')}

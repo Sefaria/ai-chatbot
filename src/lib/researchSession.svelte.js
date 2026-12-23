@@ -10,6 +10,7 @@ import { generateMessageId } from './session.js';
 import {
   announcementFor, isEnded, lastSeq, mergeRun, pollRun, researchApi, researchItem, viewOf, withResearchRuns
 } from './research.js';
+import { hasMap } from './researchMap.js';
 
 const SOURCES_ANNOUNCE_MS = 30_000;
 
@@ -27,6 +28,8 @@ export function createResearch(host) {
   // The run whose report is open over the chat, and where each report was left
   let reading = $state(null);
   const places = new Map();
+  // The run whose research map is open, and what opened it
+  let mapping = $state(null);
   // Where to search: the choice as shown, and as the server last had it
   let choice = null;
   let saved = null;
@@ -76,6 +79,7 @@ export function createResearch(host) {
     pending = {};
     announcement = '';
     reading = null;
+    mapping = null;
     places.clear();
     requested = '';
     followed = null;
@@ -149,6 +153,7 @@ export function createResearch(host) {
         followed = sessionId;
         announcement = '';
         reading = null;
+        mapping = null;
       }
       const shown = withResearchRuns(messages);
       if (shown !== messages) {
@@ -321,6 +326,14 @@ export function createResearch(host) {
     read: (runId) => { reading = runId; },
     closeReport() { reading = null; },
     place: (runId) => places.get(runId),
+
+    /** The open map: { entry, opener }, or null. */
+    get mapped() {
+      const entry = runs[mapping?.runId];
+      return entry && !entry.gone && hasMap(entry.run) ? { entry, opener: mapping.opener } : null;
+    },
+    showMap: (runId, opener) => { mapping = { runId, opener }; },
+    closeMap() { mapping = null; },
     setPlace: (runId, place) => places.set(runId, place),
 
     skip: (runId) => answer(runId, { skip: true }),
