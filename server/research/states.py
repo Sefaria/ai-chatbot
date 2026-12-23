@@ -95,6 +95,7 @@ def discard(run_id) -> None:
     run = _locked(run_id)
     run.events.all().delete()
     run.sources.all().delete()
+    run.trace_rows.all().delete()
     if run.status in ResearchRun.UNFINISHED:
         logger.info("research run=%s %s -> cancelled, deleted", run.id, run.status)
         run.status, run.finished_at = S.CANCELLED, timezone.now()

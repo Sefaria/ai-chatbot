@@ -15,42 +15,11 @@ from chat.models import ChatMessage
 from research import record, states
 from research.history import discard_session, report_context
 from research.models import ResearchRun
+from research.tests.conftest import BRAINTRUST_KEY as KEY
 from research.tests.helpers import make_run, token
 from research.tests.worker_fixtures import PLAN, RESEARCH, new_run, queued, reload, submit, worker
 
 pytestmark = pytest.mark.django_db
-KEY = "a-braintrust-test-key"
-
-
-class Braintrust:
-    def __init__(self):
-        self.requests, self.events, self.status = [], [], 200
-
-    def __call__(self, request):
-        self.requests.append(request)
-        body = json.loads(request.content)
-        if self.status != 200:
-            return httpx.Response(self.status, json={"error": "no"})
-        if request.url.path == "/v1/project":
-            return httpx.Response(200, json={"id": "p1", "name": body["name"]})
-        self.events += body["events"]
-        return httpx.Response(200, json={"row_ids": [e["id"] for e in body["events"]]})
-
-
-@pytest.fixture
-def braintrust(monkeypatch):
-    fake = Braintrust()
-    monkeypatch.setattr(record, "TRANSPORT", httpx.MockTransport(fake))
-    monkeypatch.setenv("BRAINTRUST_API_KEY", KEY)
-    return fake
-
-
-@pytest.fixture
-def recording(research_on, braintrust):
-    research_on.BRAINTRUST_LOGGING_ENABLED = True
-    research_on.DEEP_RESEARCH_BRAINTRUST_PROJECT = "Deep Research"
-    research_on.APP_COMMIT = "abc123"
-    return research_on
 
 
 def post(path, **body):
@@ -257,4 +226,4 @@ def test_older_code_can_still_insert_into_the_shared_database():
         )
         bare = {name for (name,) in cursor.fetchall()}
     new = {"meaning_check", "model", "model_fallback_from", "plan_proposed", "usage", "checks"}
-    assert not bare & (new | {"app_version", "trace"})
+    assert not bare & (new | {"app_version", "trace", "trace_seq"})

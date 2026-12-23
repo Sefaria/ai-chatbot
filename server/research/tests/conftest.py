@@ -4,7 +4,10 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from research import record
 from research.tests.helpers import SECRET, STAFF_ID
+
+BRAINTRUST_KEY = "a-braintrust-test-key"
 
 
 @pytest.fixture
@@ -121,3 +124,39 @@ def sefaria_tools(monkeypatch):
 
     monkeypatch.setattr("research.search.SefariaClient", Client)
     return stub
+
+
+class Braintrust:
+    def __init__(self):
+        self.requests, self.events, self.status = [], [], 200
+
+    def __call__(self, request):
+        self.requests.append(request)
+        body = json.loads(request.content)
+        if self.status != 200:
+            return httpx.Response(self.status, json={"error": "no"})
+        if request.url.path == "/v1/project":
+            return httpx.Response(200, json={"id": "p1", "name": body["name"]})
+        self.events += body["events"]
+        return httpx.Response(200, json={"row_ids": [e["id"] for e in body["events"]]})
+
+    @property
+    def roots(self):
+        """The root spans sent; their children are test_trace.py's."""
+        return [e for e in self.events if "span_parents" not in e and "_object_delete" not in e]
+
+
+@pytest.fixture
+def braintrust(monkeypatch):
+    fake = Braintrust()
+    monkeypatch.setattr(record, "TRANSPORT", httpx.MockTransport(fake))
+    monkeypatch.setenv("BRAINTRUST_API_KEY", BRAINTRUST_KEY)
+    return fake
+
+
+@pytest.fixture
+def recording(research_on, braintrust):
+    research_on.BRAINTRUST_LOGGING_ENABLED = True
+    research_on.DEEP_RESEARCH_BRAINTRUST_PROJECT = "Deep Research"
+    research_on.APP_COMMIT = "abc123"
+    return research_on

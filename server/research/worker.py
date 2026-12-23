@@ -35,6 +35,7 @@ from .models import ResearchRun, ResearchWorker
 from .planner import make_plan
 from .report import Report, parse_finding, partial, to_markdown
 from .search import self_check
+from .trace import traced
 
 logger = logging.getLogger("chat.research")
 
@@ -251,11 +252,12 @@ class Worker:
         )
         logger.info("research run=%s given back", run.id)
 
-    def _loop_for(self, run: ResearchRun, budget: Budget) -> ModelLoop:
-        """The loop of the run's lead model; which another takes over if it refuses."""
+    def _loop_for(self, run: ResearchRun, budget: Budget, stage: str) -> ModelLoop:
+        """The loop of the run's lead model; which another takes over if it refuses. Each is
+        watched when the run is recorded (trace.py)."""
         if not run.model:
-            return self.loop
-        loop = self.loop.with_model(run.model)
+            return traced(self.loop, run, stage)
+        loop = traced(self.loop.with_model(run.model), run, stage)
         other = lead.other(run.model)
 
         async def fell_back(cost_usd: float | None) -> None:
@@ -266,7 +268,7 @@ class Worker:
                 model=run.model, model_fallback_from=run.model_fallback_from
             )
 
-        second = self.loop.with_model(other)
+        second = traced(self.loop.with_model(other), run, stage)
         return lead.FallbackLoop(loop, second, fell_back, on_status="opus" in run.model)
 
     async def process(self, run: ResearchRun) -> None:
@@ -286,7 +288,11 @@ class Worker:
                 backend = self.backend_factory(run.sefaria_base_url)
                 async with watch.watching():
                     plan = await make_plan(
-                        run, self._loop_for(run, budget), budget, watch.should_stop, backend
+                        run,
+                        self._loop_for(run, budget, "plan"),
+                        budget,
+                        watch.should_stop,
+                        backend,
                     )
             except DatabaseError:
                 raise
@@ -328,7 +334,7 @@ class Worker:
         budget = Budget(run)
         watch = Watch(self, run, budget)
         backend = self.backend_factory(run.sefaria_base_url)
-        agent = ResearchAgent(run, backend, self._loop_for(run, budget), budget)
+        agent = ResearchAgent(run, backend, self._loop_for(run, budget, "research"), budget)
         result = None
         try:
             # A third claim means two crashes: end with what there is, without a model.

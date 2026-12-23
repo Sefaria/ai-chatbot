@@ -7,6 +7,8 @@ otherwise goes to no trace. The worker sends it after the run has ended, however
 again when something more is known. export_research_runs writes the same records from the database.
 """
 
+import hashlib
+import json
 import logging
 import os
 
@@ -91,6 +93,12 @@ def record(run: ResearchRun) -> dict:
         "follow_up": follow_up,
         "sheet": sheet,
     }
+
+
+def input_hash(data) -> str:
+    """To match a tool call with the turn that asked for it."""
+    text = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _event(run: ResearchRun) -> dict:

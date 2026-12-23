@@ -19,6 +19,7 @@ from chat.V2.agent.sefaria_client import SefariaClient
 from .backends.base import DATA_NOTICE, NOTHING_IN_WORDS, Hit
 from .ledger import ref_key
 from .quotes import plain_text
+from .trace import search_timed
 
 logger = logging.getLogger("chat.research")
 
@@ -239,8 +240,11 @@ async def together(searches: dict) -> tuple[list[tuple[str, list[Hit]]], list[st
         # Alone, a search keeps its own patience: there is nothing to show in its place.
         # Search by meaning always does (by_meaning); the others' answers wait for it.
         limit = SEARCH_SECONDS if len(searches) > 1 and name != "meaning" else None
-        async with asyncio.timeout(limit):
-            return await search
+        with search_timed(name) as timed:
+            async with asyncio.timeout(limit):
+                hits = await search
+            timed["hits"] = len(hits)
+            return hits
 
     asked = (ask(*item) for item in searches.items())
     answers = await asyncio.gather(*asked, return_exceptions=True)

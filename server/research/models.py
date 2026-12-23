@@ -81,6 +81,9 @@ class ResearchRun(models.Model):
     checks = models.JSONField(default=list, blank=True)
     app_version = models.CharField(max_length=60, blank=True, default="")
     trace = models.CharField(max_length=10, blank=True, default="")
+    # The highest seq of a trace row ever written: how many child spans there may be to
+    # take back, also once the rows are gone
+    trace_seq = models.PositiveIntegerField(default=0)
 
     # Worker lease
     lease_owner = models.CharField(max_length=100, blank=True, default="")
@@ -159,6 +162,32 @@ class ResearchSource(models.Model):
             models.UniqueConstraint(
                 fields=["run", "ref", "version_title", "language"], name="research_source_version"
             )
+        ]
+
+
+class ResearchTrace(models.Model):
+    """One part of a recorded run's process (trace.py)."""
+
+    # No constraint of Django's: the database's own cascades (migration 0006), so that older
+    # code, which shares the database and knows nothing of this table, can delete a run.
+    run = models.ForeignKey(
+        ResearchRun, on_delete=models.CASCADE, related_name="trace_rows", db_constraint=False
+    )
+    seq = models.PositiveIntegerField()
+    attempt = models.PositiveSmallIntegerField()
+    stage = models.CharField(max_length=10)  # "plan" or "research"
+    kind = models.CharField(max_length=12)  # "turn", "tool", "compaction" or "loop"
+    name = models.CharField(max_length=100)  # the tool, or the model
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField()
+    data = models.JSONField(default=dict)
+    tokens = models.JSONField(default=dict, blank=True)
+    cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
+
+    class Meta:
+        ordering = ["seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["run", "seq"], name="research_trace_run_seq")
         ]
 
 
