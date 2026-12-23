@@ -63,12 +63,18 @@ test('a node tapped shows its details and lights its path; Escape gives focus ba
 
 test('nodes are reached and used by keyboard, and the list is a step away', async ({ page, context }) => {
   const { map } = await opened(page, context);
+  // Fitted a frame after it opens
+  await expect.poll(() => map.view()).not.toBe('translate(0 0) scale(1)');
+  const fit = await map.view();
+
   await map.drawn('s1').focus();
   await page.keyboard.press('Enter');
   await expect(map.sheetTitle).toHaveText('evening Shema time');
   await page.keyboard.press('Escape');
+  // The details give their place back, and the drawing is fitted to it again, a frame later
+  await expect(map.sheet).toHaveCount(0);
+  await expect.poll(() => map.view()).toBe(fit);
 
-  const fit = await map.view();
   await map.viewport.focus();
   await page.keyboard.press('+');
   await page.keyboard.press('ArrowRight');
