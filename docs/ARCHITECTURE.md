@@ -330,16 +330,27 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
     it lasts; a call that does not get through is retried on another within 60 s (the service restarts daily), then the model is told the
     library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
   - `sefaria`: the Sefaria API.
+- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL_CHOICES` (empty,
+  the default: no choice) lists what a person may choose in `preferences`; `DEEP_RESEARCH_MODEL`,
+  among them, is the default. A run takes the choice when it is created, for its plan, and again
+  when it is started (`ResearchRun.model`); it does not go back to a model refused while planning.
+  The worker refuses to start while a listed model has no price. An Opus whose first call the API
+  refuses (400, 403, 404) gives way to Sonnet, once; the run and the report's stats say so.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all
   on by default): `pageindex` (the backend's word search, under either backend), `semantic`,
   `topics` and `dictionaries`; one of the first two stays on. It is copied to the run
   (`search_sources`) when the run is started; empty means all. Reading, browsing, links and
   resolving always come from the backend, so the worker needs it in every case.
   - `find` asks the enabled searches at once and merges them by reciprocal rank (k = 60), one
-    line per ref, at most 15. With both on, each has 8 s; one that is slow or fails is named in
-    the answer and the other stands. Search by meaning (`/api/knn-search`) needs
-    `SEFARIA_API_KEY`; without it that search always fails. It can be held to one book, not to
-    a category.
+    line per ref, at most 15. Beside another, the word search has 8 s. Search by meaning
+    (`/api/knn-search`) has 14 s a try, and one second try after a timeout, 502, 503 or 504 when
+    the run has time for it; the other's results are held meanwhile. One that is slow or fails is
+    named in the answer and the other stands, and the event says why (`searches[].failed`:
+    `no_key`, `refused`, `slow`, `failed`). It needs `SEFARIA_API_KEY`. It can be held to one
+    book (by its exact Sefaria title), not to a category.
+  - The worker makes one search by meaning when it starts, and every 10 minutes while that does
+    not work; the result is on its `ResearchWorker` row. `capability` shows it as `semanticCheck`
+    to staff, and to all who may research where `DEEP_RESEARCH_SHOW_CHECKS=true` (previews).
   - `topic` and `dictionary` (`search.py`) exist only when switched on, and the prompt names
     them only then. Their answers are leads: only a passage that was read can be cited.
 - While there is no address, or the service does not answer or refuses the token, the worker
@@ -358,6 +369,26 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report
   message stays.
 
+### Record of runs (`research/record.py`)
+
+`DEEP_RESEARCH_BRAINTRUST_PROJECT` (empty, the default: off) names a Braintrust project that gets
+one trace for each run created while it is set, after the run has ended in any way: the question,
+the plan as proposed and as started, model, sources, every step, the refs of the passages opened
+(not their text), the report, what the checks replaced or removed, cost, tokens, time, stop
+reason, commit, and whether a follow-up was asked or a source sheet made (the trace is then sent
+again). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
+The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
+status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`
+turns it off too. Otherwise research text goes to no trace: the model loop and the guardrail run
+outside tracing.
+
+**Production:** leave the setting empty until a privacy decision is made. It sends what people
+ask and are answered to a third party, where it outlives `purge_research`. Deleting a
+conversation takes its traces back only while the setting is still on.
+
+`manage.py export_research_runs [--days N]` writes the same records, of every run still in the
+database (90 days), as JSON lines. It holds research text: keep the file as such.
+
 **Production needs, beyond the web server:** a separate long-running worker process from the same
 image, with the same database and keys and a writable temporary folder, and a daily
 `purge_research` job. The worker also needs `PAGEINDEX_MCP_URL` and `PAGEINDEX_TOKEN` (a secret)
@@ -367,7 +398,9 @@ the widget shows research as unavailable.
 **A Coolify PR preview** is one container, normally with only gunicorn and no `migrate`. The
 exception is the preview of the pull request named by `PREVIEW_PR` in `server/scripts/serve.sh`:
 research is on there for everyone signed in (`DEEP_RESEARCH_MODE` overrides that), and the worker
-runs beside the web server. It first migrates the `research` app alone, because all previews share
+runs beside the web server. There the lead model is a choice between Opus 5.6 (the default) and
+Sonnet 5.6, `capability` shows the check of search by meaning, and runs are recorded in the
+Braintrust project "Deep Research". It first migrates the `research` app alone, because all previews share
 one database.
 
 ## Directory Structure

@@ -24,7 +24,7 @@ from chat.V2.services import create_or_get_session, save_user_message
 from chat.V2.services.session_service import SessionOwnershipError
 from chat.V2.views import _authenticate_actor_or_response
 
-from . import limits, planner, sheet, sources, states
+from . import lead, limits, planner, record, sheet, sources, states
 from .access import research_allowed
 from .models import ResearchRun
 from .serializers import (
@@ -141,25 +141,34 @@ def _question_language(text: str) -> str:
 
 @research_endpoint()
 def capability(actor, data):
+    staff = actor.sefaria_user_id in settings.DEEP_RESEARCH_STAFF_USER_IDS
+    shown = settings.DEEP_RESEARCH_SHOW_CHECKS or staff
+    check = limits.meaning_check() if shown else ""
     return Response(
         {
+            **({"semanticCheck": check} if check else {}),
             "enabled": True,
             "available": limits.worker_available(),
             "runs_left": limits.runs_left(actor.user_id_candidates),
             "runs_total": settings.DEEP_RESEARCH_RUNS_PER_USER_PER_DAY,
             "minutes": limits.minutes_range(settings.DEEP_RESEARCH_MAX_SECONDS),
             "sources": sources.as_flags(sources.preference(actor.user_id_candidates)),
+            **lead.as_choice(actor.user_id_candidates),
         }
     )
 
 
 @research_endpoint(PreferenceSerializer)
 def preferences(actor, data):
-    """What the person's research searches with; saved first when `sources` was sent."""
+    """What the person's research searches with and, where there is a choice, which model
+    leads it; either is saved first when it was sent."""
     if "sources" in data:
         sources.save_preference(actor.user_id, data["sources"])
+    if "model" in data:
+        lead.save_preference(actor.user_id, data["model"])
     chosen = sources.preference(actor.user_id_candidates)
-    return Response({"sources": sources.as_flags(chosen)})
+    body = {"sources": sources.as_flags(chosen), **lead.as_choice(actor.user_id_candidates)}
+    return Response(body)
 
 
 def _check_new_run(actor, data) -> None:
@@ -242,6 +251,9 @@ def create_run(actor, data):
                 question_message_id=_save_question(session, actor, data),
                 question=data["text"],
                 language=_question_language(data["text"]),
+                model=lead.preference(actor.user_id_candidates),
+                app_version=settings.APP_COMMIT[:60],
+                trace=record.mark_for_new_run(),
                 locale=data["locale"],
                 sefaria_base_url=_get_default_sefaria_base_url(),
                 limit_seconds=settings.DEEP_RESEARCH_MAX_SECONDS,
@@ -310,13 +322,17 @@ def start(actor, data, run_id):
         _guard(run, "\n".join(data["plan"]), context)
     with transaction.atomic():  # the choice as it is at the start, for the whole research
         chosen = list(sources.preference(actor.user_id_candidates))
-        run = _reactivate(run, ResearchRun.Status.QUEUED, search_sources=chosen, **data)
+        model = lead.at_start(run, actor.user_id_candidates)
+        fields = {"search_sources": chosen, **model, **data}
+        run = _reactivate(run, ResearchRun.Status.QUEUED, **fields)
     return _run_response(actor, run)
 
 
 @research_endpoint()
 def source_sheet(actor, data, run_id):
-    made = sheet.make_sheet(_own_run(actor, run_id).id, actor)
+    run = _own_run(actor, run_id)
+    made = sheet.make_sheet(run.id, actor)
+    record.changed(ResearchRun.objects.filter(pk=run.pk))
     return Response({"url": made["url"], "skipped": made["skipped"]})
 
 

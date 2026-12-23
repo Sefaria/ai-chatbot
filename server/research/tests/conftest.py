@@ -63,6 +63,7 @@ class SefariaStub:
         self.topics = []
         self.topic_page = {}
         self.entries = []
+        self.key = ""  # sent as x-api-key, as the real client attaches it
 
     async def answer(self, method, value, *args):
         self.calls.append((method, args))
@@ -87,6 +88,8 @@ def sefaria_tools(monkeypatch):
             async def handle(request):
                 body = json.loads(request.content)
                 url = str(request.url)
+                if stub.key:
+                    request.headers["x-api-key"] = stub.key
                 value = await stub.answer("semantic_search", stub.meaning, url, body)
                 if isinstance(value, int):
                     return httpx.Response(value, json={"error": "no"})

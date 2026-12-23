@@ -10,6 +10,7 @@ was checked. A stop beats any result that arrives after it.
 import asyncio
 import contextlib
 import logging
+import threading
 import time
 import uuid
 from datetime import timedelta
@@ -18,13 +19,13 @@ from decimal import Decimal
 from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
 from django.db import Error as DatabaseError
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
 from chat.models import ChatMessage, ChatSession, ConversationSummary
 
-from . import states
+from . import lead, record, states
 from .agent import ResearchAgent, add_event
 from .backends import backend_factory as chosen_backend
 from .budget import Budget
@@ -33,6 +34,7 @@ from .loop.base import LoopResult, ModelLoop
 from .models import ResearchRun, ResearchWorker
 from .planner import make_plan
 from .report import Report, parse_finding, partial, to_markdown
+from .search import self_check
 
 logger = logging.getLogger("chat.research")
 
@@ -40,6 +42,8 @@ S = ResearchRun.Status
 MAX_ATTEMPTS = 2  # the first try and one resume
 # How often the library is asked whether it is there. Under DEEP_RESEARCH_WORKER_STALE_SECONDS.
 BACKEND_CHECK_SECONDS = 15
+MEANING_RECHECK_SECONDS = 600  # while search by meaning is not ok
+RECORD_SECONDS = 30  # between looks for ended runs to record
 REPORT_KIND = "research_report"  # ChatMessage.message_kind of a saved report
 _WORKABLE = (S.PLANNING, S.QUEUED, S.RUNNING, S.STOPPING)
 _FAILED_TEXT = {
@@ -112,6 +116,42 @@ class Worker:
         self.shutting_down = False
         self._unavailable: str | None = None  # why the library could not be used
         self._checked_at: float | None = None
+        self.meaning = ""  # the last check of search by meaning
+        self._meaning_at: float | None = None
+        self._meaning_checked = None
+        self.recorder: threading.Thread | None = None
+        self._recorded_at: float | None = None
+
+    def record_in_background(self) -> None:
+        """Send the records of ended runs (record.py) beside the work, never in its way."""
+        now = time.monotonic()
+        if (self._recorded_at is not None and now - self._recorded_at < RECORD_SECONDS) or (
+            self.recorder and self.recorder.is_alive()
+        ):
+            return
+        self._recorded_at = now
+        self.recorder = threading.Thread(target=self._record, daemon=True)
+        self.recorder.start()
+
+    def _record(self) -> None:
+        try:
+            record.sweep()
+        except Exception as exc:
+            logger.warning("research %s record error=%s", self.id, type(exc).__name__)
+        finally:
+            connections.close_all()  # this thread's own
+
+    def check_meaning(self) -> None:
+        """See that search by meaning works here: once, then now and then while it does not."""
+        now = time.monotonic()
+        if self.meaning == "ok" or (
+            self._meaning_at is not None and now - self._meaning_at < MEANING_RECHECK_SECONDS
+        ):
+            return
+        self.meaning, seconds = async_to_sync(self_check)()
+        self._meaning_at, self._meaning_checked = now, timezone.now()
+        level = logging.INFO if self.meaning == "ok" else logging.WARNING
+        logger.log(level, "research semantic check=%s seconds=%.1f", self.meaning, seconds)
 
     def ready(self) -> bool:
         """Whether there is a library to research in. While there is none this worker does
@@ -134,9 +174,10 @@ class Worker:
         self.shutting_down = True
 
     def heartbeat(self) -> None:
-        ResearchWorker.objects.update_or_create(
-            worker_id=self.id, defaults={"seen_at": timezone.now()}
-        )
+        row = {"seen_at": timezone.now()}
+        if self.meaning:
+            row |= {"meaning_check": self.meaning, "meaning_checked_at": self._meaning_checked}
+        ResearchWorker.objects.update_or_create(worker_id=self.id, defaults=row)
 
     def lease(self) -> dict:
         now = timezone.now()
@@ -147,6 +188,8 @@ class Worker:
         logger.info("research %s started", self.id)
         while not self.shutting_down:
             try:
+                self.check_meaning()
+                self.record_in_background()
                 if not self.run_once():
                     time.sleep(settings.DEEP_RESEARCH_POLL_SECONDS)
             except Exception as exc:
@@ -208,6 +251,23 @@ class Worker:
         )
         logger.info("research run=%s given back", run.id)
 
+    def _loop_for(self, run: ResearchRun) -> ModelLoop:
+        """The loop of the run's lead model; an Opus falls back to Sonnet if refused."""
+        if not run.model:
+            return self.loop
+        loop = self.loop.with_model(run.model)
+        if "opus" not in run.model:
+            return loop
+
+        async def fell_back() -> None:
+            run.model_fallback_from, run.model = run.model, lead.FALLBACK_MODEL
+            rows = ResearchRun.objects.filter(pk=run.pk)
+            await sync_to_async(rows.update)(
+                model=run.model, model_fallback_from=run.model_fallback_from
+            )
+
+        return lead.FallbackLoop(loop, self.loop.with_model(lead.FALLBACK_MODEL), fell_back)
+
     async def process(self, run: ResearchRun) -> None:
         if run.status == S.PLANNING:
             await self._plan(run)
@@ -222,7 +282,7 @@ class Worker:
         if run.attempt <= MAX_ATTEMPTS and not budget.exceeded():
             try:
                 async with watch.watching():
-                    plan = await make_plan(run, self.loop, budget, watch.should_stop)
+                    plan = await make_plan(run, self._loop_for(run), budget, watch.should_stop)
             except DatabaseError:
                 raise
             except Exception as exc:
@@ -249,6 +309,7 @@ class Worker:
                 run.id,
                 S.PLAN_READY,
                 plan=plan.lines,
+                plan_proposed=plan.lines,
                 title=plan.title,
                 language=plan.language,
                 **free,
@@ -258,7 +319,7 @@ class Worker:
         budget = Budget(run)
         watch = Watch(self, run, budget)
         backend = self.backend_factory(run.sefaria_base_url)
-        agent = ResearchAgent(run, backend, self.loop, budget)
+        agent = ResearchAgent(run, backend, self._loop_for(run), budget)
         result = None
         try:
             # A third claim means two crashes: end with what there is, without a model.
@@ -332,6 +393,7 @@ class Worker:
             # Kept on the report: the setting can change after it is saved
             if getattr(agent.backend, "is_pageindex", False):
                 report.stats["pageindex"] = True
+            report.stats.update({k: v for k, v in lead.told(run).items() if v})
             add_event(run.id, "write")
         message_id = self._save_message(run, report)
         states.move(
@@ -342,10 +404,11 @@ class Worker:
             report_message_id=message_id if report else "",
         )
         logger.info(
-            "research run=%s end=%s reason=%s sources=%s tools=%s cost=%.4f seconds=%s",
+            "research run=%s end=%s reason=%s model=%s sources=%s tools=%s cost=%.4f seconds=%s",
             run.id,
             to,
             reason,
+            run.model or settings.DEEP_RESEARCH_MODEL,
             ledger.count(),
             run.tool_calls,
             run.cost_usd,
@@ -371,7 +434,7 @@ class Worker:
             message_kind=REPORT_KIND,
             status=ChatMessage.Status.SUCCESS if report else ChatMessage.Status.FAILED,
             tool_calls_count=run.tool_calls,
-            model_name=settings.DEEP_RESEARCH_MODEL,
+            model_name=run.model or settings.DEEP_RESEARCH_MODEL,
             total_cost_usd=run.cost_usd,
         )
         if question:

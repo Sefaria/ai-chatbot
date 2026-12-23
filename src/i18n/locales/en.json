@@ -257,6 +257,8 @@
     "assistant.research.map.ncited": "{count} cited",
     "assistant.research.map.nopened": "{count} opened",
     "assistant.research.map.failed.slow": "took too long",
+    "assistant.research.map.failed.no_key": "no access key",
+    "assistant.research.map.failed.refused": "access refused",
     "assistant.research.map.failed.failed": "did not answer",
     "assistant.research.map.everywhere": "searched the whole library",
     "assistant.research.map.in": "Only in {name}",

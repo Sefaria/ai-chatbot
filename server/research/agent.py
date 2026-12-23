@@ -24,6 +24,7 @@ from .loop.base import Limits, LoopResult, ModelLoop, ShouldStop, Tool, ToolRepl
 from .models import ResearchEvent, ResearchRun
 from .report import Report, ReportError, check, correct, parse, parse_finding
 from .search import (
+    MEANING_SECONDS,
     SefariaTools,
     merge,
     render_entries,
@@ -431,7 +432,11 @@ class ResearchAgent:
                     f"looked in {book}."
                 )
             else:
-                searches["meaning"] = self.sefaria.by_meaning(query, book="" if category else book)
+                searches["meaning"] = self.sefaria.by_meaning(
+                    query,
+                    book="" if category else book,
+                    may_retry=lambda: self.budget.time_for(MEANING_SECONDS),
+                )
                 if category:
                     notes.append(
                         "Search by meaning takes one book, not a category: it searched the "
@@ -573,6 +578,7 @@ class ResearchAgent:
             self._returned = True
             return ToolReply(f"Not accepted: {exc}. Fix it and submit again.", is_error=True)
         checked = await sync_to_async(check)(report, self.ledger)
+        await self._keep_check(checked)
         if checked.correctable and not self._returned:
             self._returned, self._cleaned = True, checked.report
             self._submitted, self._correctable = report, checked.correctable
@@ -586,6 +592,12 @@ class ResearchAgent:
             )
         self._accepted = checked.report
         return ToolReply("Accepted. Write nothing more.")
+
+    async def _keep_check(self, checked) -> None:
+        """What a check changed, for the run's record."""
+        self.run.checks.append({"replaced": checked.replaced, "problems": checked.problems})
+        rows = ResearchRun.objects.filter(pk=self.run.pk)
+        await sync_to_async(rows.update)(checks=self.run.checks)
 
     async def _correct(self, data: dict) -> ToolReply:
         """The one repair. Whatever comes of it is final."""
@@ -601,5 +613,7 @@ class ResearchAgent:
         if not isinstance(corrections, list):
             corrections = []
         report = correct(self._submitted, corrections, self._correctable)
-        self._accepted = (await sync_to_async(check)(report, self.ledger)).report
+        checked = await sync_to_async(check)(report, self.ledger)
+        await self._keep_check(checked)
+        self._accepted = checked.report
         return ToolReply("Accepted. Write nothing more.")

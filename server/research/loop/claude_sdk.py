@@ -8,6 +8,7 @@ wrote there. Chat's tracing is never set up here.
 
 import asyncio
 import contextlib
+import copy
 import os
 import tempfile
 from dataclasses import replace
@@ -28,6 +29,7 @@ from claude_agent_sdk.types import StreamEvent
 from django.conf import settings
 
 from .base import Limits, LoopResult, OnUsage, ShouldStop, Stopped, Tool, Usage, unless_stopped
+from .refusal import ApiResult
 
 SERVER = "research"
 # A whole passage must reach the model: the ledger holds what it was shown.
@@ -80,6 +82,12 @@ class ClaudeSDKLoop:
         self.model = model
         self.client_cls = client_cls
 
+    def with_model(self, model: str) -> "ClaudeSDKLoop":
+        """This loop, led by another model."""
+        other = copy.copy(self)
+        other.model = model
+        return other
+
     def options(
         self, system: str, tools: list[Tool], limits: Limits, folder: Path
     ) -> ClaudeAgentOptions:
@@ -124,7 +132,7 @@ class ClaudeSDKLoop:
         should_stop: ShouldStop,
         on_usage: OnUsage,
     ) -> LoopResult:
-        result = LoopResult("", "error")
+        result = ApiResult("", "error")
         streaming: _Open | None = None
         summaries = 0
         with tempfile.TemporaryDirectory(prefix="research-") as folder:
@@ -149,11 +157,18 @@ class ClaudeSDKLoop:
                         elif isinstance(message, ResultMessage):
                             result.usage = _usage(message.usage)
                             result.cost_usd = message.total_cost_usd
+                            result.api_status = message.api_error_status
                             result.ended = _ENDINGS.get(
                                 message.subtype, "error" if message.is_error else "end_turn"
                             )
             except Stopped:
                 result.ended = "stopped"
+            except Exception as exc:
+                # The CLI may end on an error after its result: the status says which.
+                status = getattr(exc, "api_error_status", None) or result.api_status
+                if status is None:
+                    raise
+                result.api_status, result.ended = status, "error"
             finally:
                 if streaming:
                     # Cut off mid-message: the API still bills what was written.

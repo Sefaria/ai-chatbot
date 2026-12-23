@@ -260,6 +260,8 @@
     "assistant.research.map.ncited": "{count} צוטטו",
     "assistant.research.map.nopened": "{count} נפתחו",
     "assistant.research.map.failed.slow": "לא ענה בזמן",
+    "assistant.research.map.failed.no_key": "אין מפתח גישה",
+    "assistant.research.map.failed.refused": "הגישה נדחתה",
     "assistant.research.map.failed.failed": "לא ענה",
     "assistant.research.map.everywhere": "חיפש בכל הספרייה",
     "assistant.research.map.in": "רק ב{name}",
