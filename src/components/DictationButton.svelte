@@ -3,6 +3,7 @@
   import { _ } from '../i18n/index.js';
   import { createDictation, speechRecognition } from '../lib/dictation.js';
   import { getStorage, setStorage, STORAGE_KEYS } from '../lib/storage.js';
+  import VoiceWave from './VoiceWave.svelte';
 
   // The microphone beside Send, placed by the footer. Speech fills `text`; sending stays with
   // the person. `chat` (who and which conversation) and `off`: a change of either closes it.
@@ -12,6 +13,7 @@
   let status = $state('idle');
   let problem = $state('');
   let notice = $state(false);
+  let wave = $state();
   let listening = $derived(status === 'starting' || status === 'listening');
   let message = $derived(problem ? `assistant.dictation.${problem}` : '');
   // For screen readers: the state in words, never what was heard
@@ -29,7 +31,8 @@
       if (next === 'listening' && notice) setStorage(STORAGE_KEYS.DICTATION_NOTICE, true);
       if (next !== 'starting' && next !== 'listening') notice = false;
     },
-    max: () => max
+    max: () => max,
+    onVoice: (kind) => wave?.heard(kind)
   });
 
   async function write(next, caret) {
@@ -85,7 +88,7 @@
   <span class="sr-only" role="status" data-testid="la-dictation-status">{announcement ? $_(announcement) : ''}</span>
   {#if listening}
     <span class="dictation-word" aria-hidden="true" data-testid="la-dictation-listening">
-      <span class="dot"></span>{$_(`assistant.dictation.${status}`)}
+      <VoiceWave bind:this={wave} open={status === 'listening'} />{$_(`assistant.dictation.${status}`)}
     </span>
   {/if}
   {#if notice}<p class="dictation-line notice" data-testid="la-dictation-notice">{$_('assistant.dictation.notice')}</p>{/if}
@@ -113,7 +116,6 @@
     display: inline-flex; align-items: center; gap: 4px;
     font-family: var(--lc-font); font-size: var(--lc-font-size-sm); line-height: 16px; color: var(--text-secondary);
   }
-  .dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: currentColor; }
   /* With deep research it takes the chip's place, as the chip can't be used while speaking */
   :global(.with-research) .dictation-word {
     position: static; grid-column: 1; grid-row: 2; justify-self: start; align-self: center;

@@ -5,7 +5,10 @@
 import { test, expect } from '@playwright/test';
 import { mockChatServer } from './support/mockChatServer.js';
 import { mockResearchServer } from './support/mockResearchServer.js';
-import { endRecognition, failRecognition, installFakeSpeech, microphoneOpen, removeSpeech, say } from './support/fakeSpeech.js';
+import {
+  endRecognition, failRecognition, installFakeMic, installFakeSpeech, micAsked, micOpen, microphoneOpen,
+  recognizerHears, removeSpeech, say, speakAt,
+} from './support/fakeSpeech.js';
 import { AssistantPage, t } from './pages/assistantPage.js';
 
 /** Someone the server offers deep research to, unless `capability` is false. */
@@ -217,4 +220,124 @@ test('in Hebrew it listens in Hebrew, right to left, with 44px targets on a phon
   expect(micBox.height).toBeGreaterThanOrEqual(44);
   // Send is at the end of the line: to the left, 8px from the microphone
   expect(Math.round(micBox.x - (sendBox.x + sendBox.width))).toBe(8);
+});
+
+test('the wave follows the loudness of the voice, and the box stays where it is', async ({ page, context }) => {
+  await installFakeMic(page);
+  const assistant = await setUp(page, context);
+  const box = await assistant.input.boundingBox();
+  await assistant.micButton.click();
+  await expect(assistant.wave).toHaveAttribute('aria-hidden', 'true');
+  await expect.poll(() => micOpen(page)).toBe(2);
+  const flat = await assistant.waveHeight();
+
+  await speakAt(page, 0.05);
+  await expect.poll(() => assistant.waveHeight()).toBeGreaterThan(flat + 2);
+  const soft = await assistant.waveHeight();
+  await speakAt(page, 0.5);
+  await expect.poll(() => assistant.waveHeight()).toBeGreaterThan(soft + 2);
+  await speakAt(page, 0);
+  await expect.poll(() => assistant.waveHeight()).toBe(flat);
+  expect((await assistant.input.boundingBox()).width).toBe(box.width);
+});
+
+test('every way of ending listening closes the stream and the audio context', async ({ page, context }) => {
+  await installFakeMic(page);
+  const assistant = await setUp(page, context);
+  await assistant.ask('What is Shabbat?');
+  const listen = async () => {
+    await assistant.micButton.click();
+    await expect.poll(() => micOpen(page)).toBe(2);
+  };
+  const closed = () => expect.poll(() => micOpen(page)).toBe(0);
+
+  await listen();
+  await assistant.micButton.click();
+  await closed();
+  await listen();
+  await assistant.input.press('Escape');
+  await closed();
+  await listen();
+  await say(page, 'and why');
+  await assistant.sendButton.click();
+  await closed();
+  await listen();
+  await assistant.close();
+  await closed();
+  await assistant.open();
+  await listen();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+  await closed();
+  await listen();
+  await assistant.startNewChat();
+  await closed();
+  await listen();
+  // The browser ends the recognizer twice at once: it gives up
+  await endRecognition(page);
+  await page.waitForFunction(() => window.__fakeSpeech.recognizers.at(-1).active);
+  await endRecognition(page);
+  await closed();
+  await listen();
+  await assistant.setUserId('another-user-token');
+  await closed();
+  await listen();
+  await page.evaluate(() => document.querySelector('lc-chatbot').remove());
+  await closed();
+});
+
+test('on a phone no second stream is opened: the wave moves with what the recognizer hears', async ({ page, context }) => {
+  await installFakeMic(page, { mobile: true });
+  const assistant = await setUp(page, context);
+  await assistant.micButton.click();
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'false');
+  const flat = await assistant.waveHeight();
+
+  await recognizerHears(page, 'speechstart');
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'true');
+  await expect.poll(() => assistant.waveHeight()).toBeGreaterThan(flat + 2);
+  // Words arriving in the middle of speech do not end it
+  await say(page, 'and', { final: false });
+  await page.waitForTimeout(900);
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'true');
+  await recognizerHears(page, 'speechend');
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'false');
+
+  // Words arriving count as hearing too, for a moment
+  await say(page, 'hello', { final: false });
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'true');
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'false');
+  expect(await micAsked(page)).toBe(0);
+});
+
+test('a stream that fails leaves dictation working', async ({ page, context }) => {
+  await installFakeMic(page, { fail: true });
+  const assistant = await setUp(page, context);
+  await assistant.micButton.click();
+  await expect.poll(() => micAsked(page)).toBe(1);
+  await recognizerHears(page, 'speechstart');
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'true');
+  await say(page, 'what is Shabbat');
+  await expect(assistant.input).toHaveValue('what is Shabbat');
+  await expect(assistant.micButton).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('with reduced motion the bars stand still, changing only between hearing and silence', async ({ page, context }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installFakeMic(page);
+  const assistant = await setUp(page, context);
+  await assistant.micButton.click();
+  await expect.poll(() => micOpen(page)).toBe(2);
+  const flat = await assistant.waveHeight();
+  await speakAt(page, 0.05);
+  await expect(assistant.wave).toHaveAttribute('data-hearing', 'true');
+  const raised = await assistant.waveHeight();
+  expect(raised).toBeGreaterThan(flat + 2);
+  await speakAt(page, 0.5);
+  await page.waitForTimeout(300);
+  expect(await assistant.waveHeight()).toBe(raised);
+  expect(await assistant.wave.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
 });

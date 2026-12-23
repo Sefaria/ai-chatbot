@@ -53,9 +53,10 @@ let live = null;
 
 /**
  * States: idle, starting, listening, stopped, refused, error (with the problem's name).
- * `read` returns the box as it is now ({ text, caret }); `write` puts text in it.
+ * `read` returns the box as it is now ({ text, caret }); `write` puts text in it. `onVoice`
+ * hears when the recognizer does: 'start', 'end' or 'words'.
  */
-export function createDictation({ Recognition, lang, read, write, onChange, max }) {
+export function createDictation({ Recognition, lang, read, write, onChange, max, onVoice = () => {} }) {
   let state = 'idle';
   let recognizer = null;
   let timer = null;
@@ -78,6 +79,7 @@ export function createDictation({ Recognition, lang, read, write, onChange, max 
     recognizer = null;
     if (!old) return;
     old.onstart = old.onresult = old.onerror = old.onend = null;
+    old.onsoundstart = old.onspeechstart = old.onspeechend = old.onsoundend = null;
     try { old.abort(); } catch { /* already over */ }
   }
 
@@ -109,8 +111,11 @@ export function createDictation({ Recognition, lang, read, write, onChange, max 
       set('listening');
       closeWhenQuiet();
     };
+    next.onsoundstart = next.onspeechstart = () => onVoice('start');
+    next.onspeechend = next.onsoundend = () => onVoice('end');
     next.onresult = ({ results }) => {
       next.onstart?.();
+      onVoice('words');
       const box = read();
       // The person changed the text: it is theirs now, and only later speech is added.
       if (box.text !== written) {
@@ -138,6 +143,7 @@ export function createDictation({ Recognition, lang, read, write, onChange, max 
       else finish(error === 'not-allowed' ? 'refused' : 'error', PROBLEMS[error]);
     };
     next.onend = () => {
+      onVoice('end');
       if (!active()) {
         release();
         return;

@@ -257,6 +257,16 @@ export class AssistantPage {
     return this.host.getByRole('button', { name: t('assistant.dictation.button'), exact: true });
   }
 
+  /** The bars that move with the voice. */
+  get wave() {
+    return this.host.getByTestId('la-dictation-wave');
+  }
+
+  /** The height of the tallest bar. */
+  async waveHeight() {
+    return this.wave.evaluate((el) => Math.max(...[...el.children].map((bar) => bar.getBoundingClientRect().height)));
+  }
+
   /** The word shown while the microphone is open. */
   get listening() {
     return this.host.getByTestId('la-dictation-listening');

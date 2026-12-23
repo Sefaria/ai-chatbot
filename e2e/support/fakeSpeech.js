@@ -78,3 +78,44 @@ export const failRecognition = (page, error) =>
 /** The browser ends the recognizer by itself, as Android does after a pause. */
 export const endRecognition = (page) =>
   page.evaluate(() => window.__fakeSpeech.recognizers.at(-1).end());
+
+/**
+ * A desktop browser with the microphone allowed, and a fake stream the test sets the
+ * loudness of (window.__fakeMic.loudness). `open()` counts what is still open.
+ */
+export async function installFakeMic(page, { mobile = false, fail = false } = {}) {
+  await page.addInitScript(([isMobile, fails]) => {
+    const mic = { loudness: 0, asked: 0, tracks: 0, contexts: 0 };
+    window.__fakeMic = mic;
+    const define = (target, name, value) => Object.defineProperty(target, name, { value, configurable: true });
+    define(navigator, 'userAgentData', { mobile: isMobile, platform: isMobile ? 'Android' : 'Windows' });
+    define(navigator.permissions, 'query', async () => ({ state: 'granted' }));
+    define(navigator.mediaDevices, 'getUserMedia', async () => {
+      mic.asked += 1;
+      if (fails) throw new DOMException('busy', 'NotReadableError');
+      mic.tracks += 1;
+      let live = true;
+      const track = { muted: false, stop: () => { if (live) mic.tracks -= 1; live = false; } };
+      return { getTracks: () => [track] };
+    });
+    define(window, 'AudioContext', class {
+      state = 'running';
+      constructor() { mic.contexts += 1; }
+      createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (a) => a.fill(mic.loudness) }; }
+      createMediaStreamSource() { return { connect() {} }; }
+      async resume() {}
+      async close() { mic.contexts -= 1; }
+    });
+  }, [mobile, fail]);
+}
+
+export const speakAt = (page, loudness) => page.evaluate((v) => { window.__fakeMic.loudness = v; }, loudness);
+export const micAsked = (page) => page.evaluate(() => window.__fakeMic.asked);
+/** Streams and audio contexts still open. */
+export const micOpen = (page) => page.evaluate(() => window.__fakeMic.tracks + window.__fakeMic.contexts);
+
+/** The recognizer reports what it hears: 'soundstart', 'speechstart', 'speechend', 'soundend'. */
+export const recognizerHears = async (page, event) => {
+  await page.waitForFunction(() => window.__fakeSpeech.recognizers.at(-1)?.active);
+  await page.evaluate((name) => window.__fakeSpeech.recognizers.at(-1)[`on${name}`]?.(), event);
+};
