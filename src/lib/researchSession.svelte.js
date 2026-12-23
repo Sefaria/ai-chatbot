@@ -8,11 +8,14 @@ import { get } from 'svelte/store';
 import { _ } from '../i18n/index.js';
 import { generateMessageId } from './session.js';
 import {
-  announcementFor, isEnded, lastSeq, mergeRun, pollRun, researchApi, researchItem, viewOf, withResearchRuns
+  announcementFor, isEnded, isSefariaUrl, lastSeq, mergeRun, pollRun, researchApi, researchItem, viewOf, withResearchRuns
 } from './research.js';
 import { hasMap } from './researchMap.js';
 
 const SOURCES_ANNOUNCE_MS = 30_000;
+// While another click is making a source sheet: how often to ask, and for how long
+const SHEET_RETRY_MS = 3000;
+const SHEET_WAIT_MS = 60_000;
 
 /**
  * `host` is what the widget lends: api() → [apiBaseUrl, userId]; sessionId(); messages();
@@ -25,6 +28,8 @@ export function createResearch(host) {
   let runs = $state({});
   let pending = $state({});
   let announcement = $state('');
+  // The source sheet of each report, shared by its card and the report: busy, failed or its url
+  let sheets = $state({});
   // The run whose report is open over the chat, and where each report was left
   let reading = $state(null);
   const places = new Map();
@@ -84,6 +89,7 @@ export function createResearch(host) {
     requested = '';
     followed = null;
     looked.clear();
+    sheets = {};
     // The next user never waits behind a save of this one
     choice = saved = saving = null;
   }
@@ -276,6 +282,29 @@ export function createResearch(host) {
     }
   }
 
+  /** The run's source sheet, made if need be. Its address, or null when it was not made. */
+  async function makeSheet(runId) {
+    if (sheets[runId]?.busy) return null;
+    const mine = epoch;
+    sheets[runId] = { busy: true };
+    const until = Date.now() + SHEET_WAIT_MS;
+    let made = null;
+    while (!made) {
+      try {
+        made = await api().sheet(runId);
+      } catch (error) {
+        if (error.code !== 'sheet_pending' || Date.now() >= until) break;
+        await new Promise((resolve) => setTimeout(resolve, SHEET_RETRY_MS));
+      }
+      // Never asked for as another user
+      if (mine !== epoch) return null;
+    }
+    // Followed only to Sefaria
+    const url = made && isSefariaUrl(made.url, host.sefariaBase()) ? made.url : null;
+    sheets[runId] = url ? { url, skipped: made.skipped } : { failed: true };
+    return url;
+  }
+
   const answer = async (runId, body) => {
     const sessionId = host.sessionId();
     if (body.text) host.setDraft(sessionId, '');
@@ -335,6 +364,18 @@ export function createResearch(host) {
     showMap: (runId, opener) => { mapping = { runId, opener }; },
     closeMap() { mapping = null; },
     setPlace: (runId, place) => places.set(runId, place),
+
+    makeSheet,
+    sheet(runId) {
+      const made = runs[runId]?.run?.report?.sheet;
+      return sheets[runId] ?? (made && isSefariaUrl(made.url, host.sefariaBase()) ? made : {});
+    },
+    /** A report is the last thing in the conversation: what is typed now is about it. */
+    get afterReport() {
+      const item = host.messages().at(-1);
+      const run = item?.role === 'research' && runs[item.runId]?.run;
+      return !!run && viewOf(run).kind === 'report';
+    },
 
     skip: (runId) => answer(runId, { skip: true }),
     // After a choice of sources still on its way: the run takes them when it starts

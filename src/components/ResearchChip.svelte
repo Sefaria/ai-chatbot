@@ -7,17 +7,19 @@
   let { on, unavailable = false, fixed = false, onToggle } = $props();
   let id = $props.id();
   let helpId = `${id}-help`;
+  // The reason it can't be used is shown once it is pressed
+  let asked = $state(false);
 </script>
 
 <button type="button" class="research-chip" class:on aria-pressed={on} class:unavailable aria-describedby={helpId}
   aria-disabled={unavailable || fixed || undefined}
-  onclick={() => { if (!unavailable && !fixed) onToggle(!on); }}>
-  <ResearchIcon name="search" size={16} />
+  onclick={() => { if (unavailable) asked = !asked; else if (!fixed) onToggle(!on); }}>
+  <ResearchIcon name={on ? 'check' : 'search'} size={16} />
   <span>{$_('assistant.research.mode')}</span>
   {#if on && !fixed}<ResearchIcon name="x" />{/if}
 </button>
 {#if unavailable}
-  <p id={helpId} class="research-help">{$_('assistant.research.unavailable')}</p>
+  <p id={helpId} class={asked ? 'research-help' : 'sr-only'}>{$_('assistant.research.unavailable')}</p>
 {:else}
   <p id={helpId} class="sr-only">{$_('assistant.research.mode.help')}</p>
 {/if}
@@ -26,15 +28,15 @@
   .research-chip {
     grid-column: 1; grid-row: 2; justify-self: start; align-self: center; position: relative;
     margin-block: var(--spacing-2xsmall) 9px; margin-inline-start: 9px;
-    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px;
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0.4rem 0.8rem;
     background: none; color: var(--text-secondary);
-    border: var(--border-width-thin) solid transparent; border-radius: var(--radius-full);
+    border: var(--border-width-thin) solid var(--icon-muted); border-radius: var(--radius-full);
     font-family: var(--lc-font); font-size: var(--lc-font-size); font-weight: 500; cursor: pointer;
     transition: background-color 0.15s ease;
   }
-  .research-chip.on { background: var(--surface-highlighted); color: var(--action-primary); }
+  .research-chip.on { background: var(--surface-highlighted); border-color: var(--action-primary); color: var(--action-primary); font-weight: 600; }
   .research-chip[aria-disabled='true'] { cursor: default; }
-  .research-chip.unavailable { color: var(--text-disabled); }
+  .research-chip.unavailable { border-style: dashed; color: var(--text-muted); }
   @media (hover: hover) { .research-chip:not(.on, [aria-disabled='true']):hover { background: var(--surface-hover); } }
   @media (forced-colors: active) { .research-chip.on { border-color: Highlight; } }
   .research-chip:focus-visible { outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall); }

@@ -3,6 +3,7 @@
   import { _, locale } from '../i18n/index.js';
   import { PAGEINDEX_GUIDE, distinct, labelOf, numberSources, refLink } from '../lib/research.js';
   import { tooltip } from '../lib/tooltip.js';
+  import ReportActions from './ReportActions.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
   import ResearchMapButton from './ResearchMapButton.svelte';
   import ResearchSources from './ResearchSources.svelte';
@@ -11,7 +12,8 @@
   // `banner`: why the report is partial, or null. `date`: set when seen again, not watched.
   // `at`: where the reader was and what was open, given back through `onPlace`. `onLink`: a click on a link, which
   // opens the source beside the chat where the page can do that.
-  let { report, banner = null, limitMinutes = 0, date = null, base = undefined, at = null, onPlace, onLink, onMap = null } = $props();
+  // `onAsk`: on to the chat, to ask about the report. `onMap`: how it was researched, when there is a map.
+  let { report, runId, research, banner = null, limitMinutes = 0, date = null, base = undefined, at = null, onPlace, onLink, onAsk, onMap = null } = $props();
 
   let lang = $derived(report.lang === 'he' ? 'he' : 'en');
   let titleId = $props.id();
@@ -139,8 +141,9 @@
         <p class="research-meta">
           {word('report.meta', { count: distinct(sources, lang).length, min: report.stats.minutes })}{#if date}{' · '}{word('report.date', { date: formatDate(date) })}{/if}
         </p>
-        {#if onMap}<ResearchMapButton onclick={onMap} />{/if}
       </header>
+      {#snippet mapButton()}<ResearchMapButton onclick={onMap} />{/snippet}
+      <ReportActions {report} {runId} {research} {banner} {limitMinutes} {lang} end={onMap ? mapButton : null} />
       {#if banner}
         <p class="research-info" lang={$locale} dir={$locale === 'he' ? 'rtl' : 'ltr'}>
           <ResearchIcon name="info" size={16} />
@@ -188,6 +191,7 @@
         <p class="research-meta after">{word('report.pageindex')}
           <a href={PAGEINDEX_GUIDE} target="_blank" rel="noopener noreferrer" data-plain-link>{word('report.pageindex.link')}</a></p>
       {/if}
+      <button type="button" class="ask" onclick={onAsk}><ResearchIcon name="chat" size={16} />{word('followup.ask')}</button>
     </article>
   </div>
 </div>
@@ -217,9 +221,17 @@
   :global(.mode-fullscreen) nav button { min-height: 44px; }
   @container (max-width: 340px) { nav button { font-size: var(--lc-font-size-sm); padding: 0 6px; } }
   @media (hover: hover) { nav button:not([aria-current]):hover { background: var(--core-navy-300); } }
-  .scroller { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* Positioned, so that what only screen readers hear stays inside it and can't stretch the panel */
+  .scroller { position: relative; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .report { max-width: 65ch; margin-inline: auto; padding: var(--spacing-2xlarge); display: flex; flex-direction: column; gap: var(--spacing-2xlarge); }
   .report > :global(*) { min-width: 0; margin: 0; }
+  .ask {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: var(--lc-send-size); padding: 8px 18px;
+    border: 0; border-radius: var(--lc-radius-sm); background: var(--action-primary); color: var(--text-inverse);
+    font-family: var(--lc-font); font-size: var(--lc-font-size); font-weight: 600; cursor: pointer;
+  }
+  .ask:focus-visible { outline: var(--border-width-thick) solid var(--action-primary); outline-offset: var(--spacing-2xsmall); }
+  @media (hover: hover) { .ask:hover { background: var(--action-primary-hover); } }
   /* Close under the line before it */
   .report > p.after { margin-block-start: calc(var(--spacing-small) - var(--spacing-2xlarge)); }
   header { display: flex; flex-direction: column; gap: var(--spacing-xsmall); }

@@ -40,6 +40,7 @@ export function researchApi(apiBaseUrl, userId) {
     answer: (runId, body) => post(`runs/${runId}/answer`, body),
     start: (runId, plan) => post(`runs/${runId}/start`, plan ? { plan } : {}),
     stop: (runId) => post(`runs/${runId}/stop`),
+    sheet: (runId) => post(`runs/${runId}/sheet`),
     active: (sessionId) => post('active', { sessionId })
   };
 }
@@ -303,10 +304,12 @@ const originOf = (url) => {
  * Where a ref of a report leads, and how it reads in the report's language. A source's url is
  * followed only to Sefaria or to `base`, the Sefaria the widget is on.
  */
+export const isSefariaUrl = (url, base = SEFARIA_URL) =>
+  [...SEFARIA_ORIGINS, originOf(base)].includes(originOf(url));
+
 export function refLink(ref, sources = [], lang = 'en', base = SEFARIA_URL) {
   const source = sources.find((item) => item.ref === ref);
-  const known = [...SEFARIA_ORIGINS, originOf(base)].includes(originOf(source?.url));
-  const href = known ? source.url : `${SEFARIA_URL}/${urlRef(ref)}`;
+  const href = isSefariaUrl(source?.url, base) ? source.url : `${SEFARIA_URL}/${urlRef(ref)}`;
   return { href, label: (lang === 'he' && source?.he) || ref };
 }
 

@@ -4,6 +4,7 @@
   import { hasMap } from '../lib/researchMap.js';
   import Accordion from './Accordion.svelte';
   import ProgressTrail from './ProgressTrail.svelte';
+  import ReportActions from './ReportActions.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
   import ResearchMapButton from './ResearchMapButton.svelte';
   import ResearchPlan from './ResearchPlan.svelte';
@@ -206,6 +207,8 @@
         {@render open('assistant.research.report.open')}
         {#if view.banner}{@render again(false)}{/if}
       </div>
+      <ReportActions report={run.report} runId={run.id} {research} banner={view.banner} limitMinutes={run.minutes[1]} lang={$locale} />
+      <p class="research-meta">{$_('assistant.research.followup.cue')}</p>
     {/if}
   </div>
 {/if}

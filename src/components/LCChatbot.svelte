@@ -501,6 +501,7 @@
   let researchComposer = $derived(research.composer());
   let openReport = $derived(showSettings ? null : research.reading);
   let openMap = $derived(showSettings || (isFullscreen && showHistoryPanel) ? null : research.mapped);
+  let mapView = $state();
   // Phones: history covers the chat, and the report with it
   let reportShown = $derived(openReport && !(isFullscreen && showHistoryPanel));
 
@@ -523,15 +524,17 @@
     if (draft.trim() && draft !== question) inputText = draft;
   }
 
+  // Escape stops the microphone first, and only that: caught on the way in, before a menu or
+  // the map can take it
+  function onPanelKeydownCapture(e) {
+    if (e.key === 'Escape' && dictation?.stop()) e.stopPropagation();
+  }
+
   function onPanelKeydown(e) {
-    if (e.key === 'Escape' && dictation?.stop()) {
-      e.stopPropagation();
-      return;
-    }
     if (e.key !== 'Escape' || (!reportShown && !openMap)) return;
     if (e.target.closest('.chat-history-panel, .menu-container, .feedback-modal-overlay')) return;
     // The map is on top of the report
-    if (openMap) research.closeMap();
+    if (openMap) mapView.escape();
     else closeReport();
   }
 
@@ -541,6 +544,13 @@
     research.closeReport();
     await tick();
     messageListRef?.querySelector(`[data-research-open="${runId}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** From the report to the text box, for a question about it. */
+  async function askAboutReport() {
+    research.closeReport();
+    await tick(); // the footer is inert while the report is open
+    inputRef?.focus();
   }
 
   // Before the DOM is touched: a new user never sees the previous one's research
@@ -2128,15 +2138,11 @@
     if (researchComposer === 'answer') return 'assistant.research.clarify.placeholder';
     if (researchComposer === 'plan') return 'assistant.research.plan.composer';
     if (researchComposer === 'busy') return 'assistant.research.running.composer';
-    return research.enabled && research.modeOn() ? 'assistant.research.placeholder' : 'assistant.input.placeholder';
+    if (research.enabled && research.modeOn()) return 'assistant.research.placeholder';
+    return research.enabled && research.afterReport ? 'assistant.research.followup.placeholder' : 'assistant.input.placeholder';
   }
 
   function handleKeydown(e) {
-    // Escape stops the microphone first, and only that
-    if (e.key === 'Escape' && dictation?.stop()) {
-      e.stopPropagation();
-      return;
-    }
     if (e.key === 'Escape' && research.modeOn() && researchComposer === 'open') {
       e.stopPropagation();
       research.setMode(false);
@@ -2624,6 +2630,7 @@
       bind:this={panelRef}
       class="lc-chatbot-panel"
       onkeydown={onPanelKeydown}
+      onkeydowncapture={onPanelKeydownCapture}
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
       class:sheet-lifted={sheetOffset > 0 || sheetSettling}
@@ -3218,6 +3225,7 @@
       {#if openReport}
         {#key openReport.run.id}
           <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner} limitMinutes={openReport.run.minutes[1]}
+            runId={openReport.run.id} {research} onAsk={askAboutReport}
             base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
             onLink={handleMessageLinkClick}
             onMap={hasMap(openReport.run) ? (e) => research.showMap(openReport.run.id, e.currentTarget) : null}
@@ -3226,7 +3234,7 @@
       {/if}
       {#if openMap}
         {#key openMap.entry.run.id}
-          <ResearchMap run={openMap.entry.run} opener={openMap.opener} base={research.sefariaBase}
+          <ResearchMap bind:this={mapView} run={openMap.entry.run} opener={openMap.opener} base={research.sefariaBase}
             onClose={research.closeMap} onLink={handleMessageLinkClick} />
         {/key}
       {/if}
@@ -5132,16 +5140,22 @@
     cursor: not-allowed;
   }
 
+  /* In the narrowest footers (the 300px panel, a 320px phone) the chip's words are a size
+     smaller, so that with its outline and padding it still fits on one line beside the microphone */
+  .lc-chatbot-input.with-research { container-type: inline-size; }
+
+  @container (max-width: 300px) {
+    .lc-chatbot-input.with-research:has(> :global(.dictation-btn)) > :global(.research-chip) {
+      font-size: var(--lc-font-size-sm);
+      column-gap: 4px;
+    }
+  }
+
   .lc-chatbot-input.with-research > :global(.dictation-btn) {
     grid-area: 2 / 2;
     position: relative;
     margin-block: var(--spacing-2xsmall) 9px;
     margin-inline-end: 8px;
-  }
-
-  /* The chip gives the microphone room, so its words stay on one line in a narrow panel */
-  .lc-chatbot-input.with-research:has(> :global(.dictation-btn)) > :global(.research-chip) {
-    padding-inline: 8px;
   }
 
   /* Send, or the tooltip around Stop */

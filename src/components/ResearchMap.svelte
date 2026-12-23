@@ -151,8 +151,8 @@
     (held?.isConnected ? held : dialog.querySelector('[data-map-title]')).focus({ preventScroll: true });
   }
 
-  // Escape: the details, then full screen, then the map
-  function escape() {
+  // Escape: the details, then full screen, then the map. The panel passes one on from outside it.
+  export function escape() {
     if (selected) unchoose();
     else if (full) setFull(false);
     else onClose();

@@ -11,13 +11,18 @@
     stop: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
     down: 'm6 9 6 6 6-6',
     report: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v5h6M8 13h8M8 17h6',
-    spinner: 'M21 12a9 9 0 1 1-6.219-8.56'
+    spinner: 'M21 12a9 9 0 1 1-6.219-8.56',
+    plus: 'M12 5v14M5 12h14',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    download: 'M12 3v12m0 0 5-5m-5 5-5-5M4 21h16',
+    list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+    chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z'
   };
 
   let { name, size = 14 } = $props();
 </script>
 
-<svg class:spinning={name === 'spinner'} width={size} height={size} viewBox="0 0 24 24" fill="none"
+<svg class:spinning={name === 'spinner'} data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none"
   stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={PATHS[name]} />
 </svg>
