@@ -318,9 +318,10 @@ DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", AGENT_MODEL)
 # claude, or scripted (plays RESEARCH_SCRIPT instead of calling a model; debug only)
 RESEARCH_LOOP = os.environ.get("RESEARCH_LOOP", "claude").strip().lower()
 RESEARCH_SCRIPT = os.environ.get("RESEARCH_SCRIPT", "")
-# Kept back from a run's limits for writing the report
+# Kept back from a run's limits for writing the report and correcting it. A real run took 93
+# seconds to write its report.
 DEEP_RESEARCH_REPORT_RESERVE_SECONDS = int(
-    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "90")
+    os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_SECONDS", "150")
 )
 DEEP_RESEARCH_REPORT_RESERVE_USD = Decimal(
     os.environ.get("DEEP_RESEARCH_REPORT_RESERVE_USD", "0.4")

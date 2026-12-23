@@ -2,6 +2,7 @@
 
 import asyncio
 import signal
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITra
 from claude_agent_sdk.types import StreamEvent
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError, call_command
+from django.utils import timezone
 
 from research.agent import ResearchAgent
 from research.budget import Budget
@@ -19,6 +21,7 @@ from research.loop.base import Limits, Tool, ToolReply, Usage
 from research.loop.claude_sdk import ClaudeSDKLoop
 from research.loop.scripted import ScriptedLoop
 from research.models import ResearchRun
+from research.tests.helpers import make_run
 
 MODEL = "claude-sonnet-4-6"
 LIMITS = Limits(12, Decimal("1.5"))
@@ -207,8 +210,6 @@ def test_the_command_refuses_a_model_without_a_price(settings):
 def test_the_provider_total_is_charged_when_it_is_higher():
     from asgiref.sync import async_to_sync
 
-    from research.tests.helpers import make_run
-
     run = make_run()
     budget = Budget(run)
     async_to_sync(budget.on_usage)("m", MODEL, Usage(1000, 100))
@@ -234,3 +235,12 @@ def test_the_command_starts_a_worker_that_stops_on_sigterm(settings):
     worker = forever.call_args.args[0]
     handlers[signal.SIGTERM](signal.SIGTERM, None)
     assert worker.shutting_down
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("left,refused", [(140, "time_limit"), (170, None)])
+def test_the_default_reserve_leaves_time_for_one_real_report(left, refused):
+    """A real run took 93 seconds to write its report."""
+    started = timezone.now() - timedelta(seconds=480 - left)
+
+    assert Budget(make_run(started_at=started)).refusal() == refused
