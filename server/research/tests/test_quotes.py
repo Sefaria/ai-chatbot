@@ -309,6 +309,35 @@ def test_a_negation_before_a_near_match_still_counts(before):
     assert near(quote, [f"{before} {SABBATH}"]) is None
 
 
+COVENANT = "ועוד אמר רבי ישמעאל שדם ברית הוא קיום העולם ואין לבטלו"
+
+
+@pytest.mark.parametrize(
+    "quote,expected",
+    [
+        ("דם ברית הוא קיום", "שדם ברית הוא קיום"),
+        ("עוד אמר רבי ישמעאל", "ועוד אמר רבי ישמעאל"),
+        ("ישמעאל ... דם ברית הוא קיום", "ישמעאל ... שדם ברית הוא קיום"),
+    ],
+)
+def test_a_dropped_opening_prefix_gives_the_sources_own_word(quote, expected):
+    assert near(quote, [COVENANT]) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    "quote,passage",
+    [
+        ("דם ברית הוא", COVENANT),  # too short
+        ("ם ברית הוא קיום", COVENANT),  # one letter is no word
+        ("דם ברית היה קיום", COVENANT),
+        ("אסור לאדם לאכול קודם", "כל שאסור לאדם לאכול קודם"),
+        ("דם ברית הוא קיום", "לא אמרו שדם ברית הוא קיום"),
+    ],
+)
+def test_a_dropped_opening_prefix_is_no_licence_for_more(quote, passage):
+    assert near(quote, [passage]) is None
+
+
 def test_a_paraphrase_is_not_a_near_match():
     passage = (
         "כל המשים על לבו. אדרבה משם ראיה דאמר הקדוש שלא יכנס להתפרנס משלו, וזה הימותו "

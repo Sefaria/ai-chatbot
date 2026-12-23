@@ -78,6 +78,7 @@ A learner, teacher or researcher asks a large question. The assistant may ask on
 - Step 7: the worker asks the service every 15 s, between runs, whether it is there.
 - Preview: in the Coolify preview of #398 research is on for everyone signed in, and the worker runs beside gunicorn (`PREVIEW_PR` in `server/scripts/serve.sh`); production keeps a separate process.
 - Redesign (2026-12-23, chosen by Yotam from four directions): one card in the chat carries a run from plan to report, and what it reads collects in it under Sefaria's categories, each with its design-system colour. The report opens over the chat, with a row of sections and a way back. This replaces step 4's inline report, step list and help line.
+- Limits (2026-12-23, Yotam): 30 minutes, 150 tool calls and $10 a run, 10 runs a person a day, after two test runs ended on a limit; $50 a day for the site stays. Before: 8 minutes, 40, $2 and 3.
 - Redesign: the planner also names the research (`ResearchRun.title`), and each source keeps its primary category (`ResearchSource.category`), looked up beside the read. Without one a source is listed under "Other sources".
 - Redesign: the Hebrew strings are in `he.json` as a draft, to be settled in Weblate.
 

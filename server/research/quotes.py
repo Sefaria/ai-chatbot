@@ -51,6 +51,7 @@ MIN_SIMILARITY = 0.9  # of the letters of the quote's part and the stretch of th
 AMBIGUITY_MARGIN = 0.02  # another place this close to the best one: no guessing
 MIN_SPELLING_LETTERS = 4  # שיר and שר are two words; לעסק and לעסוק are one
 MAX_ABBREVIATED_WORDS = 4  # ה"מ is הני מילי
+MIN_OPENING_WORDS = 4  # of a quote that leaves out only a prefix of its first word
 NEGATION_LOOKBACK = 3  # words before a near stretch that may not negate it
 # Enough of a bound on the work: a search backend caps a passage at 40,000 characters a read.
 MAX_STARTS = 200  # words that fit in more places than this are no one stretch, and cost seconds
@@ -322,8 +323,7 @@ def _near_part(quote: list[_Word], words: list[_Word], offset: int) -> tuple | N
         return None
     if any(other >= score - AMBIGUITY_MARGIN and at != start for other, at, _ in found_at):
         return None
-    before = words[max(0, start - NEGATION_LOOKBACK) : start]
-    if any(_among(word.text, _NEGATIONS) and not word.acronym for word in before):
+    if _negated(words, start):
         return None
     return score, start, end
 
@@ -341,6 +341,31 @@ def _cut(plain: str, first: _Word, last: _Word) -> str:
                 break
             start -= 1
     return plain[start:end]
+
+
+def _opened_mid_word(part: list[_Word], words: list[_Word], offset: int) -> int | None:
+    """Where the quote stands word for word but for a prefix of its first word: דם ברית for
+    שדם ברית. A writer drops it to fit the sentence; the reader is shown the source's word."""
+    said, size = [word.text for word in part], len(part)
+    if size < MIN_OPENING_WORDS or len(said[0]) < 2 or _among(said[0], _FLIPPING):
+        return None
+    for start in range(offset, len(words) - size + 1):
+        first = words[start].text
+        prefix = first[: len(first) - len(said[0])]
+        if (
+            0 < len(prefix) <= 2
+            and set(prefix) <= _PREFIXES
+            and first == prefix + said[0]
+            and [word.text for word in words[start + 1 : start + size]] == said[1:]
+            and not _negated(words, start)
+        ):
+            return start
+    return None
+
+
+def _negated(words: list[_Word], start: int) -> bool:
+    before = words[max(0, start - NEGATION_LOOKBACK) : start]
+    return any(_among(word.text, _NEGATIONS) and not word.acronym for word in before)
 
 
 def _stretches(parts: list[list[_Word]], passage: str) -> tuple | None:
@@ -362,6 +387,8 @@ def _stretches(parts: list[list[_Word]], passage: str) -> tuple | None:
             ),
             None,
         )
+        if start is None:
+            start = _opened_mid_word(part, words, offset)
         if start is not None:
             end = start + size
         elif size >= MIN_NEAR_WORDS and (close := _near_part(part, words, offset)):

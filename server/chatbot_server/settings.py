@@ -302,13 +302,14 @@ DEEP_RESEARCH_STAFF_USER_IDS = _read_env_list("DEEP_RESEARCH_STAFF_USER_IDS", ""
 DEEP_RESEARCH_BACKEND = os.environ.get("DEEP_RESEARCH_BACKEND", "").strip().lower() or "pageindex"
 PAGEINDEX_MCP_URL = os.environ.get("PAGEINDEX_MCP_URL", "").strip()
 PAGEINDEX_TOKEN = os.environ.get("PAGEINDEX_TOKEN", "").strip()
-# Limits for one run
-DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "480"))
-DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "40"))
-DEEP_RESEARCH_MAX_COST_USD = Decimal(os.environ.get("DEEP_RESEARCH_MAX_COST_USD", "2"))
+# Limits for one run: a backstop, well above what a survey needs. A run ends when its plan is
+# covered; one real run used 38 calls, 6 minutes and $0.92.
+DEEP_RESEARCH_MAX_SECONDS = int(os.environ.get("DEEP_RESEARCH_MAX_SECONDS", "1800"))
+DEEP_RESEARCH_MAX_TOOL_CALLS = int(os.environ.get("DEEP_RESEARCH_MAX_TOOL_CALLS", "150"))
+DEEP_RESEARCH_MAX_COST_USD = Decimal(os.environ.get("DEEP_RESEARCH_MAX_COST_USD", "10"))
 # Limits across runs; a day is a UTC day
 DEEP_RESEARCH_RUNS_PER_USER_PER_DAY = int(
-    os.environ.get("DEEP_RESEARCH_RUNS_PER_USER_PER_DAY", "3")
+    os.environ.get("DEEP_RESEARCH_RUNS_PER_USER_PER_DAY", "10")
 )
 DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal(
     os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "50")
