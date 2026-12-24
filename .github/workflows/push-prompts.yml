@@ -2,6 +2,11 @@ name: Push Prompts to Braintrust
 
 on:
   workflow_dispatch:
+    inputs:
+      force_overwrite:
+        description: "Push the personalization prompts even when Braintrust holds an edit the repo never had (replaces it)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -14,12 +19,19 @@ on:
       - "prompts/prompt_text/guardrail.md"
       - "prompts/prompt_text/response_format.md"
       - "prompts/prompt_text/router.md"
+      - "prompts/personalization.py"
+      - "server/chat/V2/prompts/chapters/personalization_answer.md"
+      - "server/chat/V2/prompts/chapters/profile_update.md"
+      - "server/chat/V2/prompts/chapters/profile_alter.md"
 
 jobs:
   push-prompts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # the personalization overwrite guard reads git history
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -31,9 +43,16 @@ jobs:
           # var being set. CI sets it; developers don't (unless they're
           # emergency-pushing, which the plan documents as an escape hatch).
           BRAINTRUST_PUSH_TARGET: prod
+          FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
         run: |
-          set -e
-          for file in prompts/core.py prompts/guardrail.py prompts/response_format.py prompts/router.py server/chatbot_server/model_defaults.py; do
+          # Run every push even when one refuses; the job fails at the end if any did.
+          failed=0
+          for file in prompts/core.py prompts/guardrail.py prompts/response_format.py prompts/router.py prompts/personalization.py server/chatbot_server/model_defaults.py; do
             echo "Pushing: $file"
-            python "$file"
+            extra=""
+            if [ "$file" = "prompts/personalization.py" ] && [ "$FORCE_OVERWRITE" = "true" ]; then
+              extra="--force-overwrite"
+            fi
+            python "$file" $extra || failed=1
           done
+          exit $failed

@@ -117,6 +117,27 @@ def _get_sefaria_api_key() -> str:
     return _read_api_key("SEFARIA_API_KEY")
 
 
+# Cauldrons check keys against the dev key registry, which does not know the production
+# key in SEFARIA_API_KEY. A deployment that serves cauldrons (a PR preview, chat-dev) sets
+# SEFARIA_API_KEY_CAULDRON to a dev-registry key; it is used only when the base URL is a
+# cauldron, so production hosts never see it.
+_CAULDRON_DOMAIN = ".cauldron.sefaria.org"
+
+
+def _is_cauldron_base_url(base_url: str) -> bool:
+    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    return host.endswith(_CAULDRON_DOMAIN) and host != "www" + _CAULDRON_DOMAIN
+
+
+def _get_chatbot_api_key(base_url: str) -> str:
+    """SEFARIA_API_KEY_CAULDRON for a cauldron base URL when it is set and valid, else SEFARIA_API_KEY."""
+    if _is_cauldron_base_url(base_url):
+        cauldron_key = _read_api_key("SEFARIA_API_KEY_CAULDRON")
+        if cauldron_key:
+            return cauldron_key
+    return _get_sefaria_api_key()
+
+
 def _get_mcp_sefaria_api_key() -> str | None:
     """The MCP server's key, from MCP_SEFARIA_API_KEY; None when there is none.
 
@@ -143,8 +164,11 @@ def _base_url_key_hosts(base_url: str) -> set[str]:
     return {host, apex, "www." + apex}
 
 
-def _api_key_host_approved(url: httpx.URL, base_url: str) -> bool:
-    """https only, no userinfo, and the base URL's port (443 unless it names one)."""
+def _api_key_host_approved(url: httpx.URL, base_url: str, allow_extra_hosts: bool = True) -> bool:
+    """https only, no userinfo, and the base URL's port (443 unless it names one).
+
+    ``allow_extra_hosts=False`` (the cauldron key) approves only the base URL's own hosts.
+    """
     if url.scheme != "https" or url.userinfo:
         return False
     if (url.port or 443) != (urlsplit(base_url).port or 443):
@@ -152,11 +176,15 @@ def _api_key_host_approved(url: httpx.URL, base_url: str) -> bool:
     host = (url.host or "").lower().rstrip(".")
     if not host or host in MANUSCRIPT_IMAGE_HOSTS:
         return False
-    extra = {
-        h.strip().lower().rstrip(".")
-        for h in os.environ.get("SEFARIA_API_KEY_EXTRA_HOSTS", "").split(",")
-        if h.strip()
-    }
+    extra = (
+        {
+            h.strip().lower().rstrip(".")
+            for h in os.environ.get("SEFARIA_API_KEY_EXTRA_HOSTS", "").split(",")
+            if h.strip()
+        }
+        if allow_extra_hosts
+        else set()
+    )
     return host in extra or host in _base_url_key_hosts(base_url)
 
 
@@ -258,9 +286,19 @@ class SefariaClient:
         timeout: float = 30.0,
         api_key: str | None = _UNSET,
     ):
-        """``api_key`` defaults to SEFARIA_API_KEY; pass ``None`` to never send one (MCP)."""
-        self._api_key = _get_sefaria_api_key() if api_key is _UNSET else _validated(api_key)
+        """``api_key`` defaults to SEFARIA_API_KEY (SEFARIA_API_KEY_CAULDRON for a cauldron
+        base URL); pass ``None`` to never send one (MCP)."""
         self.base_url = (base_url or _get_default_sefaria_base_url()).rstrip("/")
+        self._api_key = (
+            _get_chatbot_api_key(self.base_url) if api_key is _UNSET else _validated(api_key)
+        )
+        # The cauldron key never goes to SEFARIA_API_KEY_EXTRA_HOSTS, only to the cauldron itself.
+        self._is_cauldron_key = (
+            api_key is _UNSET
+            and bool(self._api_key)
+            and self._api_key != _get_sefaria_api_key()
+            and _is_cauldron_base_url(self.base_url)
+        )
         self.timeout = timeout
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
@@ -282,7 +320,9 @@ class SefariaClient:
 
     async def _attach_api_key(self, request: httpx.Request) -> None:
         request.headers.pop("x-api-key", None)
-        if self._api_key and _api_key_host_approved(request.url, self.base_url):
+        if self._api_key and _api_key_host_approved(
+            request.url, self.base_url, allow_extra_hosts=not self._is_cauldron_key
+        ):
             request.headers["x-api-key"] = self._api_key
 
     async def _get_client(self) -> httpx.AsyncClient:
@@ -374,10 +414,6 @@ class SefariaClient:
             payload["filters"] = filters
 
         headers = {"Content-Type": "application/json"}
-        bearer = os.environ.get("SEMANTIC_SEARCH_API_TOKEN")
-        if bearer:
-            headers["Authorization"] = f"Bearer {bearer}"
-
         url = f"{self.base_url}/api/knn-search"
         client = await self._get_client()
 

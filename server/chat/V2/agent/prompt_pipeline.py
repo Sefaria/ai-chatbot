@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..personalization.signals import message_script
 from ..prompts.prompt_fragments import build_prompt
 from .contracts import ConversationMessage, MessageContext
 
@@ -32,11 +33,15 @@ def build_turn_prompt(
 ) -> PromptBuildResult:
     """Build full prompt text (core prompt + summary/context + conversation)."""
     conversation_text = format_conversation(messages)
+    latest = next((m.content for m in reversed(messages) if m.role == "user"), None)
     full_prompt, summary_included = build_prompt(
         conversation_text,
         core_prompt=core_prompt,
         summary_text=context.summary_text,
         page_url=context.page_url,
+        instructions_text=context.instructions_text,
+        profile_text=context.profile_text,
+        message_script=message_script(latest) if latest else None,
         voice=context.source == "voice",
     )
     return PromptBuildResult(

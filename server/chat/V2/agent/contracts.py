@@ -57,6 +57,13 @@ class MessageContext:
     sefaria_user_id: str | None = None
     encrypted_user_token: str | None = None
     turn_number: int | None = None
+    # The user's Profile and Instructions for the prompt (see chat/V2/personalization).
+    profile_text: str | None = None
+    instructions_text: str | None = None
+    # Root-span metadata from personalization.runtime; None leaves the trace alone.
+    personalization_meta: dict[str, Any] | None = None
+    # A hidden run (the plain comparison answer): tools that change the user's account refuse.
+    read_only: bool = False
     # Where on the host the question was asked (the request context's `source`), e.g. "voice"
     source: str | None = None
 

@@ -54,10 +54,10 @@ test('a logged-out visitor is offered sign-up and log-in to remove the assistant
   await expect(assistant.floatingButtonLogInLink).toHaveAttribute('href', /\/login\?next=%2F$/);
 });
 
-test('a logged-in user is sent to the Library Assistant setting in account settings', async ({ page, context }) => {
+test('a logged-in user is sent to the Library Assistant setting on the Library Assistant settings tab', async ({ page, context }) => {
   const assistant = await setUp(page, context, { loggedIn: true });
   await assistant.openFloatingButtonSetting();
-  await expect(assistant.floatingButtonAccountSettingsLink).toHaveAttribute('href', /\/settings\/account#libraryAssistantSetting$/);
+  await expect(assistant.floatingButtonAccountSettingsLink).toHaveAttribute('href', /\/settings\/library-assistant#libraryAssistantSetting$/);
   await expect(assistant.floatingButtonSignUpLink).toHaveCount(0);
   await expect(assistant.floatingButtonLogInLink).toHaveCount(0);
 });
@@ -114,6 +114,6 @@ test('the menu item and the switch reach analytics under their labels', async ({
   const clicks = await assistant.trackedClicks();
   expect(clicks).toEqual(expect.arrayContaining(switchLabels));
   await assistant.closeFloatingButtonSetting();
-  await assistant.openMenu();
-  expect(clicks).toContain(await assistant.floatingButtonMenuItem('hide').getAttribute('aria-label'));
+  // The menu item has a fixed English label (personalization analytics spec, Dec 2026); the switch keeps its own.
+  expect(clicks).toContain('hide_ask_button_menu_item');
 });
