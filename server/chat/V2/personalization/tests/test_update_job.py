@@ -51,6 +51,13 @@ def model(*replies, check="no"):
     return FakeLLMClient(respond)
 
 
+def refusing(word, answer):
+    """A fake model whose never-store check refuses any text holding `word`."""
+    return FakeLLMClient(
+        lambda system, user: ("yes" if word in user else "no") if "yes or no" in system else answer
+    )
+
+
 def update_calls(llm):
     return [c for c in llm.calls if "yes or no" not in c["system"]]
 
@@ -203,7 +210,7 @@ def test_a_refused_change_keeps_the_stored_section(key, heading, by_model):
     seed()
     kind = "core" if key else "dynamic"
     put(section(heading, "You are exploring Rambam.", key=key, kind=kind))
-    bad = "You ask about illness." if by_model else "You live in Tel Aviv."
+    bad = "You ask about chess." if by_model else "You live in Tel Aviv."
     result = run(
         FakeLLMClient(
             lambda system, user: (
@@ -227,10 +234,36 @@ def test_only_a_refused_change_is_no_change():
     seed()
     put(section("Current interests", "You are exploring Rambam.", key="current_interests"))
     revision = store.get_settings(USER).profile_revision
-    result = run(model(reply(out("current_interests", "You ask about illness.")), check="yes"))
+    result = run(refusing("chess", reply(out("current_interests", "You ask about chess."))))
     assert (result.status, result.reason) == ("no_change", "never_store_rejected")
     assert stored()["current_interests"].body == "You are exploring Rambam."
     assert store.get_settings(USER).profile_revision == revision
+
+
+@pytest.mark.parametrize("extra", ["", " You like Rashi."])
+def test_refused_text_that_is_already_stored_is_removed(extra):
+    seed()
+    text = "You ask about chess."
+    put(section("Current interests", text, key="current_interests"))
+    result = run(refusing("chess", reply(out("current_interests", text + extra, "stated", [1]))))
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
+    assert stored() == {}
+
+
+def test_a_stated_section_is_kept_before_an_inferred_one_when_both_do_not_fit(tune):
+    tune(profile_max_words=50, profile_retry_words=40)
+    seed()
+    stated = "You are exploring " + ", ".join(["Rambam"] * 30) + "."
+    put(
+        section("Current interests", stated, key="current_interests", origin="stated"),
+        section("Commentators you seek out", "You read Rashi often.", key="commentators"),
+    )
+    new = "You want answers in Hebrew with short English notes and many more words here."
+    bad = [out("current_interests", "You ask about chess.", "stated", [1])]
+    bad.append(out("commentators", "You ask about chess too."))
+    result = run(refusing("chess", reply(out("reply_language", new, "stated", [2]), *bad)))
+    assert result.reason == "never_store_rejected"
+    assert list(stored()) == ["reply_language", "current_interests"]
 
 
 def test_a_kept_section_stays_in_its_place():

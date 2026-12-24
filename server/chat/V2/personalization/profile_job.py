@@ -327,13 +327,15 @@ def _screen_sections(
             if not result.ok:
                 failed = failed or result.failed or "check"
                 prior = stored.get(_slot(s.key, s.heading))
-                if prior is not None and check_profile([prior], None).ok:
+                # Checked in full: the refused text may already be in the stored version.
+                if prior is not None and check_profile([prior], llm).ok:
                     refused.append(prior)
                     kept.append(prior)  # in its place, so an unchanged Profile stays "no change"
                 continue
         kept.append(s)
-    # The stored version can be longer than the refused one, so the word limit is checked again.
-    for prior in refused:
+    # The stored version can be longer than the refused one, so the word limit is checked again:
+    # inferred sections go first, the longest first.
+    for prior in sorted(refused, key=lambda s: (s.origin != "inferred", -word_count([s]))):
         if word_count(kept) >= config.get().profile_max_words:
             kept.remove(prior)
     return _ordered(kept), failed
