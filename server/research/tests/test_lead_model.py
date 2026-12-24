@@ -245,6 +245,7 @@ def test_a_model_picked_after_the_fallback_is_taken(choice):
         ({"DEEP_RESEARCH_MODEL": SONNET}, SONNET, [OPUS, SONNET]),
         ({"DEEP_RESEARCH_MODEL": "claude-sonnet-4-6"}, "claude-sonnet-4-6", []),
         ({"DEEP_RESEARCH_MODEL_CHOICES": ""}, OPUS, []),
+        ({"DEEP_RESEARCH_MODEL_CHOICES": SONNET}, SONNET, [SONNET]),
     ],
 )
 def test_opus_leads_by_default_and_sonnet_may_be_chosen(env, model, choices):

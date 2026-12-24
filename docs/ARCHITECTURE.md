@@ -363,16 +363,16 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - In a Hebrew research `read` gives the source-language text only, and English for a passage or
   segment with no source; its `translation` input adds the translation. The cut counts what is
   given, and the ledger holds what was shown. An English research reads both.
-- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL` is
-  Opus 5.6 by default. `DEEP_RESEARCH_MODEL_CHOICES` (Opus 5.6 and Sonnet 5.6; set but empty: no
-  choice) lists what a person may choose in `preferences`, that default among them. A run takes the choice when it is created, for its plan, and again
-  when it is started (`ResearchRun.model`); it does not go back to a model refused while planning.
-  The worker refuses to start while a listed model has no price. An Opus whose first call the API
-  refuses (400, 403, 404) gives way to Sonnet, once. A model that refuses a task
-  (`stop_reason: refusal`) gives way to the other of the two, once, with a new task message that
-  holds the notes and the passages opened; refused again, the run ends with what the notes hold.
-  A refusal while a handed-in report waits for its correction starts nothing again: that report is
-  the result.
+- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL` is Opus 5.6 by
+  default. `DEEP_RESEARCH_MODEL_CHOICES` (Opus 5.6 and Sonnet 5.6; none when it is set but empty,
+  or when only another model is set) lists what a person may choose in `preferences`, that default
+  among them. A run takes the choice when it is created, for its plan, and again when it is
+  started (`ResearchRun.model`); it does not go back to a model refused while planning. The worker
+  refuses to start while a listed model has no price. An Opus whose first call the API refuses
+  (400, 403, 404) gives way to Sonnet, once. A model that refuses a task (`stop_reason: refusal`)
+  gives way to the other of the two, once, with a new task message that holds the notes and the
+  passages opened; refused again, the run ends with what the notes hold. A refusal while a
+  handed-in report waits for its correction starts nothing again: that report is the result.
   The run and the report's stats say which model led. The models the CLI falls back to by itself
   are priced in `model_pricing.json`.
 - What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all

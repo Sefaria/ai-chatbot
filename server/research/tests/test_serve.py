@@ -13,7 +13,6 @@ SERVER = Path(__file__).parents[2]
 STAND_IN = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$CALLS"
 echo "mode=$DEEP_RESEARCH_MODE" >> "$CALLS"
-echo "model=$DEEP_RESEARCH_MODEL choices=$DEEP_RESEARCH_MODEL_CHOICES" >> "$CALLS"
 echo "checks=$DEEP_RESEARCH_SHOW_CHECKS project=$DEEP_RESEARCH_BRAINTRUST_PROJECT" >> "$CALLS"
 case "$*" in *migrate*) exit 0 ;; esac
 trap 'echo "$(basename "$0") stopped" >> "$CALLS"; exit 0' TERM
@@ -69,7 +68,6 @@ def test_only_the_web_server_anywhere_else(serve, env):
     assert "--threads 4 --timeout 120\n" in calls.read_text()
     assert "python" not in calls.read_text()
     assert f"mode={env.get('DEEP_RESEARCH_MODE', '')}\n" in calls.read_text()
-    assert "model= choices=\n" in calls.read_text()
     assert "checks= project=\n" in calls.read_text()
 
 
@@ -86,7 +84,6 @@ def test_the_named_preview_also_runs_the_worker_and_stops_both(serve, branch):
     assert any(line.endswith("--threads 4 --timeout 120") for line in lines)
     assert "python manage.py migrate research --noinput" in lines
     assert "mode=all" in lines and "mode=" not in lines
-    assert "model=claude-opus-5-6 choices=claude-opus-5-6,claude-sonnet-5-6" in lines
     assert "checks=true project=Deep Research" in lines
     assert {"gunicorn stopped", "python stopped"} <= set(lines)
 

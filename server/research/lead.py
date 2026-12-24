@@ -13,13 +13,13 @@ from django.conf import settings
 
 from chat.V2.pricing import compute_cost
 from chatbot_server.model_defaults import RESEARCH_FALLBACK_MODEL as FALLBACK_MODEL
+from chatbot_server.model_defaults import RESEARCH_MODEL as OPUS_MODEL
 
 from .loop.base import ModelLoop, Usage
 from .models import ResearchPreference
 
 logger = logging.getLogger("chat.research")
 
-OPUS_MODEL = "claude-opus-5-6"
 # What the API answers to a model this organization may not use (data retention: a 400)
 _REFUSALS = (400, 403, 404)
 

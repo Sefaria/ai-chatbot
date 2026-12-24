@@ -334,13 +334,20 @@ RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
 # Research is shown as unavailable when no worker was seen for this long
 DEEP_RESEARCH_WORKER_STALE_SECONDS = int(os.environ.get("DEEP_RESEARCH_WORKER_STALE_SECONDS", "60"))
 # The research worker (manage.py run_research_worker)
-DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", RESEARCH_MODEL)
-# The models a person may choose to lead their research, DEEP_RESEARCH_MODEL among them. Set but
-# empty gives no choice, and so does a DEEP_RESEARCH_MODEL outside the default list when this is
-# not set. Each needs a price in chat/V2/model_pricing.json.
+# The model that leads, and the models a person may choose instead, with it among them. Each needs
+# a price in chat/V2/model_pricing.json. Either may be set alone: a list without the default model
+# is led by its first; another model without a list, or a list set to nothing, gives no choice.
+DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", "").strip()
 DEEP_RESEARCH_MODEL_CHOICES = _read_env_list(
     "DEEP_RESEARCH_MODEL_CHOICES",
-    ",".join(RESEARCH_MODEL_CHOICES) if DEEP_RESEARCH_MODEL in RESEARCH_MODEL_CHOICES else "",
+    ",".join(RESEARCH_MODEL_CHOICES)
+    if (DEEP_RESEARCH_MODEL or RESEARCH_MODEL) in RESEARCH_MODEL_CHOICES
+    else "",
+)
+DEEP_RESEARCH_MODEL = DEEP_RESEARCH_MODEL or (
+    DEEP_RESEARCH_MODEL_CHOICES[0]
+    if DEEP_RESEARCH_MODEL_CHOICES and RESEARCH_MODEL not in DEEP_RESEARCH_MODEL_CHOICES
+    else RESEARCH_MODEL
 )
 # How much the model thinks: low, medium, high, xhigh or max. Its thinking cannot be turned off.
 DEEP_RESEARCH_EFFORT = os.environ.get("DEEP_RESEARCH_EFFORT", RESEARCH_EFFORT).strip().lower()

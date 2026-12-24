@@ -16,9 +16,6 @@ branch=$(printf %s "$COOLIFY_BRANCH" | tr -d "\"'")
 [ "$branch" = "pull/$PREVIEW_PR/head" ] || web "$@"
 
 export DEEP_RESEARCH_MODE="${DEEP_RESEARCH_MODE:-all}"
-# The lead model is each person's choice here, Opus unless they choose otherwise.
-export DEEP_RESEARCH_MODEL_CHOICES="${DEEP_RESEARCH_MODEL_CHOICES:-claude-opus-5-6,claude-sonnet-5-6}"
-export DEEP_RESEARCH_MODEL="${DEEP_RESEARCH_MODEL:-claude-opus-5-6}"
 # What the worker finds of search by meaning, shown to whoever may research.
 export DEEP_RESEARCH_SHOW_CHECKS="${DEEP_RESEARCH_SHOW_CHECKS:-true}"
 # Each run is recorded for analysis (research/record.py). Set it to nothing to stop that.
