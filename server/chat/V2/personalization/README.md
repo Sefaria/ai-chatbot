@@ -42,8 +42,8 @@ replaced by a real queue (this service's own Celery, or a Postgres-backed queue)
 | `PERSONALIZATION_OVERRIDE_ALLOW_ALL` | unset | unset | Lab path: must be `true` for the lab path to admit users. |
 | `PERSONALIZATION_LAB_SEED` | unset | unset | Shows the lab controls. Only honoured on a non-production `ENVIRONMENT`. |
 | `PERSONALIZATION_EVERY_MESSAGE` | off | not set until the release decision | Queues the Profile job after every successful reply, for every signed-in user, in any environment. Off: the nightly run and Run Now build the Profile. |
-| `PERSONALIZATION_TRACE_INJECTED` | off | off until a privacy decision | Records the Profile and Instructions text each personalized turn injected in its trace metadata (`profile_injected`, `instructions_injected`), in any environment. Off: only the lab path records them. |
-| `PERSONALIZATION_EDIT_BRAINTRUST_PROJECT` | unset | unset until a privacy decision | Names a Braintrust project for "Update profile" edits, one trace each: the request, the Profile before and after, the model's reply, outcome and cost, under the hashed user id. A request the never-store checks refuse keeps only its codes. Unset: edits are not traced. Chat traces keep their own project. |
+| `PERSONALIZATION_TRACE_INJECTED` | off | on (decided 2026-12-24) | Records the Profile and Instructions text each personalized turn injected in its trace metadata (`profile_injected`, `instructions_injected`), in any environment. Off: only the lab path records them. |
+| `PERSONALIZATION_EDIT_BRAINTRUST_PROJECT` | unset | `LA Profile Edits` (decided 2026-12-24) | Names a Braintrust project for "Update profile" edits, one trace each: the request, the Profile before and after, the model's reply, outcome and cost, under the hashed user id. A request the never-store checks refuse keeps only its codes. Unset: edits are not traced. Chat traces keep their own project. |
 | `ENVIRONMENT` | unset | `prod` | Deployment name. Unset or a production value refuses the lab controls. |
 
 ## Configuration
