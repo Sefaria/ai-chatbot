@@ -46,8 +46,11 @@ def test_the_model_thinks_at_the_effort_that_is_set(tmp_path, settings):
 def test_the_default_research_model_has_a_price_and_is_not_the_chat_model():
     from chatbot_server import model_defaults
 
-    assert model_defaults.RESEARCH_MODEL == "claude-sonnet-5-6"
-    assert compute_cost(model_defaults.RESEARCH_MODEL, 1_000_000, 1_000_000) == pytest.approx(12)
+    assert model_defaults.RESEARCH_MODEL == "claude-opus-5-6"
+    assert model_defaults.RESEARCH_MODEL_CHOICES == ("claude-opus-5-6", "claude-sonnet-5-6")
+    assert compute_cost(model_defaults.RESEARCH_MODEL, 1_000_000, 1_000_000) == pytest.approx(24)
+    fallback = model_defaults.RESEARCH_FALLBACK_MODEL
+    assert compute_cost(fallback, 1_000_000, 1_000_000) == pytest.approx(12)
 
 
 @pytest.mark.parametrize("effort", ["", "extreme"])
@@ -269,6 +272,7 @@ def test_the_provider_total_is_charged_when_it_is_higher():
 
 def test_the_command_starts_a_worker_that_stops_on_sigterm(settings):
     settings.RESEARCH_LOOP, settings.DEEP_RESEARCH_MODEL = "claude", MODEL
+    settings.DEEP_RESEARCH_MODEL_CHOICES = []
     handlers = {}
 
     with (

@@ -248,7 +248,7 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
-from .model_defaults import RESEARCH_EFFORT, RESEARCH_MODEL
+from .model_defaults import RESEARCH_EFFORT, RESEARCH_MODEL, RESEARCH_MODEL_CHOICES
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
@@ -335,9 +335,13 @@ RESEARCH_RETENTION_DAYS = int(os.environ.get("RESEARCH_RETENTION_DAYS", "90"))
 DEEP_RESEARCH_WORKER_STALE_SECONDS = int(os.environ.get("DEEP_RESEARCH_WORKER_STALE_SECONDS", "60"))
 # The research worker (manage.py run_research_worker)
 DEEP_RESEARCH_MODEL = os.environ.get("DEEP_RESEARCH_MODEL", RESEARCH_MODEL)
-# The models a person may choose to lead their research, DEEP_RESEARCH_MODEL among them. Empty,
-# the default, gives no choice. Each needs a price in chat/V2/model_pricing.json.
-DEEP_RESEARCH_MODEL_CHOICES = _read_env_list("DEEP_RESEARCH_MODEL_CHOICES", "")
+# The models a person may choose to lead their research, DEEP_RESEARCH_MODEL among them. Set but
+# empty gives no choice, and so does a DEEP_RESEARCH_MODEL outside the default list when this is
+# not set. Each needs a price in chat/V2/model_pricing.json.
+DEEP_RESEARCH_MODEL_CHOICES = _read_env_list(
+    "DEEP_RESEARCH_MODEL_CHOICES",
+    ",".join(RESEARCH_MODEL_CHOICES) if DEEP_RESEARCH_MODEL in RESEARCH_MODEL_CHOICES else "",
+)
 # How much the model thinks: low, medium, high, xhigh or max. Its thinking cannot be turned off.
 DEEP_RESEARCH_EFFORT = os.environ.get("DEEP_RESEARCH_EFFORT", RESEARCH_EFFORT).strip().lower()
 # claude, or scripted (plays RESEARCH_SCRIPT instead of calling a model; debug only)

@@ -1,8 +1,8 @@
 """
 The model that leads a research run: the plan, the research and the report.
 
-DEEP_RESEARCH_MODEL_CHOICES lists what a person may choose from; empty, the default, means no
-choice and every run uses DEEP_RESEARCH_MODEL. A run takes the person's choice when it is
+DEEP_RESEARCH_MODEL_CHOICES lists what a person may choose from: Opus, the default, and Sonnet.
+Empty means no choice, and every run uses DEEP_RESEARCH_MODEL. A run takes the person's choice when it is
 created, for its plan, and again when it is started: the person chooses on the plan. An Opus the
 API refuses gives way to Sonnet, once, and the run says so.
 """
@@ -12,7 +12,7 @@ import logging
 from django.conf import settings
 
 from chat.V2.pricing import compute_cost
-from chatbot_server.model_defaults import RESEARCH_MODEL as FALLBACK_MODEL
+from chatbot_server.model_defaults import RESEARCH_FALLBACK_MODEL as FALLBACK_MODEL
 
 from .loop.base import ModelLoop, Usage
 from .models import ResearchPreference

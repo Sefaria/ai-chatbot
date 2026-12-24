@@ -363,9 +363,9 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - In a Hebrew research `read` gives the source-language text only, and English for a passage or
   segment with no source; its `translation` input adds the translation. The cut counts what is
   given, and the ledger holds what was shown. An English research reads both.
-- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL_CHOICES` (empty,
-  the default: no choice) lists what a person may choose in `preferences`; `DEEP_RESEARCH_MODEL`,
-  among them, is the default. A run takes the choice when it is created, for its plan, and again
+- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL` is
+  Opus 5.6 by default. `DEEP_RESEARCH_MODEL_CHOICES` (Opus 5.6 and Sonnet 5.6; set but empty: no
+  choice) lists what a person may choose in `preferences`, that default among them. A run takes the choice when it is created, for its plan, and again
   when it is started (`ResearchRun.model`); it does not go back to a model refused while planning.
   The worker refuses to start while a listed model has no price. An Opus whose first call the API
   refuses (400, 403, 404) gives way to Sonnet, once. A model that refuses a task
@@ -465,8 +465,7 @@ the widget shows research as unavailable.
 **A Coolify PR preview** is one container, normally with only gunicorn and no `migrate`. The
 exception is the preview of the pull request named by `PREVIEW_PR` in `server/scripts/serve.sh`:
 research is on there for everyone signed in (`DEEP_RESEARCH_MODE` overrides that), and the worker
-runs beside the web server. There the lead model is a choice between Opus 5.6 (the default) and
-Sonnet 5.6, `capability` shows the check of search by meaning, and runs are recorded in the
+runs beside the web server. There `capability` shows the check of search by meaning, and runs are recorded in the
 Braintrust project "Deep Research", each with its process. It first migrates the `research` app alone, because all previews share
 one database.
 

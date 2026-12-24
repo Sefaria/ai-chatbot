@@ -10,7 +10,10 @@ AGENT_MAX_TOKENS = 8000
 AGENT_TEMPERATURE = 0.7
 
 # Deep research (server/research). Its own model: it does not follow the chat agent's.
-RESEARCH_MODEL = "claude-sonnet-5-6"
+# Opus leads unless the person chooses Sonnet, which also takes over when Opus is refused.
+RESEARCH_MODEL = "claude-opus-5-6"
+RESEARCH_FALLBACK_MODEL = "claude-sonnet-5-6"
+RESEARCH_MODEL_CHOICES = (RESEARCH_MODEL, RESEARCH_FALLBACK_MODEL)
 RESEARCH_EFFORT = "high"
 
 # The topic appetizer uses the same model as the main agent by default.

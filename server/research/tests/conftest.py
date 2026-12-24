@@ -23,6 +23,7 @@ def research_on(settings):
     settings.DEEP_RESEARCH_RUNS_PER_USER_PER_DAY = 3
     settings.DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal("50")
     settings.DEEP_RESEARCH_MAX_ACTIVE_RUNS = 2
+    settings.DEEP_RESEARCH_MODEL_CHOICES = []  # test_lead_model.py has the choice of a model
     return settings
 
 

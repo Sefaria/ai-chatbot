@@ -1,6 +1,11 @@
 """The lead model a person may choose, and what happens when Opus is refused."""
 
+import json
+import os
+import subprocess
+import sys
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -231,3 +236,29 @@ def test_a_model_picked_after_the_fallback_is_taken(choice):
     body = post(f"runs/{run_id}/start").json()
 
     assert (body["model"], body["modelFallbackFrom"]) == (other, None)
+
+
+@pytest.mark.parametrize(
+    "env, model, choices",
+    [
+        ({}, OPUS, [OPUS, SONNET]),
+        ({"DEEP_RESEARCH_MODEL": SONNET}, SONNET, [OPUS, SONNET]),
+        ({"DEEP_RESEARCH_MODEL": "claude-sonnet-4-6"}, "claude-sonnet-4-6", []),
+        ({"DEEP_RESEARCH_MODEL_CHOICES": ""}, OPUS, []),
+    ],
+)
+def test_opus_leads_by_default_and_sonnet_may_be_chosen(env, model, choices):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("DEEP_RESEARCH_MODEL")}
+    code = (
+        "import json; from chatbot_server import settings as s;"
+        "print(json.dumps([s.DEEP_RESEARCH_MODEL, s.DEEP_RESEARCH_MODEL_CHOICES]))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**clean, "DJANGO_DEBUG": "True", **env},
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert json.loads(out.splitlines()[-1]) == [model, choices]
