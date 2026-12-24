@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.utils import timezone
 
+from ...sefaria_base_url import request_sefaria_base_url, use_sefaria_base_url
 from . import config, quota, tracing
 
 if TYPE_CHECKING:
@@ -181,7 +182,8 @@ def schedule(request: ShadowRequest) -> str | None:
             logger.info("Plain shadow dropped: the queue is full")
             return DROPPED
         try:
-            pool.submit(_run, request, slots)
+            # The Sefaria this request talks to, so both answers search the same site.
+            pool.submit(_run, request, slots, request_sefaria_base_url())
         except Exception:
             slots.release()
             _done()
@@ -201,12 +203,19 @@ def _close_connections() -> None:
         logger.warning("Could not close database connections", exc_info=True)
 
 
-def _run(request: ShadowRequest, slots: threading.BoundedSemaphore) -> None:
+def _run_on(base_url: str | None, request: ShadowRequest) -> dict:
+    use_sefaria_base_url(base_url)
+    return run_shadow(request)
+
+
+def _run(
+    request: ShadowRequest, slots: threading.BoundedSemaphore, base_url: str | None = None
+) -> None:
     try:
         _close_connections()  # a reused pool thread must not carry a stale connection in
         # A fresh, empty context: the shadow's `chat-agent` span is a new root trace whatever this
         # thread ran before, never a child of the personalized turn.
-        outcome = contextvars.Context().run(run_shadow, request)
+        outcome = contextvars.Context().run(_run_on, base_url, request)
         attach_to_turn(request.pair_trace_id, outcome)
         tracing.flush()
     except Exception:
