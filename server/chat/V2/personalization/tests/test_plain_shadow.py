@@ -8,11 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from chat.models import ChatMessage, LabQuota
+from chat.sefaria_base_url import SefariaBaseUrlMiddleware, request_sefaria_base_url
 from chat.tests.test_streaming_integration import create_test_token
 from chat.V2.agent import AgentResponse, MessageContext
 from chat.V2.agent.tool_executor import SefariaToolExecutor
@@ -200,6 +201,26 @@ def test_end_to_end_the_shadow_runs_after_the_answer_and_saves_nothing(stream, s
     assert ChatMessage.objects.filter(content__contains="A plain answer.").count() == 0
     outcome = pair_updates(bt, "trace_1")[0]["metadata"]["plain_shadow"]
     assert outcome["status"] == "done" and outcome["trace_id"] == "shadow_trace"
+
+
+def test_the_shadow_talks_to_the_same_sefaria_as_the_request(monkeypatch, bt):
+    seen = []
+
+    async def record(context):
+        seen.append(request_sefaria_base_url())
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(plain_shadow, "_agent", lambda: FakeAgent(record))
+    monkeypatch.setenv("CHATBOT_ALLOWED_SEFARIA_HOSTS", "www.sefariastaging-il.org")
+
+    def view(_request):
+        plain_shadow.schedule(request())
+
+    middleware = SefariaBaseUrlMiddleware(view)
+    for origin in ("https://www.sefariastaging-il.org", "https://elsewhere.example"):
+        middleware(RequestFactory().post("/", headers={"Origin": origin}))
+        assert plain_shadow.wait_for_idle()
+    assert seen == ["https://www.sefariastaging-il.org", None]
 
 
 def test_a_scheduling_error_does_not_touch_the_reply(scheduled, monkeypatch):

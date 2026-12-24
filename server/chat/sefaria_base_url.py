@@ -34,6 +34,11 @@ def request_sefaria_base_url() -> str | None:
     return _request_sefaria_base_url.get()
 
 
+def use_sefaria_base_url(base_url: str | None) -> None:
+    """Carry a request's Sefaria into work that runs after it, in a context of its own."""
+    _request_sefaria_base_url.set(base_url)
+
+
 def _allowed_host_patterns() -> list[str]:
     raw = os.environ.get("CHATBOT_ALLOWED_SEFARIA_HOSTS", "")
     return [pattern.strip().lower() for pattern in raw.split(",") if pattern.strip()]
