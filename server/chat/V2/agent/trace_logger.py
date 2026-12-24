@@ -37,13 +37,38 @@ class BraintrustTraceLogger:
         if context.turn_number is not None:
             span_metadata["turn_number"] = context.turn_number
 
+        if context.personalization_meta is not None:
+            span_metadata.update(context.personalization_meta)
+        elif context.profile_text or context.instructions_text:
+            span_metadata["personalized"] = True
+        else:
+            # Plain turn: explicit defaults so every trace has the same columns.
+            span_metadata.update(
+                {
+                    "personalized": False,
+                    "profile_on": None,
+                    "instructions_on": None,
+                    "profile_revision": None,
+                    "notice_shown": False,
+                    "profile_injected": None,
+                    "prompt_versions": {},
+                    "profile_sections": None,
+                    "profile_chars": None,
+                    "instructions_present": None,
+                    "profile_last_update": None,
+                }
+            )
+
         # Tag non-prod traces with "dev" so they can be filtered in Braintrust.
         # The tag should only ever be "dev" (DEFAULT_ORIGIN) — not the caller's origin value.
         is_prod = context.origin in PROD_ORIGINS if context.origin else False
+        tags = [] if is_prod else [DEFAULT_ORIGIN]
+        if span_metadata.get("plain_shadow"):
+            tags.append("plain_shadow")  # the hidden plain comparison answer
         bt_span.log(
             input=span_input,
             metadata=span_metadata,
-            **({} if is_prod else {"tags": [DEFAULT_ORIGIN]}),
+            **({"tags": tags} if tags else {}),
         )
 
     def log_prompt_metadata(

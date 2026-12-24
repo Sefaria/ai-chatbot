@@ -62,6 +62,11 @@ def install_tracing_guard() -> None:
     _installed = True
 
 
+def tracing_suppressed() -> bool:
+    """Whether span creation is suppressed in the calling thread (a load-test thread)."""
+    return bool(getattr(_thread_state, "suppress", False))
+
+
 @contextmanager
 def suppress_tracing() -> Generator[None, None, None]:
     """Context manager that suppresses all Braintrust span creation in this thread."""
