@@ -313,18 +313,28 @@ def _ordered(rows: list[SectionData]) -> list[SectionData]:
 def _screen_sections(
     final: list[SectionData], existing: list[SectionData], llm: LLMClient
 ) -> tuple[list[SectionData], str]:
-    """The never-store check per section, only for sections that are new or changed. Returns the
+    """The never-store check per section, only for sections that are new or changed. A refused
+    change leaves the section as it was stored; a refused new section is left out. Returns the
     kept sections and the first failed check code ("" when none failed)."""
     known = {(s.key, s.heading, s.body, s.origin) for s in existing}
+    stored = {_slot(s.key, s.heading): s for s in existing}
     kept: list[SectionData] = []
+    refused: list[SectionData] = []  # the stored versions of the sections whose change was refused
     failed = ""
     for s in final:
         if (s.key, s.heading, s.body, s.origin) not in known:
             result = check_profile([s], llm)
             if not result.ok:
                 failed = failed or result.failed or "check"
+                prior = stored.get(_slot(s.key, s.heading))
+                if prior is not None and check_profile([prior], None).ok:
+                    refused.append(prior)
                 continue
         kept.append(s)
+    # The stored version can be longer than the refused one, so the word limit is checked again.
+    for prior in refused:
+        if word_count([*kept, prior]) < config.get().profile_max_words:
+            kept.append(prior)
     return _ordered(kept), failed
 
 

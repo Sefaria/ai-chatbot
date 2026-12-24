@@ -195,6 +195,74 @@ def test_a_never_store_section_is_dropped_alone():
     assert ProfileWriterRun.objects.get(id=result.run_id).failed_check == "never_store_terms"
 
 
+@pytest.mark.parametrize("by_model", [True, False])
+@pytest.mark.parametrize(
+    "key,heading", [("current_interests", "Current interests"), (None, "Hebrew poems")]
+)
+def test_a_refused_change_keeps_the_stored_section(key, heading, by_model):
+    seed()
+    put(section(heading, "You are exploring Rambam.", key=key))
+    bad = "You ask about illness." if by_model else "You live in Tel Aviv."
+    result = run(
+        FakeLLMClient(
+            lambda system, user: (
+                ("yes" if bad in user else "no")
+                if "yes or no" in system
+                else reply(
+                    out("reply_language", "You want answers in Hebrew.", "stated", [2]),
+                    out(key, bad, heading=heading),
+                )
+            )
+        )
+    )
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
+    assert [s.body for s in store.get_sections(USER) if s.heading == heading] == [
+        "You are exploring Rambam."
+    ]
+    assert "reply_language" in stored()
+
+
+def test_only_a_refused_change_is_no_change():
+    seed()
+    put(section("Current interests", "You are exploring Rambam.", key="current_interests"))
+    revision = store.get_settings(USER).profile_revision
+    result = run(model(reply(out("current_interests", "You ask about illness.")), check="yes"))
+    assert (result.status, result.reason) == ("no_change", "never_store_rejected")
+    assert stored()["current_interests"].body == "You are exploring Rambam."
+    assert store.get_settings(USER).profile_revision == revision
+
+
+def test_a_stored_section_that_fails_the_word_lists_is_not_kept():
+    seed()
+    put(section("Current interests", "You live in Haifa.", key="current_interests"))
+    run(model(reply(out("current_interests", "You live in Tel Aviv."))))
+    assert stored() == {}
+
+
+def test_a_stored_section_that_no_longer_fits_is_not_kept(tune):
+    tune(profile_max_words=50, profile_retry_words=40)
+    seed()
+    long = (
+        "You are exploring " + ", ".join(["Rambam"] * 42) + "."
+    )  # fits alone, not with a new section
+    put(section("Current interests", long, key="current_interests"))
+    result = run(
+        model(
+            reply(
+                out(
+                    "reply_language",
+                    "You want answers in Hebrew with short English notes.",
+                    "stated",
+                    [2],
+                ),
+                out("current_interests", "You live in Haifa."),
+            )
+        )
+    )
+    assert result.reason == "never_store_rejected"
+    assert list(stored()) == ["reply_language"]
+
+
 def test_instructions_are_sent_only_when_on_and_not_empty():
     seed()
     store.set_instructions(USER, "Keep it short.")
