@@ -51,6 +51,13 @@ def model(*replies, check="no"):
     return FakeLLMClient(respond)
 
 
+def refusing(word, answer):
+    """A fake model whose never-store check refuses any text holding `word`."""
+    return FakeLLMClient(
+        lambda system, user: ("yes" if word in user else "no") if "yes or no" in system else answer
+    )
+
+
 def update_calls(llm):
     return [c for c in llm.calls if "yes or no" not in c["system"]]
 
@@ -193,6 +200,122 @@ def test_a_never_store_section_is_dropped_alone():
     assert (result.status, result.reason) == ("applied", "never_store_rejected")
     assert list(stored()) == ["reply_language"]
     assert ProfileWriterRun.objects.get(id=result.run_id).failed_check == "never_store_terms"
+
+
+@pytest.mark.parametrize("by_model", [True, False])
+@pytest.mark.parametrize(
+    "key,heading", [("current_interests", "Current interests"), (None, "Hebrew poems")]
+)
+def test_a_refused_change_keeps_the_stored_section(key, heading, by_model):
+    seed()
+    kind = "core" if key else "dynamic"
+    put(section(heading, "You are exploring Rambam.", key=key, kind=kind))
+    bad = "You ask about chess." if by_model else "You live in Tel Aviv."
+    result = run(
+        FakeLLMClient(
+            lambda system, user: (
+                ("yes" if bad in user else "no")
+                if "yes or no" in system
+                else reply(
+                    out("reply_language", "You want answers in Hebrew.", "stated", [2]),
+                    out(key, bad, heading=heading),
+                )
+            )
+        )
+    )
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
+    assert [s.body for s in store.get_sections(USER) if s.heading == heading] == [
+        "You are exploring Rambam."
+    ]
+    assert "reply_language" in stored()
+
+
+def test_only_a_refused_change_is_no_change():
+    seed()
+    put(section("Current interests", "You are exploring Rambam.", key="current_interests"))
+    revision = store.get_settings(USER).profile_revision
+    result = run(refusing("chess", reply(out("current_interests", "You ask about chess."))))
+    assert (result.status, result.reason) == ("no_change", "never_store_rejected")
+    assert stored()["current_interests"].body == "You are exploring Rambam."
+    assert store.get_settings(USER).profile_revision == revision
+
+
+@pytest.mark.parametrize("extra", ["", " You like Rashi."])
+def test_refused_text_that_is_already_stored_is_removed(extra):
+    seed()
+    text = "You ask about chess."
+    put(section("Current interests", text, key="current_interests"))
+    result = run(refusing("chess", reply(out("current_interests", text + extra, "stated", [1]))))
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
+    assert stored() == {}
+
+
+def test_a_stated_section_is_kept_before_an_inferred_one_when_both_do_not_fit(tune):
+    tune(profile_max_words=50, profile_retry_words=40)
+    seed()
+    stated = "You are exploring " + ", ".join(["Rambam"] * 30) + "."
+    put(
+        section("Current interests", stated, key="current_interests", origin="stated"),
+        section("Commentators you seek out", "You read Rashi often.", key="commentators"),
+    )
+    new = "You want answers in Hebrew with short English notes and many more words here."
+    bad = [out("current_interests", "You ask about chess.", "stated", [1])]
+    bad.append(out("commentators", "You ask about chess too."))
+    result = run(refusing("chess", reply(out("reply_language", new, "stated", [2]), *bad)))
+    assert result.reason == "never_store_rejected"
+    assert list(stored()) == ["reply_language", "current_interests"]
+
+
+def test_a_kept_section_stays_in_its_place():
+    seed()
+    put(
+        section("Hebrew poems", "You read Bialik.", kind="dynamic"),
+        section("Maps", "You like old maps.", kind="dynamic"),
+    )
+    revision = store.get_settings(USER).profile_revision
+    result = run(
+        model(
+            reply(
+                out(None, "You live in Tel Aviv.", heading="Hebrew poems"),
+                out(None, "You like old maps.", heading="Maps"),
+            )
+        )
+    )
+    assert (result.status, result.reason) == ("no_change", "never_store_rejected")
+    assert [s.heading for s in store.get_sections(USER)] == ["Hebrew poems", "Maps"]
+    assert store.get_settings(USER).profile_revision == revision
+
+
+def test_a_stored_section_that_fails_the_word_lists_is_not_kept():
+    seed()
+    put(section("Current interests", "You live in Haifa.", key="current_interests"))
+    result = run(model(reply(out("current_interests", "You live in Tel Aviv."))))
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
+    assert stored() == {}
+
+
+def test_a_stored_section_that_no_longer_fits_is_not_kept(tune):
+    tune(profile_max_words=50, profile_retry_words=40)
+    seed()
+    long = (
+        "You are exploring " + ", ".join(["Rambam"] * 42) + "."
+    )  # fits alone, not with a new section
+    put(section("Current interests", long, key="current_interests"))
+    result = run(
+        model(
+            reply(
+                out(
+                    "reply_language",
+                    "You want answers in Hebrew with short English notes.",
+                    "stated",
+                    [2],
+                ),
+                out("current_interests", "You live in Haifa."),
+            )
+        )
+    )
+    assert result.reason == "never_store_rejected"
+    assert list(stored()) == ["reply_language"]
 
 
 def test_instructions_are_sent_only_when_on_and_not_empty():
