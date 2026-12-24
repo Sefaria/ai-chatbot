@@ -56,11 +56,11 @@ export class AssistantPage {
    * sign-up, so one method covers both. Here: reopen the demo page with
    * ?user-id=<token>.
    */
-  async logIn({ savedHideLauncher } = {}) {
+  async logIn({ savedHideLauncher, token = LOGGED_IN_USER_ID } = {}) {
     // savedHideLauncher: the "Hide Ask button" choice saved to the user's account,
     // which the host passes as the hide-launcher attribute.
     const saved = savedHideLauncher === undefined ? '' : `&hide-launcher=${savedHideLauncher}`;
-    await this.page.goto(`/?user-id=${encodeURIComponent(LOGGED_IN_USER_ID)}${saved}`);
+    await this.page.goto(`/?user-id=${encodeURIComponent(token)}${saved}`);
     await expect(this.host).toHaveCount(1);
   }
 
@@ -252,6 +252,39 @@ export class AssistantPage {
     return this.host.getByRole('button', { name: t('assistant.input.send.tooltip'), exact: true });
   }
 
+  /** The microphone: speaking a question into the box. */
+  get micButton() {
+    return this.host.getByRole('button', { name: t('assistant.dictation.button'), exact: true });
+  }
+
+  /** The bars that move with the voice. */
+  get wave() {
+    return this.host.getByTestId('la-dictation-wave');
+  }
+
+  /** The height of the tallest bar. */
+  async waveHeight() {
+    return this.wave.evaluate((el) => Math.max(...[...el.children].map((bar) => bar.getBoundingClientRect().height)));
+  }
+
+  /** The word shown while the microphone is open. */
+  get listening() {
+    return this.host.getByTestId('la-dictation-listening');
+  }
+
+  get dictationProblem() {
+    return this.host.getByTestId('la-dictation-problem');
+  }
+
+  get dictationNotice() {
+    return this.host.getByTestId('la-dictation-notice');
+  }
+
+  /** What screen readers are told about dictation. */
+  get dictationStatus() {
+    return this.host.getByTestId('la-dictation-status');
+  }
+
   /** Type a question and send it with Enter, without waiting for an answer. */
   async send(text) {
     await this.input.fill(text);
@@ -385,6 +418,10 @@ export class AssistantPage {
     await this.newChatMenuItem.click();
   }
 
+  async startChatFromHistory() {
+    await this.historyPanel.getByRole('button', { name: t('assistant.history.header.new.aria'), exact: true }).click();
+  }
+
   get tooltip() {
     return this.page.locator('[data-testid="la-tooltip"]');
   }
@@ -401,5 +438,120 @@ export class AssistantPage {
 
   get failedMessages() {
     return this.messageList.locator('.message.failed');
+  }
+
+  // Deep research
+
+  /** The host changes who is signed in without reloading the page; '' is signed out. */
+  async setUserId(userId) {
+    await this.host.evaluate((el, value) => el.setAttribute('user-id', value), userId);
+  }
+
+  get researchChip() {
+    return this.host.getByRole('button', { name: t('assistant.research.mode'), exact: true });
+  }
+
+  /** The run shown in the conversation (the last one). */
+  get research() {
+    return this.host.locator('.research-run').first();
+  }
+
+  get researchHeading() {
+    return this.research.locator('[data-research-heading]').first();
+  }
+
+  /** What the run's card says it is doing: in its heading, or in the line under it. */
+  heading(key) {
+    return this.research.getByText(t(`assistant.research.${key}`), { exact: true }).first();
+  }
+
+  /** A button or link-like action of the research block or the composer, by its copy. */
+  researchButton(key) {
+    return this.host.getByRole('button', { name: t(`assistant.research.${key}`), exact: true });
+  }
+
+  /** A line of research copy, without values to fill in. */
+  researchText(key) {
+    return this.host.getByText(t(`assistant.research.${key}`), { exact: true });
+  }
+
+  get researchStatus() {
+    return this.host.getByTestId('la-research-status');
+  }
+
+  get researchSteps() {
+    return this.research.locator('.progress-trail-list').last().getByRole('listitem');
+  }
+
+  /** The one step under way, and a button to all of them. */
+  async showSteps() {
+    await this.research.getByRole('button', { name: /^All steps/ }).click();
+  }
+
+  get openReportButton() {
+    return this.researchButton('report.open');
+  }
+
+  /** Open the finished report over the chat. */
+  async readReport() {
+    await this.openReportButton.click();
+  }
+
+  get reportBack() {
+    return this.researchButton('report.back');
+  }
+
+  /** The numbers in the report's text, each a link to its source. */
+  get citations() {
+    return this.report.locator('a.cite');
+  }
+
+  /** A part of the report that opens and closes: 'notfound' or 'sources'. */
+  reportFold(name) {
+    const title = name === 'sources' ? /^Sources \(\d+\)$/ : t(`assistant.research.report.${name}`);
+    return this.report.getByRole('button', { name: title });
+  }
+
+  /** The switches of where to search, on the plan. */
+  searchSwitch(name) {
+    return this.research.getByRole('checkbox', { name: t(`assistant.research.choice.${name}`) });
+  }
+
+  /** A button of the row that jumps between the report's sections. */
+  reportSection(key) {
+    return this.host.getByRole('navigation', { name: t('assistant.research.report.nav') })
+      .getByRole('button', { name: t(`assistant.research.${key}`), exact: true });
+  }
+
+  get planEditor() {
+    return this.research.getByRole('textbox', { name: t('assistant.research.edit.label') });
+  }
+
+  get report() {
+    return this.host.getByRole('article');
+  }
+
+  get footer() {
+    return this.host.locator('footer');
+  }
+
+  /** The bordered box around the text box and its buttons (only with deep research). */
+  get composerBox() {
+    return this.footer.locator('.composer-box');
+  }
+
+  /** The button in Send's place while something can be stopped. */
+  stopButton(key = 'assistant.research.stop') {
+    return this.footer.getByRole('button', { name: t(key), exact: true });
+  }
+
+  /** Ask a question in research mode. */
+  async askResearch(text) {
+    await this.researchChip.click();
+    await this.send(text);
+  }
+
+  async setInterfaceLanguage(lang) {
+    await this.host.evaluate((el, value) => el.setAttribute('interface-lang', value), lang);
   }
 }

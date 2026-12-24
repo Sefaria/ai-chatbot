@@ -407,8 +407,14 @@ class SefariaClient:
             return {"error": f"Could not find valid filter path for book '{book_name}'"}
         return await self.text_search(query, [filter_path], size)
 
-    async def search_in_dictionaries(self, query: str) -> list[dict[str, Any]]:
-        """Search within Jewish reference dictionaries."""
+    async def search_in_dictionaries(
+        self, query: str, with_he_ref: bool = False
+    ) -> list[dict[str, Any]]:
+        """Search within Jewish reference dictionaries.
+
+        `with_he_ref` adds each entry's Hebrew ref. The chat tool leaves it out, so that what
+        its model reads stays as it was.
+        """
         response = await self._search(query, LEXICON_SEARCH_FILTERS, 8)
         hits = response.get("hits", {}).get("hits", [])
 
@@ -420,6 +426,7 @@ class SefariaClient:
                     hit.get("_source", {}).get("path", ""), hit.get("_source", {}).get("path", "")
                 ),
                 "text": hit.get("_source", {}).get("exact"),
+                **({"he_ref": hit.get("_source", {}).get("heRef")} if with_he_ref else {}),
             }
             for hit in hits
         ]
@@ -746,6 +753,25 @@ class SefariaClient:
             },
         )
         return self._optimize_source_sheet_response(data)
+
+    async def sheet_text(self, reference: str) -> dict[str, str] | None:
+        """The text of a ref source on a sheet; None when the library has none for that ref."""
+        payload = await self._get_sheet_source_text(reference)
+        block = self._build_sheet_text_block(payload)
+        return None if set(block.values()) == {"..."} else block
+
+    async def post_source_sheet(self, payload: dict[str, Any]) -> int:
+        """Save a new sheet from a serialized payload, as the signed-in user, and give its id."""
+        _, session_token = self._require_user_session("create_source_sheet")
+        data = await self._post_form_json(
+            "api/sheets/",
+            data={"json": json.dumps(payload, ensure_ascii=False)},
+            headers={"Accept": "application/json", "X-Session-ID": session_token},
+        )
+        # Sefaria reports a refused save in the body, sometimes with HTTP 200.
+        if not isinstance(data, dict) or data.get("error") or not data.get("id"):
+            raise ValueError("Sefaria did not save the sheet")
+        return data["id"]
 
     async def update_source_sheet(
         self,

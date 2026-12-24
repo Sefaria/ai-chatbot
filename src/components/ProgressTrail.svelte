@@ -1,5 +1,6 @@
 <script>
   import { _, locale } from '../i18n/index.js';
+  import ResearchIcon from './ResearchIcon.svelte';
   import { showTooltip, hideTooltip } from '../lib/tooltip.js';
 
   /**
@@ -7,7 +8,10 @@
    *                     status: 'running'|'complete'|'error', startTime, duration?,
    *                     refData?, toolInput? }
    */
-  let { entries = [] } = $props();
+  // `dir`: the direction of the step text. `icons`: mark each row done, running or paused.
+  let { entries = [], dir = 'ltr', icons = false } = $props();
+
+  const ICONS = { running: 'spinner', paused: 'history', error: 'info' };
 
   const SEFARIA_BASE_URL = 'https://www.sefaria.org';
 
@@ -151,13 +155,15 @@
 </script>
 
 {#if entries.length > 0}
-  <ol class="progress-trail-list" data-element-shown-name="thinking_steps_list_shown">
+  <ol class="progress-trail-list" {dir} data-element-shown-name="thinking_steps_list_shown">
     {#each entries as entry (entry.id)}
       {@const isFailed = entry.status === 'error'}
       <li
         class="progress-trail-entry progress-trail-entry--{entry.status}{isFailed ? ' failed' : ''}"
         style="width: 100%;"
+        aria-current={icons && entry.status === 'running' ? 'step' : undefined}
       >
+          {#if icons}<ResearchIcon name={ICONS[entry.status] ?? 'check'} />{/if}
           <span class="progress-trail-text">
             {#if isFailed}
               <span class="trail-failed-prefix">{$_('assistant.progress.failed')}</span>
@@ -180,7 +186,7 @@
 {/if}
 
 <style>
-  /* ── Container: always LTR, left-aligned — even in Hebrew/RTL interface ── */
+  /* ── Container: its direction is the `dir` prop, LTR unless the caller says ── */
   .progress-trail-list {
     list-style: none;
     margin: 0;
@@ -191,8 +197,6 @@
     align-items: flex-start;
     align-self: stretch;
     width: 100%;
-    /* Force LTR for thinking steps regardless of interface language */
-    direction: ltr;
     text-align: start;
   }
 
@@ -207,8 +211,6 @@
     /* Each row fills the container; required for truncation to work */
     width: 100%;
     box-sizing: border-box;
-    /* Explicit LTR per-row so nested RTL elements can't flip it */
-    direction: ltr;
     text-align: start;
   }
 

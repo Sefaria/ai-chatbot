@@ -9,6 +9,7 @@ src/
 ├── main.js                      # Entry point, registers web component
 ├── components/
 │   ├── LCChatbot.svelte         # Main widget: state, panel, conversations
+│   ├── Research*.svelte         # Deep research: mode chip, run, plan, report
 │   └── AskLauncher.svelte       # The closed "✦ Ask" pill
 ├── i18n/
 │   ├── index.js                 # svelte-i18n setup and locale store wiring
@@ -20,6 +21,8 @@ src/
     ├── session.js               # Session management
     ├── storage.js               # localStorage persistence
     ├── markdown.js              # Markdown rendering
+    ├── research.js              # Deep research: API calls, poller, view logic
+    ├── researchSession.svelte.js # Deep research: the widget's state
     ├── hostEvents.js            # chatbot:open / chatbot:launcher listeners
     ├── sheetHistory.js          # Phones: the sheet's Back-button history entry
     ├── sheetDrag.js             # Phones: drag the header down to close (action)
@@ -83,6 +86,16 @@ Bot version and prompt slugs configured via settings panel (gear icon).
 The closed widget is a "✦ Ask" pill in the corner, on phones and desktop. It is purple (`--lc-entry-bg*`, set on `.lc-chatbot-ask` in `AskLauncher.svelte`); once open, the assistant keeps the Sefaria blue theme. A reply that lands while the assistant is closed puts a badge on the pill and is announced to screen readers until the assistant is opened. The chat is rebuilt on every open, so opening lands on the start of an answer that arrived while closed, otherwise where the reader left that chat (recorded on close, so not after a reload), otherwise at the bottom (its latest message). A host can lift the closed widget above its own bottom bar by setting `--lc-launcher-bottom-offset` (a length) on `:root`; Sefaria sets it to its cookie banner's height at its mobile widths (up to 842px, where the banner is full width) until the banner is dismissed. The move always slides (0.2s), reduced motion included.
 
 The visitor can turn the pill off from the kebab menu ("Hide Ask button" / "Show Ask button", with an eye-off / eye icon, opens a switch in a modal that reuses the feedback modal's card). It's remembered in this browser (`lc_chatbot:hide_launcher`) and, for a logged-in user, in their account (see `hide-launcher` and `chatbot:launcher_visibility`), so it follows them across devices; logging out clears this browser's copy (with the logged-in chat), so the pill shows again. The host's own entry points (Sefaria's header item and mobile menu, `chatbot:open`) still open the assistant, so the visitor can turn it back on there. A hidden pill also means no reply badge and no relabelled no-results pill (Sefaria's no-results text link still asks the search). Below the switch, one sentence with link placeholders says how to remove the assistant from Sefaria's main menu: logged out, {log_in} / {sign_up} (`/login`, `/register`, each with `?next=<this page>`); logged in, {account_settings} (`/settings/account#libraryAssistantSetting`, the on/off setting).
+
+## Deep research
+
+Offered only when the server says so (`POST /v2/research/capability`, asked once for a
+signed-in user after the panel opens); otherwise nothing is rendered or requested beyond that.
+A conversation holds a `research` item per run; the run object is the server's (see
+`server/research/tests/fixtures/contract/`) and is polled until it ends. History messages with
+`researchRunId` get the same item, so reopening shows the report from the run; when the run is
+gone, the saved answer shows instead. Text from the model is rendered as text, never as HTML,
+and a report's direction follows its own language.
 
 ## Phones
 

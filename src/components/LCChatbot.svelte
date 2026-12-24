@@ -35,6 +35,15 @@
   import TopicAppetizer from './TopicAppetizer.svelte';
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
+  import ResearchChip from './ResearchChip.svelte';
+  import ResearchIcon from './ResearchIcon.svelte';
+  import ResearchMap from './ResearchMap.svelte';
+  import ResearchReport from './ResearchReport.svelte';
+  import ResearchRun from './ResearchRun.svelte';
+  import DictationButton from './DictationButton.svelte';
+  import { createResearch } from '../lib/researchSession.svelte.js';
+  import { historyStatusKey, viewOf } from '../lib/research.js';
+  import { hasMap } from '../lib/researchMap.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
@@ -71,6 +80,9 @@
     // account. Absent (logged out, or a host that doesn't save it): this browser's choice.
     'hide-launcher': hideLauncherAttr = null,
     'interface-lang': interfaceLang = 'en',
+    // The microphone goes with deep research: the host can switch it on without it ("true")
+    // or off altogether ("false")
+    dictation: dictationAttr = null,
     // A Sefaria/design-system branch or commit to preview on top of the bundled tokens. Only
     // non-production hosts pass it (see src/lib/designSystem.js).
     'design-system-preview': designSystemPreview = ''
@@ -442,6 +454,134 @@
   // Desktop: the panel's size (docked, it's as tall as the page)
   let desktopPanelStyle = $derived(`width: ${visiblePanelWidth}px;` + (mode === 'docked' ? '' : ` height: ${panelHeight}px;`));
 
+  // Deep research: its own state, so it never counts as chat sending (lib/researchSession.svelte.js)
+  const research = createResearch({
+    api: () => [apiBaseUrl, userId],
+    sefariaBase: () => sefariaBase(),
+    sessionId: () => sessionId,
+    messages: () => messages,
+    update(targetSessionId, change) {
+      const cached = conversationCache[targetSessionId];
+      if (targetSessionId === sessionId) {
+        messages = change(messages);
+        saveMessagesToStorage();
+        if (cached) conversationCache[targetSessionId] = { ...cached, messages };
+        return;
+      }
+      const next = change(cached?.messages ?? getStorage(STORAGE_KEYS.MESSAGES + ':' + targetSessionId, []));
+      setStorage(STORAGE_KEYS.MESSAGES + ':' + targetSessionId, next);
+      if (cached) conversationCache[targetSessionId] = { ...cached, messages: next };
+    },
+    // Restores a question without overwriting what has been typed since
+    setDraft(targetSessionId, text) {
+      if (targetSessionId !== sessionId) conversationDrafts[targetSessionId] = text;
+      else if (!text || !inputText.trim()) inputText = text;
+    },
+    started(targetSessionId, text) {
+      updateSessionActivity(targetSessionId);
+      const now = new Date().toISOString();
+      const conversation = conversationCache[targetSessionId]?.conversation
+        ?? { sessionId: targetSessionId, title: getDefaultConversationTitle(text), createdAt: now, turnCount };
+      conversationCache[targetSessionId] = { conversation, messages: [...messages] };
+      upsertConversationSummary({ ...conversation, lastActivity: now });
+      scrollToBottom();
+    },
+    keepFocus: keepResearchFocus,
+    showReport(targetSessionId) {
+      if (!isOpen) responseReady = true;
+      else if (targetSessionId === sessionId) {
+        scrollToResponseStart({ instant: window.matchMedia('(prefers-reduced-motion: reduce)').matches });
+      }
+    },
+    setStopError(targetSessionId, failed) {
+      if (failed) stopErrors[targetSessionId] = true;
+      else delete stopErrors[targetSessionId];
+    }
+  });
+  let researchComposer = $derived(research.composer());
+  let openReport = $derived(showSettings ? null : research.reading);
+  let openMap = $derived(showSettings || (isFullscreen && showHistoryPanel) ? null : research.mapped);
+  let mapView = $state();
+  // Phones: history covers the chat, and the report with it
+  let reportShown = $derived(openReport && !(isFullscreen && showHistoryPanel));
+
+  // The microphone beside Send (DictationButton.svelte): closed whenever the box can't be
+  // written or is covered
+  let dictation = $state();
+  let dictationShown = $derived(String(dictationAttr) === 'true'
+    || (String(dictationAttr) !== 'false' && research.enabled));
+  let dictationLang = $derived(interfaceLang === 'he' ? 'he' : 'en');
+  let dictationOff = $derived(isCurrentSessionFinalizing || limitReached || !!openReport || !!openMap || showSettings
+    || researchComposer === 'plan' || researchComposer === 'busy' || (isFullscreen && showHistoryPanel));
+
+  /** Ask `question` as if typed; what is in the text box meanwhile stays there. */
+  async function sendQuestion(question) {
+    if (!question) return;
+    const draft = inputText;
+    inputText = question;
+    handleSend();
+    await loggedOutChatsClaimed; // handleSend takes the text after this
+    if (draft.trim() && draft !== question) inputText = draft;
+  }
+
+  // Escape stops the microphone first, and only that: caught on the way in, before a menu or
+  // the map can take it
+  function onPanelKeydownCapture(e) {
+    if (e.key === 'Escape' && dictation?.stop()) e.stopPropagation();
+  }
+
+  function onPanelKeydown(e) {
+    if (e.key !== 'Escape' || (!reportShown && !openMap)) return;
+    if (e.target.closest('.chat-history-panel, .menu-container, .feedback-modal-overlay')) return;
+    // The map is on top of the report
+    if (openMap) mapView.escape();
+    else closeReport();
+  }
+
+  /** Back to the chat, where it was, with focus on the button that opened the report. */
+  async function closeReport() {
+    const runId = openReport?.run.id;
+    // The map over it goes too: the header's button is outside the map
+    research.closeMap();
+    research.closeReport();
+    await tick();
+    messageListRef?.querySelector(`[data-research-open="${runId}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** From the report to the text box, for a question about it. */
+  async function askAboutReport() {
+    research.closeReport();
+    await tick(); // the footer is inert while the report is open
+    inputRef?.focus();
+  }
+
+  // Before the DOM is touched: a new user never sees the previous one's research
+  $effect.pre(() => {
+    const user = userId;
+    untrack(() => research.setUser(user));
+  });
+  $effect(() => {
+    if (isOpen && userId && apiBaseUrl) untrack(() => research.loadCapability());
+  });
+  $effect(() => research.follow());
+  $effect(() => research.destroy);
+
+  // A change of state can remove or disable the focused control: focus then goes to the run's
+  // heading. Focus that was elsewhere stays where it is.
+  async function keepResearchFocus(apply) {
+    const root = panelRef?.getRootNode();
+    const had = !!root?.activeElement;
+    const atEnd = messageListRef
+      && messageListRef.scrollHeight - messageListRef.scrollTop - messageListRef.clientHeight < 40;
+    apply();
+    await tick();
+    const active = root?.activeElement;
+    if (had && (!active || active.disabled)) {
+      [...messageListRef?.querySelectorAll('[data-research-heading]') ?? []].at(-1)?.focus({ preventScroll: true });
+    }
+    if (atEnd && !messageListRef?.querySelector('.lc-response-package:last-child')) scrollToBottom();
+  }
+
   // Initialize on mount
   $effect(() => {
     // Initialize session
@@ -564,6 +704,8 @@
   // Wait for bound text to reach the DOM before measuring typing or restored drafts.
   $effect(() => {
     inputText;
+    researchComposer; // a longer placeholder may need another line
+    research.enabled; // the composer box gives the text a different width
     const element = inputRef;
     let cancelled = false;
     tick().then(() => { if (!cancelled) sizePrompt(element); });
@@ -812,7 +954,7 @@
       // and screen readers move off the page it covers
       sheetOpener = document.activeElement;
       setTimeout(() => {
-        panelRef?.focus({ preventScroll: true });
+        (panelRef?.querySelector('.reader [data-research-heading]') ?? panelRef)?.focus({ preventScroll: true });
       }, 100);
       return;
     }
@@ -897,6 +1039,7 @@
     // Phones: History covers the chat, and would hide the question and its answer
     if (question && isFullscreen) showHistoryPanel = false;
     if (question && messages.length > 0 && isLoggedIn) handleNewChat();
+    research.setMode(false); // the host's question is an ordinary one
     inputText = question; // handleNewChat clears it
     if (!isOpen) openPanel();
     if (!question) return;
@@ -1225,6 +1368,7 @@
       traceId: null,
       toolCalls: item.toolCalls || null,
       appetizerData: item.appetizerData || null,
+      researchRunId: item.researchRunId,
       locationRef: item.locationRef || (item.role === 'user' ? await pageUrlToLocationRef(item.pageUrl) : null),
       noEntryAnimation: true
     }))));
@@ -1477,8 +1621,15 @@
 
   // `source`: where on the host page the question was asked from (only askInNewChat passes one)
   async function handleSend({ source = '' } = {}) {
+    // Before anything waits: what is in the box now is what is sent. With nothing to send, or an
+    // answer still on its way, the microphone goes on
+    if (inputText.trim() && !isCurrentSessionSending && !limitReached) {
+      dictation?.abort();
+      dictation?.dismiss();
+    }
     await loggedOutChatsClaimed;
     const text = inputText.trim();
+    if (!isCurrentSessionSending && !limitReached && research.send(text, interfaceLang)) return;
     const isReadyToSend = text && !isCurrentSessionSending && !limitReached;
     if (!isReadyToSend) return;
     const sendingSessionId = sessionId;
@@ -1984,7 +2135,23 @@
     }
   }
 
+  function researchStatusKey(conversation) {
+    return research.enabled ? historyStatusKey(research.statusOf(conversation)) : null;
+  }
+
+  function researchPlaceholder() {
+    if (researchComposer === 'answer') return 'assistant.research.clarify.placeholder';
+    if (researchComposer === 'plan') return 'assistant.research.plan.composer';
+    if (researchComposer === 'busy') return 'assistant.research.running.composer';
+    if (research.enabled && research.modeOn()) return 'assistant.research.placeholder';
+    return research.enabled && research.afterReport ? 'assistant.research.followup.placeholder' : 'assistant.input.placeholder';
+  }
+
   function handleKeydown(e) {
+    if (e.key === 'Escape' && research.modeOn() && researchComposer === 'open') {
+      e.stopPropagation();
+      research.setMode(false);
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -2126,7 +2293,8 @@
 
   function handleMessageLinkClick(e) {
     const anchor = e.target?.closest?.('a');
-    if (!anchor) return;
+    // A plain link (a source sheet, the PageIndex guide) goes where it says, in its own tab
+    if (!anchor || anchor.hasAttribute('data-plain-link')) return;
 
     const href = anchor.getAttribute('href');
     if (!href) return;
@@ -2457,6 +2625,7 @@
   class:sheet-moving={sheetOffset > 0 || sheetSettling}
 >
   <span class="sr-only" aria-live="polite">{responseReady ? $_('assistant.header.response_ready_announcement') : ''}</span>
+  {#if research.enabled}<span class="sr-only" role="status" data-testid="la-research-status">{research.announcement}</span>{/if}
   {#if !isOpen}
     {#if !launcherHidden}
       <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} />
@@ -2466,6 +2635,8 @@
     <div
       bind:this={panelRef}
       class="lc-chatbot-panel"
+      onkeydown={onPanelKeydown}
+      onkeydowncapture={onPanelKeydownCapture}
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
       class:sheet-lifted={sheetOffset > 0 || sheetSettling}
@@ -2508,6 +2679,11 @@
       >
         {#if isFullscreen}<span class="sheet-grabber" aria-hidden="true"></span>{/if}
         <div class="header-left">
+          {#if reportShown}
+            <button type="button" class="report-back" onclick={closeReport}>
+              <ResearchIcon name="back" size={18} />{$_('assistant.research.report.back')}
+            </button>
+          {:else}
           <h2>
             <!-- Same drawn ✦ as the Ask button; as text it looked different from the other entry points -->
             <svg class="header-sparkle" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
@@ -2515,6 +2691,7 @@
             </svg>
             <span class="header-title-text">{$_('assistant.title')}{#if testingVersion} (V{testingVersion}){/if}</span>
           </h2>
+          {/if}
         </div>
         <div class="header-actions">
           <!-- Logged out, history is locked. aria-disabled (not disabled) keeps it
@@ -2715,7 +2892,7 @@
                     <Tooltip text={conversation.title}>
                       <span class="history-row-title">{conversation.title}</span>
                     </Tooltip>
-                    <span class="history-row-date">{formatConversationDate(conversation.lastActivity)}</span>
+                    <span class="history-row-date">{#if researchStatusKey(conversation)}{$_(researchStatusKey(conversation))}{' · '}{/if}{formatConversationDate(conversation.lastActivity)}</span>
                   </button>
                   <div class="history-row-menu">
                     <button
@@ -2809,6 +2986,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        inert={!!openReport}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -2881,8 +3059,12 @@
           </div>
         {/if}
 
-        {#each visibleMessages as item (item.messageId)}
-          {#if item.role === 'stopped'}
+        {#each visibleMessages.map(research.asShown) as item (item.messageId)}
+          {#if item.role === 'research'}
+            {#if research.enabled}
+              <ResearchRun {item} {research} onSend={sendQuestion} />
+            {/if}
+          {:else if item.role === 'stopped'}
             {#if item.appetizerData || item.showNotice}
               <div class="message assistant no-entry-animation stopped-message">
                 {#if item.appetizerData}
@@ -2994,24 +3176,45 @@
           <p class="login-prompt-text">{$_('assistant.anon.limit_reached')}</p>
         </div>
       {:else}
-        <footer class="lc-chatbot-input">
+        <footer class="lc-chatbot-input" class:with-research={research.enabled} inert={!!openReport}>
           <textarea
             bind:this={inputRef}
             bind:value={inputText}
             onkeydown={handleKeydown}
+            oninput={() => dictation?.dismiss()}
             ontouchstart={keyboard.onTouchStart}
             ontouchend={keyboard.onTouchEnd}
             maxlength={effectiveMaxInputChars}
-            placeholder={isCurrentSessionFinalizing ? $_('assistant.input.generating') : (limitReached ? "" : $_('assistant.input.placeholder'))}
+            placeholder={isCurrentSessionFinalizing ? $_('assistant.input.generating') : (limitReached ? "" : $_(researchPlaceholder()))}
             aria-label={$_('assistant.input.aria')}
             enterkeyhint="send"
             rows="1"
-            disabled={isCurrentSessionFinalizing || limitReached}
+            disabled={isCurrentSessionFinalizing || limitReached || researchComposer === 'plan' || researchComposer === 'busy'}
           ></textarea>
-          {#if isCurrentSessionFinalizing}
-            <Tooltip text={isFullscreen ? '' : $_('assistant.stop.tooltip')}>
-              <button type="button" class="stop-btn" onclick={handleStop}
-                disabled={isCurrentSessionStopping} aria-label={$_('assistant.stop.aria')}>
+          {#if research.enabled}
+            <!-- The one bordered box, drawn behind the text box and its buttons. A sibling, not a
+                 wrapper, so the text box is never remounted and nothing changes without research. -->
+            <div class="composer-box" role="presentation"
+              onmousedown={(e) => e.preventDefault()} onclick={() => inputRef?.focus()}></div>
+          {/if}
+          {#if research.enabled && !limitReached}
+            <!-- A new chip for each chat, so a reason asked for in one is not shown in the next -->
+            {#key sessionId}
+              <ResearchChip on={research.modeOn() || researchComposer === 'busy'}
+                unavailable={(research.researched || !research.available) && researchComposer === 'open'}
+                reason={research.researched ? 'assistant.research.once' : 'assistant.research.unavailable'}
+                fixed={researchComposer !== 'open'} onToggle={research.setMode} />
+            {/key}
+          {/if}
+          {#if dictationShown && !limitReached}
+            <DictationButton bind:this={dictation} bind:text={inputText} field={inputRef}
+              max={effectiveMaxInputChars} lang={dictationLang} chat={`${userId} ${sessionId}`} off={dictationOff} />
+          {/if}
+          {#if isCurrentSessionFinalizing || research.canStop}
+            {@const stopLabel = research.canStop ? 'assistant.research.stop' : 'assistant.stop.aria'}
+            <Tooltip text={isFullscreen ? '' : $_(research.canStop ? stopLabel : 'assistant.stop.tooltip')}>
+              <button type="button" class="stop-btn" class:primary={research.canStop} onclick={() => research.canStop ? research.stop() : handleStop()}
+                disabled={research.canStop ? research.stopping : isCurrentSessionStopping} aria-label={$_(stopLabel)}>
                 <img src={stopIcon} alt="" width="18" height="18" />
               </button>
             </Tooltip>
@@ -3019,7 +3222,7 @@
           <button
             class="send-btn"
             onclick={() => handleSend()}
-            disabled={!inputText.trim() || isCurrentSessionSending || limitReached}
+            disabled={!inputText.trim() || isCurrentSessionSending || limitReached || researchComposer === 'plan'}
             aria-label={$_('assistant.input.send.tooltip')}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -3029,6 +3232,22 @@
           </button>
           {/if}
         </footer>
+      {/if}
+      {#if openReport}
+        {#key openReport.run.id}
+          <ResearchReport report={openReport.run.report} banner={viewOf(openReport.run).banner}
+            runId={openReport.run.id} {research} onAsk={askAboutReport}
+            base={research.sefariaBase} date={openReport.restored ? openReport.run.startedAt : null}
+            onLink={handleMessageLinkClick}
+            onMap={hasMap(openReport.run) ? (e) => research.showMap(openReport.run.id, e.currentTarget) : null}
+            at={research.place(openReport.run.id)} onPlace={research.setPlace.bind(null, openReport.run.id)} />
+        {/key}
+      {/if}
+      {#if openMap}
+        {#key openMap.entry.run.id}
+          <ResearchMap bind:this={mapView} run={openMap.entry.run} opener={openMap.opener} base={research.sefariaBase}
+            onClose={research.closeMap} onLink={handleMessageLinkClick} />
+        {/key}
       {/if}
       {/if}
       </section>
@@ -3716,6 +3935,7 @@
 
   .lc-chatbot-canvas {
     display: flex;
+    position: relative; /* the open research report covers it */
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
@@ -4232,6 +4452,24 @@
     font-style: normal;
     font-weight: 600;
   }
+
+  .report-back {
+    display: inline-flex; align-items: center; gap: var(--spacing-small); min-height: 28px; margin-block: -5px; padding: 0;
+    background: none; border: 0; cursor: pointer; color: var(--module-primary);
+    font-family: var(--lc-font); font-size: var(--lc-font-size-lg); font-weight: 600; white-space: nowrap;
+  }
+  .report-back:focus-visible { outline: 2px solid var(--lc-primary); outline-offset: 2px; border-radius: var(--radius-xsmall); }
+  .interface-hebrew .report-back :global(svg) { transform: scaleX(-1); }
+
+  /* Research cards and the open report */
+  :global(.research-text a:not(.cite:hover)), :global(.research-run a) { color: var(--text-link); text-underline-offset: 2px; }
+  :global(.research-text .research-meta) { color: var(--text-secondary); font-size: var(--lc-font-size-sm); }
+  :global(.research-info) {
+    display: flex; gap: var(--spacing-small); align-items: flex-start;
+    padding: var(--spacing-medium); border-radius: var(--radius-small);
+    background: var(--feedback-info-background); color: var(--feedback-info-text);
+  }
+  :global(.research-info svg) { margin-block-start: 3px; }
 
   .header-title-text {
     min-width: 0;
@@ -4832,7 +5070,9 @@
   }
 
   .lc-chatbot-input {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 8px;
     padding: 16px 16px 16px 18px;
@@ -4870,6 +5110,82 @@
     background: var(--lc-bg-secondary);
     cursor: not-allowed;
     overflow: hidden;
+  }
+
+  /* With deep research, one bordered box: the text on top; under it the chip at the inline
+     start and Send (or Stop) at the inline end. The help line goes below the box. */
+  .lc-chatbot-input.with-research {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0;
+    container-type: inline-size;
+  }
+
+  .composer-box {
+    grid-area: 1 / 1 / 3 / -1;
+    align-self: stretch;
+    border: 1px solid var(--lc-border);
+    border-radius: calc(var(--lc-radius) - 4px);
+    background: var(--surface-page);
+    cursor: text;
+    transition: border-color 0.15s ease;
+  }
+
+  .lc-chatbot-input.with-research textarea {
+    grid-area: 1 / 1 / 2 / -1;
+    position: relative;
+    /* Part of the top space is margin, so scrolled text is cut off clear of the box's border */
+    margin: 7px 1px 0;
+    padding-top: 4px;
+    max-height: calc(4.2em + 14px); /* three text lines and the padding; the border is the box's */
+    border: 0;
+    background: transparent;
+  }
+
+  .lc-chatbot-input textarea:focus ~ .composer-box {
+    border-color: var(--border-strong);
+  }
+
+  .lc-chatbot-input textarea:disabled ~ .composer-box {
+    background: var(--lc-bg-secondary);
+    cursor: not-allowed;
+  }
+
+  .lc-chatbot-input.with-research > :global(.dictation-btn) {
+    grid-area: 2 / 2;
+    position: relative;
+    margin-block: var(--spacing-2xsmall) 9px;
+    margin-inline-end: 8px;
+  }
+
+  /* Send, or the tooltip around Stop */
+  .lc-chatbot-input.with-research > :global(:last-child) {
+    grid-area: 2 / 3;
+    position: relative;
+    margin-block: var(--spacing-2xsmall) 9px;
+    margin-inline-end: 9px;
+  }
+
+  /* In the narrowest footers (the 300px panel, a 320px phone) the spacing gives way first, then
+     the size of the chip's words: with its outline and padding it stays on one line, also in a
+     fallback font wider than usual */
+  @container (max-width: 300px) {
+    .lc-chatbot-input.with-research > :global(.research-chip) {
+      margin-inline-start: 4px;
+      column-gap: 4px;
+      font-size: var(--lc-font-size-sm);
+    }
+    .lc-chatbot-input.with-research > :global(.dictation-btn) {
+      margin-inline-end: 4px;
+    }
+    /* With a pointer, the microphone's box closes in around its icon; a touch size stays */
+    .lc-chatbot-container:not(.mode-fullscreen) .lc-chatbot-input.with-research > :global(.dictation-btn) {
+      width: 36px;
+    }
+    .lc-chatbot-input.with-research > :global(:last-child) {
+      margin-inline-end: 4px;
+    }
   }
 
   .send-btn {
@@ -5526,6 +5842,10 @@
   .stop-btn:active:not(:disabled) { background: var(--lc-bg-hover); transform: scale(0.95); }
   .stop-btn:focus-visible { outline: 2px solid var(--lc-primary); outline-offset: 2px; }
   .stop-btn:disabled { cursor: default; }
+  .stop-btn.primary { background: var(--action-primary); border-color: var(--action-primary); }
+  .stop-btn.primary img { filter: brightness(0) invert(1); }
+  .stop-btn.primary:disabled { opacity: 0.6; }
+  @media (hover: hover) { .stop-btn.primary:hover:not(:disabled) { background: var(--action-primary-hover); } }
   .message.assistant.stopped-message { align-self: stretch; }
   .stop-notice { color: var(--lc-text-secondary); font-family: var(--lc-font); font-size: var(--lc-font-size-sm); line-height: 20px; margin: var(--global-dimension-200) 0 0; }
   .stop-error { color: var(--lc-text-secondary); margin: 4px var(--global-dimension-200); font-size: var(--lc-font-size-sm); }

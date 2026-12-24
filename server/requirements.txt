@@ -5,7 +5,7 @@ whitenoise>=6.6
 
 # AI/LLM
 anthropic>=0.94.0
-claude-agent-sdk>=0.2.152  # first version tested with mcp 2.x (pulled in by fastmcp 4)
+claude-agent-sdk>=0.2.204  # its CLI knows the research model; works with mcp 2.x (pulled in by fastmcp 4)
 
 # Tracing/Observability
 langsmith>=0.1.0
@@ -31,6 +31,8 @@ cryptography
 # Public MCP server (mcp_server). fastmcp is held to one major version on purpose:
 # the old standalone server left it unpinned and prod and dev drifted apart.
 fastmcp>=4.0.3,<5
+# The HTTP client fastmcp uses; the PageIndex research backend sets its limits (research/backends/pageindex.py).
+httpx2>=2.18.1,<3
 uvicorn>=0.30
 prometheus-client>=0.20
 jsonschema>=4.20

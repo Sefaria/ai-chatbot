@@ -202,7 +202,7 @@
        Runs before the widget module below, which loads deferred. -->
   <script>
     const params = new URLSearchParams(window.location.search);
-    for (const attribute of ['user-id', 'anon-free-answers', 'hide-launcher', 'design-system-preview']) {
+    for (const attribute of ['user-id', 'anon-free-answers', 'hide-launcher', 'design-system-preview', 'dictation']) {
       if (params.get(attribute)) {
         document.querySelector('lc-chatbot').setAttribute(attribute, params.get(attribute));
       }
