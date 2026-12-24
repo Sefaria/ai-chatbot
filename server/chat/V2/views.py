@@ -627,6 +627,7 @@ def chat_stream_v2(request):
         profile_text=personalization.profile_text,
         instructions_text=personalization.instructions_text,
         personalization_meta=personalization.meta or None,
+        source=context.get("source") or None,
     )
 
     def generate_sse():
