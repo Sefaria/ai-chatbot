@@ -1174,8 +1174,19 @@ def anon_claim_v2(request):
 
     anon_user_id = anonymous_user_id(data["anonId"])
     with transaction.atomic():
-        claimed = ChatSession.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
-        ChatMessage.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
+        # A deleted chat stays with the logged-out visitor, messages included. The rows are locked,
+        # so a chat deleted while this runs waits for the claim instead of being claimed by mistake.
+        session_ids = list(
+            ChatSession.objects.select_for_update()
+            .filter(user_id=anon_user_id, is_deleted=False)
+            .values_list("session_id", flat=True)
+        )
+        claimed = ChatSession.objects.filter(
+            user_id=anon_user_id, session_id__in=session_ids
+        ).update(user_id=actor.user_id)
+        ChatMessage.objects.filter(user_id=anon_user_id, session_id__in=session_ids).update(
+            user_id=actor.user_id
+        )
 
     return Response({"claimedSessions": claimed})
 
