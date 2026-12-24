@@ -135,6 +135,29 @@ def test_an_empty_request_is_refused():
     assert edit_profile(USER, "   ", llm=llm)[0] == "refused" and llm.calls == []
 
 
+def test_only_the_changed_section_is_sent_to_the_never_store_check():
+    """A check that says yes to the stored sections together must not refuse an unrelated edit."""
+    put_interests()
+    reply = {
+        "status": "applied",
+        "reason": "Added Ramban.",
+        "sections": [{"key": "commentators", "heading": "x", "body": "You read Ramban."}],
+    }
+    checked = []
+
+    def respond(system, user):
+        if system == EDIT:
+            return json.dumps(reply)
+        checked.append(user)
+        return "yes" if "You study many books." in user else "no"
+
+    status, _ = edit_profile(USER, "add Ramban", llm=FakeLLMClient(respond))
+    assert status == "applied"
+    [only] = checked
+    assert "You read Ramban." in only and "You like short answers." not in only
+    assert len(store.get_sections(USER)) == 3
+
+
 def test_a_change_that_fails_the_checks_is_refused_and_changes_nothing():
     put_interests()
     before = snapshot()
