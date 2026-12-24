@@ -137,6 +137,22 @@ def _apply(sections: list[SectionData], entries: list[dict], now: datetime) -> l
     return ordered
 
 
+def _check(before: list[SectionData], final: list[SectionData], llm: LLMClient):
+    """The code checks on the whole Profile, then the model's never-store check on each section the
+    edit changed. As in the job, a stored section is not asked about again: read together, sections
+    that each passed alone can get a "yes", which refused every later edit."""
+    result = check_profile(final, None) if final else None
+    if result and not result.ok:
+        return result
+    known = {(s.key, s.heading, s.body) for s in before}
+    for s in final:
+        if (s.key, s.heading, s.body) not in known:
+            result = check_profile([s], llm)
+            if not result.ok:
+                return result
+    return result
+
+
 def _edit(user_id: str, request: str, llm: LLMClient | None, rec: dict) -> tuple[str, str]:
     if not get_settings(user_id).profile_enabled:
         return _refuse("profile_off")
@@ -198,7 +214,7 @@ def _attempt(user_id, text, llm, rec, current, cfg) -> tuple[str, str]:
 
     final = _apply(sections, entries, timezone.now())
     try:
-        result = check_profile(final, llm) if final else None
+        result = _check(sections, final, llm)
     except Exception as exc:  # the check's model call failed or ran out of time
         logger.warning("profile edit check failed: %s", type(exc).__name__)
         return _refuse("bad_reply")
