@@ -329,12 +329,13 @@ def _screen_sections(
                 prior = stored.get(_slot(s.key, s.heading))
                 if prior is not None and check_profile([prior], None).ok:
                     refused.append(prior)
+                    kept.append(prior)  # in its place, so an unchanged Profile stays "no change"
                 continue
         kept.append(s)
     # The stored version can be longer than the refused one, so the word limit is checked again.
     for prior in refused:
-        if word_count([*kept, prior]) < config.get().profile_max_words:
-            kept.append(prior)
+        if word_count(kept) >= config.get().profile_max_words:
+            kept.remove(prior)
     return _ordered(kept), failed
 
 

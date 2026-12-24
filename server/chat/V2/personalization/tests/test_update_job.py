@@ -201,7 +201,8 @@ def test_a_never_store_section_is_dropped_alone():
 )
 def test_a_refused_change_keeps_the_stored_section(key, heading, by_model):
     seed()
-    put(section(heading, "You are exploring Rambam.", key=key))
+    kind = "core" if key else "dynamic"
+    put(section(heading, "You are exploring Rambam.", key=key, kind=kind))
     bad = "You ask about illness." if by_model else "You live in Tel Aviv."
     result = run(
         FakeLLMClient(
@@ -232,10 +233,31 @@ def test_only_a_refused_change_is_no_change():
     assert store.get_settings(USER).profile_revision == revision
 
 
+def test_a_kept_section_stays_in_its_place():
+    seed()
+    put(
+        section("Hebrew poems", "You read Bialik.", kind="dynamic"),
+        section("Maps", "You like old maps.", kind="dynamic"),
+    )
+    revision = store.get_settings(USER).profile_revision
+    result = run(
+        model(
+            reply(
+                out(None, "You live in Tel Aviv.", heading="Hebrew poems"),
+                out(None, "You like old maps.", heading="Maps"),
+            )
+        )
+    )
+    assert (result.status, result.reason) == ("no_change", "never_store_rejected")
+    assert [s.heading for s in store.get_sections(USER)] == ["Hebrew poems", "Maps"]
+    assert store.get_settings(USER).profile_revision == revision
+
+
 def test_a_stored_section_that_fails_the_word_lists_is_not_kept():
     seed()
     put(section("Current interests", "You live in Haifa.", key="current_interests"))
-    run(model(reply(out("current_interests", "You live in Tel Aviv."))))
+    result = run(model(reply(out("current_interests", "You live in Tel Aviv."))))
+    assert (result.status, result.reason) == ("applied", "never_store_rejected")
     assert stored() == {}
 
 
