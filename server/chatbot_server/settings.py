@@ -194,6 +194,19 @@ GUARDRAIL_PROMPT_SLUG = os.environ.get("GUARDRAIL_PROMPT_SLUG", "guardrail-check
 ROUTER_PROMPT_SLUG = os.environ.get("ROUTER_PROMPT_SLUG", "router-classifier")
 REWRITER_PROMPT_SLUG = os.environ.get("REWRITER_PROMPT_SLUG", "question-rewriter")
 TRANSLATION_PROMPT_SLUG = os.environ.get("TRANSLATION_PROMPT_SLUG", "Translation")
+
+# Personalization prompt chapters: read from Braintrust by these live slugs by default, like the core
+# prompt (pushed by prompts/personalization.py). An environment can override a slug; an empty value
+# selects the bundled .md file, and Braintrust failures fall back to it as well.
+PERSONALIZATION_PROMPT_SLUG_ANSWER = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_ANSWER", "la-p13n-personalization-answer"
+)
+PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE", "la-p13n-profile-update"
+)
+PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER = os.environ.get(
+    "PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER", "la-p13n-profile-alter"
+)
 RESPONSE_FORMAT_PROMPT_SLUG = os.environ.get("RESPONSE_FORMAT_PROMPT_SLUG", "response-format")
 
 # ============================================================================
@@ -243,10 +256,29 @@ SEFARIA_MCP_AUTHORIZE_URL = os.environ.get(
 #
 # Model defaults: Sonnet for the main agent, Haiku for lightweight tasks
 # (guardrail classification, summarization). Override via env vars.
+from . import personalization_config as _personalization_config
 from .model_defaults import AGENT_MODEL as _AGENT_MODEL_DEFAULT
 from .model_defaults import APPETIZER_MODEL as _APPETIZER_MODEL_DEFAULT
 from .model_defaults import GUARDRAIL_MODEL as _GUARDRAIL_MODEL_DEFAULT
 from .model_defaults import ROUTER_MODEL as _ROUTER_MODEL_DEFAULT
+
+# Profile and Instructions personalization (see chat/V2/personalization/README.md and gate.py).
+# Tunables (model, timeouts, sizes, cost limits): read once here from PERSONALIZATION_* variables,
+# validated, and read by the code through personalization.config.get(). A bad value stops startup.
+PERSONALIZATION = _personalization_config.load()
+# The production switch: on, every signed-in user gets Profile and Instructions in any environment,
+# production included. Off (default), the lab path below is the only way in. Also the kill switch.
+PERSONALIZATION_ENABLED = os.environ.get("PERSONALIZATION_ENABLED") == "true"
+# A request-level override works only on a non-production ENVIRONMENT (the lab path).
+PERSONALIZATION_OVERRIDE_ENABLED = os.environ.get("PERSONALIZATION_OVERRIDE_ENABLED") == "true"
+# Queue the Profile job after every successful personalized-eligible reply, for every signed-in
+# user, in any environment. Independent of the lab switch. Off: the Profile is built only by the
+# nightly `personalization_dream` and Run Now.
+PERSONALIZATION_EVERY_MESSAGE = os.environ.get("PERSONALIZATION_EVERY_MESSAGE") == "true"
+# Record the Profile and Instructions text a turn injected in its trace metadata
+# (`profile_injected`, `instructions_injected`), in any environment. Off (default): only the lab
+# path records it, and production traces carry codes and numbers only.
+PERSONALIZATION_TRACE_INJECTED = os.environ.get("PERSONALIZATION_TRACE_INJECTED") == "true"
 
 AGENT_MODEL = os.environ.get("AGENT_MODEL", _AGENT_MODEL_DEFAULT)
 APPETIZER_MODEL = os.environ.get("APPETIZER_MODEL", _APPETIZER_MODEL_DEFAULT)
@@ -354,3 +386,6 @@ LOGGING = {
         },
     },
 }
+
+# The widget bundle is a .cjs file that the lab page loads with a script tag.
+WHITENOISE_MIMETYPES = {".cjs": "application/javascript"}

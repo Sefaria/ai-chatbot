@@ -977,12 +977,11 @@ def chat_logs(caplog):
 class TestApiKeyHeader:
     """SEFARIA_API_KEY is sent as x-api-key on every Sefaria API request.
 
-    knn-search also keeps its Bearer token. The manuscript image host is not a Sefaria
+    knn-search gets the key and no Bearer token. The manuscript image host is not a Sefaria
     API host, so the key must not reach it.
     """
 
     FAKE_KEY = "sfr_test_fake"
-    FAKE_BEARER = "bearer-test-fake"
 
     async def _run(
         self,
@@ -1047,7 +1046,6 @@ class TestApiKeyHeader:
 
     async def test_every_request_path_carries_x_api_key(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1055,20 +1053,19 @@ class TestApiKeyHeader:
         for request in seen:
             assert request.headers["x-api-key"] == self.FAKE_KEY, request.url
 
-    async def test_knn_search_keeps_bearer_alongside_x_api_key(self, monkeypatch):
+    async def test_knn_search_sends_x_api_key_and_no_bearer(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
+        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", "bearer-test-fake")
 
         seen = await self._run(monkeypatch, lambda c: c.semantic_search("love"))
 
         assert len(seen) == 1
         assert seen[0].url.path == "/api/knn-search"
         assert seen[0].headers["x-api-key"] == self.FAKE_KEY
-        assert seen[0].headers["authorization"] == f"Bearer {self.FAKE_BEARER}"
+        assert "authorization" not in seen[0].headers
 
     async def test_no_x_api_key_when_key_unset(self, monkeypatch):
         monkeypatch.delenv("SEFARIA_API_KEY", raising=False)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1211,6 +1208,140 @@ class TestApiKeyHeader:
             "sefaria.org": False,
             "other.cauldron.sefaria.org": False,
         }
+
+    CAULDRON_KEY = "sfr_cauldronkey789"
+
+    async def test_cauldron_base_url_sends_the_cauldron_key(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
+
+        seen = await self._run(
+            monkeypatch, self._every_helper, base_url="https://www.la-p13n-r3.cauldron.sefaria.org"
+        )
+
+        assert len(seen) == len(self.EVERY_PATH)
+        for request in seen:
+            assert request.headers["x-api-key"] == self.CAULDRON_KEY, request.url
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "https://www.sefaria.org",
+            "https://www.sefaria.org.il",
+            "https://www.sefariapreprod.org",
+            "https://www.cauldron.sefaria.org",
+            "https://cauldron.sefaria.org.evil.example",
+        ],
+    )
+    async def test_other_base_urls_never_send_the_cauldron_key(self, monkeypatch, base_url):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "cauldron.sefaria.org.evil.example")
+
+        seen = await self._run(
+            monkeypatch, lambda c: c._get_json("api/calendars"), base_url=base_url
+        )
+
+        assert seen[0].headers.get("x-api-key") == self.FAKE_KEY
+
+    async def test_cauldron_falls_back_to_the_main_key_when_cauldron_key_unset(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.delenv("SEFARIA_API_KEY_CAULDRON", raising=False)
+
+        seen = await self._run(
+            monkeypatch,
+            lambda c: c._get_json("api/calendars"),
+            base_url="https://www.la-p13n-r3.cauldron.sefaria.org",
+        )
+
+        assert seen[0].headers["x-api-key"] == self.FAKE_KEY
+
+    async def test_malformed_cauldron_key_falls_back_to_the_main_key(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", "bad key\r\n")
+
+        seen = await self._run(
+            monkeypatch,
+            lambda c: c._get_json("api/calendars"),
+            base_url="https://www.la-p13n-r3.cauldron.sefaria.org",
+        )
+
+        assert seen[0].headers["x-api-key"] == self.FAKE_KEY
+
+    async def test_cauldron_key_only_goes_to_the_cauldron_host(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.delenv("SEFARIA_API_KEY_EXTRA_HOSTS", raising=False)
+
+        async def call(client):
+            http = await client._get_client()
+            for host in ("www.la-p13n-r3.cauldron.sefaria.org", "www.sefaria.org"):
+                await http.get(f"https://{host}/api/calendars")
+
+        seen = await self._run(
+            monkeypatch, call, base_url="https://www.la-p13n-r3.cauldron.sefaria.org"
+        )
+
+        sent = {r.url.host: r.headers.get("x-api-key") for r in seen}
+        assert sent == {
+            "www.la-p13n-r3.cauldron.sefaria.org": self.CAULDRON_KEY,
+            "www.sefaria.org": None,
+        }
+
+    async def test_cauldron_key_never_goes_to_extra_hosts(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_EXTRA_HOSTS", "www.sefaria.org,www.sefariastaging.org")
+
+        async def call(client):
+            http = await client._get_client()
+            for host in (
+                "www.la-p13n-r3.cauldron.sefaria.org",
+                "www.sefaria.org",
+                "www.sefariastaging.org",
+            ):
+                await http.get(f"https://{host}/api/calendars")
+
+        seen = await self._run(
+            monkeypatch, call, base_url="https://www.la-p13n-r3.cauldron.sefaria.org"
+        )
+
+        sent = {r.url.host: r.headers.get("x-api-key") for r in seen}
+        assert sent == {
+            "www.la-p13n-r3.cauldron.sefaria.org": self.CAULDRON_KEY,
+            "www.sefaria.org": None,
+            "www.sefariastaging.org": None,
+        }
+
+    async def test_request_from_a_cauldron_page_sends_the_cauldron_key(self, monkeypatch):
+        from chat import sefaria_base_url
+
+        monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+        monkeypatch.setenv("SEFARIA_API_BASE_URL", "https://www.sefaria.org")
+        sefaria_base_url._request_sefaria_base_url.set(
+            "https://www.la-p13n-r3.cauldron.sefaria.org"
+        )
+        try:
+            seen = await self._run(monkeypatch, lambda c: c.semantic_search("love"), base_url=None)
+        finally:
+            sefaria_base_url._request_sefaria_base_url.set(None)
+
+        assert [r.url.host for r in seen] == ["www.la-p13n-r3.cauldron.sefaria.org"]
+        assert seen[0].headers["x-api-key"] == self.CAULDRON_KEY
+
+    async def test_explicit_api_key_none_never_sends_the_cauldron_key(self, monkeypatch):
+        monkeypatch.setenv("SEFARIA_API_KEY_CAULDRON", self.CAULDRON_KEY)
+
+        seen = await self._run(
+            monkeypatch,
+            lambda c: c._get_json("api/calendars"),
+            base_url="https://www.la-p13n-r3.cauldron.sefaria.org",
+            api_key=None,
+        )
+
+        assert "x-api-key" not in seen[0].headers
 
     async def test_key_only_goes_to_the_base_url_port(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
@@ -1423,7 +1554,6 @@ class TestApiKeyHeader:
     async def test_chatbot_never_sends_mcp_key(self, monkeypatch):
         monkeypatch.setenv("SEFARIA_API_KEY", self.LA_KEY)
         monkeypatch.setenv("MCP_SEFARIA_API_KEY", self.MCP_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1434,7 +1564,6 @@ class TestApiKeyHeader:
     async def test_chatbot_sends_no_key_when_only_mcp_key_is_set(self, monkeypatch):
         monkeypatch.delenv("SEFARIA_API_KEY", raising=False)
         monkeypatch.setenv("MCP_SEFARIA_API_KEY", self.MCP_KEY)
-        monkeypatch.delenv("SEMANTIC_SEARCH_API_TOKEN", raising=False)
 
         seen = await self._run(monkeypatch, self._every_helper)
 
@@ -1478,7 +1607,6 @@ class TestApiKeyHeader:
         from chat import sefaria_base_url
 
         monkeypatch.setenv("SEFARIA_API_KEY", self.FAKE_KEY)
-        monkeypatch.setenv("SEMANTIC_SEARCH_API_TOKEN", self.FAKE_BEARER)
         monkeypatch.delenv("SEFARIA_API_KEY_EXTRA_HOSTS", raising=False)
         monkeypatch.setenv("SEFARIA_API_BASE_URL", "https://www.sefaria.org")
         sefaria_base_url._request_sefaria_base_url.set("https://www.sefaria.org.il")
@@ -1489,4 +1617,3 @@ class TestApiKeyHeader:
 
         assert [r.url.host for r in seen] == ["www.sefaria.org.il"]
         assert seen[0].headers["x-api-key"] == self.FAKE_KEY
-        assert seen[0].headers["authorization"] == f"Bearer {self.FAKE_BEARER}"
