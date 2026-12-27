@@ -1,11 +1,13 @@
 <svelte:options customElement="lc-chatbot" />
 
 <script>
+  import { designSystemCss, fetchPreviewCss } from '../lib/designSystem.js';
   import { waitForTurn } from '../lib/turnOutcome.js';
+  import { settingsHref } from '../lib/settingsLink.js';
   import { withStoppedTurns } from '../lib/stoppedTurns.js';
   import stopIcon from '../assets/stop-square.svg';
   import { getStorage, setStorage, removeStorage, STORAGE_KEYS } from '../lib/storage.js';
-  import { getOrCreateSession, updateSessionActivity, generateMessageId, clearLoggedInChatWhenLoggedOut } from '../lib/session.js';
+  import { getOrCreateSession, updateSessionActivity, generateMessageId, plainSessionIdFor, getOrCreateAnonId, clearLoggedInChatWhenLoggedOut } from '../lib/session.js';
   import {
     sendMessageStream,
     cancelStream,
@@ -17,10 +19,11 @@
     renameConversation,
     deleteConversation,
     identityFields,
-    claimAnonChats
+    claimAnonChats,
+    fetchPersonalizationState
   } from '../lib/api.js';
   import { flushSync, tick, untrack } from 'svelte';
-  import { fade } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import { renderMarkdown } from '../lib/markdown.js';
   import { pushSheetEntry, popSheetEntry, hasSheetEntry, forgetSheetEntry, isOnSheetEntry, adoptSheetEntry } from '../lib/sheetHistory.js';
   import { keyboardViewport } from '../lib/keyboardViewport.svelte.js';
@@ -35,7 +38,7 @@
   import TopicAppetizer from './TopicAppetizer.svelte';
   import LocationTag from './LocationTag.svelte';
   import Accordion from './Accordion.svelte';
-  import { setLocale, _, getThinkingMessageKeys } from '../i18n/index.js';
+  import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
 
   const DEFAULT_MAX_PROMPTS = 100;
@@ -46,7 +49,9 @@
   const THINKING_MESSAGE_MIN_MS = 4500;
   const THINKING_MESSAGE_MAX_MS = 6500;
   const THINKING_MESSAGE_FADE_MS = 600;
-  const THINKING_MESSAGE_KEYS = getThinkingMessageKeys();
+  // Hanukkah: the dreidel replaces the ✦ and the thinking lines switch to the Hanukkah set.
+  // Set to false after Hanukkah 2026.
+  const HANUKKAH_ON = false;
   // The release version of the deployed chatbot, used to tag analytics events with the build that produced them.
   // CI passes the version into the Docker build, and Vite bakes it in at build time.
   // In local dev there is no version, so fall back to null and gtag omits the field instead of sending an empty value.
@@ -65,12 +70,38 @@
     // The host's free-answer limit for logged-out visitors, for analytics only:
     // the chat server enforces the limit.
     'anon-free-answers': anonFreeAnswersAttr = null,
-    'interface-lang': interfaceLang = 'en'
+    // The logged-in user's saved "Hide Ask button" choice ("true"/"false"), from their
+    // account. Absent (logged out, or a host that doesn't save it): this browser's choice.
+    'hide-launcher': hideLauncherAttr = null,
+    'interface-lang': interfaceLang = 'en',
+    // The host page needs its own space (Sefaria's Settings page): start closed, whatever the saved
+    // state says, without changing it. The pill still opens the assistant.
+    'start-closed': startClosedAttr = false,
+    // A Sefaria/design-system branch or commit to preview on top of the bundled tokens. Only
+    // non-production hosts pass it (see src/lib/designSystem.js).
+    'design-system-preview': designSystemPreview = ''
   } = $props();
+
+  let designSystemPreviewCss = $state('');
+  $effect(() => {
+    const ref = designSystemPreview;
+    let current = true;
+    designSystemPreviewCss = '';
+    if (ref) {
+      fetchPreviewCss(ref).then((css) => {
+        if (current) designSystemPreviewCss = css;
+      });
+    }
+    return () => {
+      current = false;
+    };
+  });
 
   // The attribute arrives uncoerced — it can be a boolean or a string, and "false"
   // is truthy. Normalize here; consumers read isModerator, never the raw attribute.
   let isModerator = $derived(!!isModeratorAttr && isModeratorAttr !== 'false');
+  // A bare attribute arrives as "" and counts as set; absent, false or "false" does not.
+  let startClosed = $derived(startClosedAttr != null && startClosedAttr !== false && startClosedAttr !== 'false');
 
   // GA4 custom dimensions are text.
   let isStaff = $derived(isModerator ? 'true' : 'false');
@@ -120,7 +151,9 @@
   let conversationDrafts = $state({});
   let conversationNavigation = 0;
   let stopErrors = $state({});
-  let isCurrentSessionStopping = $derived(!!activeRequests[sessionId]?.stopping);
+  // Lab compare: the plain arm can outlive the main turn, so it is tracked by chat until it settles.
+  let plainArms = $state({});
+  let isCurrentSessionStopping = $derived(!!(activeRequests[sessionId]?.stopping || plainArms[sessionId]?.stopping));
   let isLoadingHistory = $state(false);
   // A chat picked in History is loading: the open one hides meanwhile (see openConversation)
   let isOpeningConversation = $state(false);
@@ -218,6 +251,7 @@
 
   let thinkingMessageKey = $state('assistant.loading.initial');
   let thinkingMessageIndex = $state(-1);
+  let thinkingMessageKeys = []; // filled by startThinkingMessages()
   let isThinkingMessageFading = $state(false);
   let thinkingMessageTimeout = null;
   let thinkingMessageFadeTimeout = null;
@@ -236,6 +270,24 @@
     .map(normalizeHostname)
     .filter(Boolean);
   let loadingWrapperRef = $state(null);
+
+  // Personalization settings state, read once per signed-in user. It drives the two-answer display:
+  // the plain arm is asked for only when the lab is on and the user chose to see the plain response.
+  let showPlainResponse = $state(false);
+  // question messageId -> { status: 'loading'|'done'|'error'|'stopped', markdown }
+  let comparePlain = $state({});
+
+  $effect(() => {
+    const base = apiBaseUrl;
+    const user = userId;
+    if (!base || !user) return;
+    let current = true;
+    fetchPersonalizationState(base, user).then((state) => {
+      if (!current) return;
+      showPlainResponse = state.labEnabled === true && state.testing?.showPlainResponse === true;
+    });
+    return () => { current = false; };
+  });
 
   // Settings state
   let showSettings = $state(false);
@@ -300,18 +352,103 @@
   let effectiveMaxInputChars = $derived(Math.min(Number(maxInputChars), DEFAULT_MAX_INPUT_CHARS));
 
   let limitReached = $derived(turnCount >= effectiveMaxPrompts);
-  let maxCanvasWidth = $derived(showHistoryPanel ? MAX_WIDTH - HISTORY_PANEL_WIDTH : MAX_WIDTH);
-  let visiblePanelWidth = $derived(showHistoryPanel ? Math.max(MIN_WIDTH + HISTORY_PANEL_WIDTH, Math.min(panelWidth, maxCanvasWidth) + HISTORY_PANEL_WIDTH) : panelWidth);
+  // The window may be as wide as the viewport less a 32px margin; the history panel is inside that bound.
+  let viewportWidth = $state(window.innerWidth);
+  let maxPanelWidth = $derived(Math.max(MIN_WIDTH, viewportWidth - VIEWPORT_MARGIN));
+  // The canvas keeps MIN_WIDTH, but the viewport bound wins when both cannot fit.
+  let maxCanvasWidth = $derived(showHistoryPanel ? Math.max(MIN_WIDTH, maxPanelWidth - HISTORY_PANEL_WIDTH) : maxPanelWidth);
+  let visiblePanelWidth = $derived(showHistoryPanel
+    ? Math.min(maxPanelWidth, Math.max(MIN_WIDTH, Math.min(panelWidth, maxCanvasWidth)) + HISTORY_PANEL_WIDTH)
+    : Math.min(panelWidth, maxPanelWidth));
   let isCurrentSessionSending = $derived(!!sendingSessionIds[sessionId]);
   // Once the answer is fully on screen, the rest of the turn (link validation,
   // persistence) runs invisibly server-side and isn't something to wait on or
   // offer to stop -- only the stretch before that locks the composer.
   let isCurrentSessionFinalizing = $derived(isCurrentSessionSending && !streamTextDone);
+  // Stop stays on while either compare arm is still running.
+  let showStop = $derived(isCurrentSessionFinalizing || !!plainArms[sessionId]);
   let historySearchReady = $derived(historySearchText.trim().length >= getHistorySearchMinChars(historySearchText));
 
   // Menu state
   let showMenu = $state(false);
   let menuContainer = $state(null);
+  // The visitor can turn off the floating Ask button (kebab menu → Ask button); the host's
+  // own entry points (Sefaria's header and mobile menu) still open the assistant.
+  let launcherHidden = $state(
+    hideLauncherAttr == null
+      ? getStorage(STORAGE_KEYS.HIDE_LAUNCHER, false)
+      : !!hideLauncherAttr && hideLauncherAttr !== 'false'
+  );
+  let showFloatingButtonModal = $state(false);
+  // Personalization toast (above the text box). Every answer that used the Profile carries the notice, so it appears with
+  // each chat's first personalized answer and stays up in that chat. Dismiss (✕) or Manage closes it for good (Penina,
+  // 2026-12-20). Kept in this browser for now (an account setting later).
+  let personalizationToastDismissed = $state(!!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false));
+  let chatIsPersonalized = $derived(messages.some((m) => m.role === 'assistant' && m.personalizationNotice === true));
+  let showPersonalizationToast = $derived(isLoggedIn && chatIsPersonalized && !personalizationToastDismissed && !loginRequired);
+  // The toast floats over the list's bottom padding, which grows when it mounts. A reader at the
+  // end of the answer stays there (measured before the DOM changes, scrolled after).
+  // A new non-streamed answer is the exception: the response handler sets toastLeavesScroll, and its
+  // scrollToResponseStart() decides where the reader lands.
+  let toastKeepsEnd = false;
+  let toastWasShown = false;
+  let toastLeavesScroll = false;
+  $effect.pre(() => {
+    const shown = showPersonalizationToast;
+    if (shown && !toastWasShown && messageListRef && !toastLeavesScroll) {
+      toastKeepsEnd = messageListRef.scrollHeight - messageListRef.scrollTop - messageListRef.clientHeight < 80;
+    }
+    toastWasShown = shown;
+    toastLeavesScroll = false;
+  });
+  $effect(() => {
+    if (showPersonalizationToast && toastKeepsEnd) {
+      toastKeepsEnd = false;
+      scrollToBottom({ instant: true });
+    }
+  });
+  // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
+  // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
+  let listScrollbarWidth = $state(0);
+  let toastRef = $state(null);
+  // True while the toast plays its outro: the list keeps its padding until the toast is gone
+  let toastLeaving = $state(false);
+  $effect(() => {
+    if (!showPersonalizationToast || !messageListRef) return;
+    const el = messageListRef;
+    const toast = toastRef;
+    // The list reserves the toast's real height (a wrapped Hebrew toast is taller than one line) plus its gap
+    const measure = () => {
+      listScrollbarWidth = el.offsetWidth - el.clientWidth;
+      if (toast) el.style.setProperty('--p13n-toast-h', `${toast.offsetHeight + (parseFloat(getComputedStyle(toast).bottom) || 0)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (toast) observer.observe(toast);
+    for (const child of el.children) observer.observe(child);
+    const mutations = new MutationObserver(() => {
+      measure();
+      for (const child of el.children) observer.observe(child);
+    });
+    mutations.observe(el, { childList: true });
+    return () => { observer.disconnect(); mutations.disconnect(); };
+  });
+  // Analytics: assistant_element_shown when the toast is on screen in an open panel, once per chat (sessionId). The
+  // toast sits outside the message list the automatic element-shown tracking watches, so it is sent from here.
+  const toastShownInChats = new Set();
+  $effect(() => {
+    if (!showPersonalizationToast || !isOpen || toastShownInChats.has(sessionId)) return;
+    toastShownInChats.add(sessionId);
+    track('assistant_element_shown', { feature_name: 'personalization_toast_shown' });
+  });
+  const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function dismissPersonalizationToast({ focusInput = true } = {}) {
+    personalizationToastDismissed = true;
+    setStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, true);
+    // On phones focusing the text box would open the keyboard over the answer: the panel takes focus instead
+    if (focusInput) isFullscreen ? panelRef?.focus({ preventScroll: true }) : inputRef?.focus();
+  }
   // Feedback modal state
   let showFeedbackModal = $state(false);
   let feedbackModalMessageId = $state(null);
@@ -378,7 +515,7 @@
   // Size constraints
   const MIN_WIDTH = 300;
   const MIN_HEIGHT = 456;
-  const MAX_WIDTH = 640;
+  const VIEWPORT_MARGIN = 32;
   const MAX_HEIGHT_RATIO = 0.8;
 
   // Settles once a just-logged-in user's logged-out chats are claimed (see
@@ -414,6 +551,10 @@
   $effect(() => {
     // Initialize session
     clearLoggedInChatWhenLoggedOut(!!userId);
+    // Logged out after a logged-in user hid the Ask button: that cleared it, so show it again
+    if (untrack(() => hideLauncherAttr) == null) launcherHidden = getStorage(STORAGE_KEYS.HIDE_LAUNCHER, false);
+    // Logout cleared the toast's dismissal too: the next user on this browser sees it again
+    personalizationToastDismissed = !!getStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, false);
     const { sessionId: sid, isNew } = getOrCreateSession(false, !!userId);
     sessionId = sid;
     isNewSession = isNew;
@@ -422,7 +563,7 @@
     // Restore UI state
     const savedUI = getStorage(STORAGE_KEYS.UI, null);
     // A full-screen sheet never opens by itself: it would hide the page the user came for.
-    isOpen = !untrack(() => isFullscreen) && (savedUI?.isOpen ?? defaultOpen);
+    isOpen = !untrack(() => isFullscreen) && !untrack(() => startClosed) && (savedUI?.isOpen ?? defaultOpen);
     // Except on its own history entry: Back from a host page opened inside the sheet (e.g.
     // Sefaria's sign-up form) returns to the sheet as the visitor left it, open, and the next
     // Back closes it as usual.
@@ -440,7 +581,7 @@
     const savedSize = getStorage(STORAGE_KEYS.SIZE, null);
     if (savedSize) {
       const maxHeight = window.innerHeight * MAX_HEIGHT_RATIO;
-      panelWidth = Math.max(MIN_WIDTH, Math.min(savedSize.width, MAX_WIDTH));
+      panelWidth = Math.max(MIN_WIDTH, Math.min(savedSize.width, maxPanelWidth));
       panelHeight = Math.max(MIN_HEIGHT, Math.min(savedSize.height, maxHeight));
     }
 
@@ -724,9 +865,9 @@
   function scheduleNextThinkingMessage() {
     clearThinkingMessageTimer();
     thinkingMessageTimeout = setTimeout(() => {
-      if (thinkingMessageIndex < THINKING_MESSAGE_KEYS.length - 1) {
+      if (thinkingMessageIndex < thinkingMessageKeys.length - 1) {
         const nextIndex = thinkingMessageIndex + 1;
-        fadeToThinkingMessage(THINKING_MESSAGE_KEYS[nextIndex], nextIndex, true);
+        fadeToThinkingMessage(thinkingMessageKeys[nextIndex], nextIndex, true);
       } else {
         fadeToThinkingMessage('assistant.thinking.final');
       }
@@ -735,6 +876,7 @@
 
   function startThinkingMessages() {
     clearThinkingMessageTimers();
+    thinkingMessageKeys = getThinkingMessageKeys({ hanukkah: HANUKKAH_ON, lang: interfaceLang });
     thinkingMessageKey = 'assistant.loading.initial';
     thinkingMessageIndex = -1;
     isThinkingMessageFading = false;
@@ -833,6 +975,13 @@
 
   // Removed by the host (e.g. it shows its own page): the next Back is the host's (sheetHistory.js)
   $effect(() => () => forgetSheetEntry());
+
+  // Keep the width bound in step with the window (a saved wider width is clamped by maxPanelWidth)
+  $effect(() => {
+    const sync = () => { viewportWidth = window.innerWidth; };
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  });
 
   $effect(() => {
     const query = window.matchMedia(FULLSCREEN_QUERY);
@@ -989,7 +1138,7 @@
 
   function openHistoryPanel() {
     canvasWidthBeforeHistoryPanel = panelWidth;
-    panelWidth = Math.min(panelWidth, MAX_WIDTH - HISTORY_PANEL_WIDTH);
+    panelWidth = Math.max(MIN_WIDTH, Math.min(panelWidth, maxPanelWidth - HISTORY_PANEL_WIDTH));
     showHistoryPanel = true;
     track('assistant_click', { feature_name: 'chat_history_toggle' });
   }
@@ -997,7 +1146,7 @@
   function closeHistoryPanel(featureName = 'chat_history_minimize') {
     showHistoryPanel = false;
     if (canvasWidthBeforeHistoryPanel != null) {
-      panelWidth = Math.max(MIN_WIDTH, Math.min(canvasWidthBeforeHistoryPanel, MAX_WIDTH));
+      panelWidth = Math.max(MIN_WIDTH, Math.min(canvasWidthBeforeHistoryPanel, maxPanelWidth));
       canvasWidthBeforeHistoryPanel = null;
     }
     resetHistorySearchState();
@@ -1191,6 +1340,8 @@
       traceId: null,
       toolCalls: item.toolCalls || null,
       appetizerData: item.appetizerData || null,
+      // Shown with the answer when it was given; history keeps the notice flag on the answer.
+      personalizationNotice: item.personalizationNotice === true,
       locationRef: item.locationRef || (item.role === 'user' ? await pageUrlToLocationRef(item.pageUrl) : null),
       noEntryAnimation: true
     }))));
@@ -1260,7 +1411,7 @@
     showSettings = true;
     settingsError = '';
 
-    if (!settingsLoaded && apiBaseUrl) {
+    if (isModerator && !settingsLoaded && apiBaseUrl) {
       isLoadingSettings = true;
       try {
         const defaults = await fetchPromptDefaults(apiBaseUrl);
@@ -1441,11 +1592,35 @@
     }
   }
 
+  // Lab compare: the same question again with personalization off, in a throwaway session that
+  // is never added to the history. Stop on the main turn stops this one too.
+  async function startPlainStream(request, text, chatId) {
+    plainArms[chatId] = request;
+    comparePlain = { ...comparePlain, [request.messageId]: { status: 'loading', markdown: '' } };
+    // Its own session and message ids, kept so Stop can cancel this turn on the server too.
+    request.plain = { sessionId: plainSessionIdFor(chatId), messageId: generateMessageId() };
+    let outcome;
+    try {
+      const response = await sendMessageStream(
+        apiBaseUrl, userId, request.plain.sessionId, text, {}, promptSlugs, originProp, isModerator,
+        promptSlugs.labs === true, { messageId: request.plain.messageId },
+        interfaceLang,
+        { signal: request.controller.signal, contextOverrides: { personalizationMode: 'off', labCompare: true } }
+      );
+      outcome = { status: 'done', markdown: response.markdown || '' };
+    } catch (e) {
+      outcome = e?.name === 'AbortError' ? { status: 'stopped', markdown: '' } : { status: 'error', markdown: '' };
+    }
+    comparePlain = { ...comparePlain, [request.messageId]: outcome };
+    if (plainArms[chatId] === request) delete plainArms[chatId];
+  }
+
   // `source`: where on the host page the question was asked from (only askInNewChat passes one)
   async function handleSend({ source = '' } = {}) {
     await loggedOutChatsClaimed;
     const text = inputText.trim();
-    const isReadyToSend = text && !isCurrentSessionSending && !limitReached;
+    // A live plain arm blocks new turns: its entry must not be overwritten.
+    const isReadyToSend = text && !isCurrentSessionSending && !plainArms[sessionId] && !limitReached;
     if (!isReadyToSend) return;
     const sendingSessionId = sessionId;
     setSessionSending(sendingSessionId, true);
@@ -1459,6 +1634,7 @@
       toolWaitActive: false
     };
     const request = activeRequests[sendingSessionId];
+    request.compare = showPlainResponse && !!userId;
     delete stopErrors[sendingSessionId];
     conversationDrafts[sendingSessionId] = '';
     // Reset auto-scroll on each new send
@@ -1583,7 +1759,8 @@
         // A backgrounded session has nothing on screen to hold, so skip the wait.
         const revealAt = isForeground ? Math.max(performance.now(), shownAt + SYNTHESIZING_MIN_MS) : performance.now();
         request.streamTimer = setTimeout(() => {
-          request.streamDelayMs = revealAt - request.streamQueue[0].at;
+          // The queue can be empty here: text handed over can be taken back (see onPartial).
+          request.streamDelayMs = revealAt - (request.streamQueue[0]?.at ?? revealAt);
           // Stop cycling through loading messages, but keep "Synthesizing
           // response" up (no fade) rather than switching to a static
           // "Writing…" label -- it shimmers again whenever playback hits a
@@ -1615,6 +1792,8 @@
       if (!request.streamQueue.length && !request.streamTimer) return Promise.resolve();
       return new Promise((resolve) => { onStreamDrained = resolve; });
     }
+
+    if (request.compare) startPlainStream(request, text, sendingSessionId);
 
     try {
       // Resolve location independently; Stop and chat switching remain responsive.
@@ -1671,7 +1850,9 @@
       }, promptSlugs, originProp, isModerator, promptSlugs.labs === true, {
         messageId: userMessage.messageId,
         timestamp: userMessage.timestamp
-      }, interfaceLang, { signal: request.controller.signal, source }), request.controller.signal);
+      }, interfaceLang, {
+        signal: request.controller.signal, source
+      }), request.controller.signal);
 
       // Let the delayed playback and the last word's fade finish before
       // swapping in the final message.
@@ -1723,6 +1904,8 @@
         content: response.markdown,
         timestamp: response.timestamp,
         status: 'sent',
+        compareKey: request.compare ? request.messageId : undefined,
+        personalizationNotice: response.personalizationNotice === true,
         traceId: response.traceId || null,
         toolCalls: response.toolCalls,
         stats: response.stats,
@@ -1738,7 +1921,10 @@
 
       const completedMessages = [...sentMessages, ...narrationMessages, assistantMessage];
       if (sessionId === sendingSessionId) {
+        toastLeavesScroll = !didStream;
         messages = completedMessages;
+        // The flag is for this update only (the toast may not appear with this answer)
+        tick().then(() => (toastLeavesScroll = false));
         saveMessagesToStorage();
         // A streamed answer is already in view; jumping to its start would be jarring.
         if (!didStream) scrollToResponseStart();
@@ -1923,11 +2109,27 @@
 
   async function handleStop() {
     const targetSessionId = sessionId;
-    const request = activeRequests[targetSessionId];
+    const mainRequest = activeRequests[targetSessionId];
+    const request = mainRequest || plainArms[targetSessionId];
     if (!request || request.stopping) return;
     request.stopping = true;
     stopThinkingMessages();
     delete stopErrors[targetSessionId];
+    if (!mainRequest) {
+      // The main turn already settled; only the lab's plain arm is still running.
+      try {
+        await cancelStream(apiBaseUrl, { userId, ...request.plain });
+      } catch {
+        // Fall through: aborting the stream below still ends it on this side.
+      }
+      request.controller.abort();
+      request.stopping = false;
+      return;
+    }
+    if (request.plain) {
+      // The lab's plain arm is its own server turn; best effort, the main cancel decides the UI.
+      cancelStream(apiBaseUrl, { userId, ...request.plain }).catch(() => {});
+    }
     try {
       const outcome = await cancelStream(apiBaseUrl, {
         userId, sessionId: targetSessionId, messageId: request.messageId
@@ -2068,8 +2270,7 @@
 
       if (allowHorizontal) {
         const widthDelta = resizeEdge.includes('w') ? -dx : dx;
-        const maxWidth = showHistoryPanel ? MAX_WIDTH - HISTORY_PANEL_WIDTH : MAX_WIDTH;
-        panelWidth = Math.max(MIN_WIDTH, Math.min(startWidth + widthDelta, maxWidth));
+        panelWidth = Math.max(MIN_WIDTH, Math.min(startWidth + widthDelta, maxCanvasWidth));
       }
 
       if (allowVertical) {
@@ -2137,6 +2338,39 @@
   function closeMenu() {
     showMenu = false;
   }
+
+  // Kept in this browser, and the host is told so it can save it to a logged-in user's
+  // account (and pass it back as `hide-launcher` on their next page load, on any device).
+  function setLauncherHidden(hidden) {
+    launcherHidden = hidden;
+    setStorage(STORAGE_KEYS.HIDE_LAUNCHER, hidden);
+    dispatchEvent('launcher_visibility', { hidden });
+  }
+
+  // Log-in and sign-up links that return the visitor to the page they were on
+  function accountUrl(path) {
+    return `${sefariaBase()}/${path}?next=${encodeURIComponent(location.pathname + location.search)}`;
+  }
+
+  // The note under the switch is one sentence with link placeholders ({log_in}, {sign_up},
+  // {account_settings}), so translators can order it freely; it's split into text and link
+  // parts so each link is its own <a>.
+  const ACCOUNT_LINKS = {
+    log_in: { href: () => accountUrl('login'), key: 'assistant.floating_button_modal.log_in' },
+    sign_up: { href: () => accountUrl('register'), key: 'assistant.floating_button_modal.sign_up' },
+    // Straight to the Library Assistant on/off setting on Sefaria's Library Assistant settings tab
+    account_settings: { href: () => `${sefariaBase()}/settings/library-assistant#libraryAssistantSetting`, key: 'assistant.floating_button_modal.account_settings' }
+  };
+  let floatingButtonNoteParts = $derived.by(() => {
+    const [key, names] = isLoggedIn
+      ? ['assistant.floating_button_modal.main_menu_logged_in', ['account_settings']]
+      : ['assistant.floating_button_modal.main_menu_logged_out', ['log_in', 'sign_up']];
+    const values = Object.fromEntries(names.map(name => [name, `\u0000${name}\u0000`]));
+    return $_(key, { values })
+      .split('\u0000')
+      .filter(Boolean)
+      .map(part => ({ text: part, link: names.includes(part) ? ACCOUNT_LINKS[part] : null }));
+  });
 
   $effect(() => {
     if (!showMenu) return;
@@ -2373,6 +2607,13 @@
 
 </script>
 
+<!-- Design system tokens (see src/lib/designSystem.js), as text, never as HTML. A preview, when the
+     host asks for one, comes after the bundled tokens and overrides them. -->
+<svelte:element this={'style'} data-design-system>{designSystemCss}</svelte:element>
+{#if designSystemPreviewCss}
+  <svelte:element this={'style'} data-design-system-preview>{designSystemPreviewCss}</svelte:element>
+{/if}
+
 <div
   class="lc-chatbot-container"
   class:mode-floating={layout === 'floating'}
@@ -2384,7 +2625,9 @@
 >
   <span class="sr-only" aria-live="polite">{responseReady ? $_('assistant.header.response_ready_announcement') : ''}</span>
   {#if !isOpen}
-    <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} />
+    {#if !launcherHidden}
+      <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} />
+    {/if}
   {:else}
     <!-- Chat Panel -->
     <div
@@ -2469,7 +2712,7 @@
           </HeaderButton>
           {/if}
           <div class="menu-container" bind:this={menuContainer}>
-            <HeaderButton className="menu-btn" onClick={toggleMenu} title={$_('assistant.header.moreOptions')} aria-expanded={showMenu}>
+            <HeaderButton className="menu-btn" onClick={toggleMenu} title={$_('assistant.header.moreOptions')} aria-expanded={showMenu} data-feature-name="menu_button">
               <img src="{staticIconsBaseUrl}/ellipsis-vertical.svg" alt="" width="18" height="18" />
             </HeaderButton>
             {#if showMenu}
@@ -2498,26 +2741,36 @@
                   <img src="{staticIconsBaseUrl}/circle-plus.svg" alt="" width="18" height="18" />
                   {$_('assistant.history.header.new.tooltip')}
                 </button>
-                {#if !isFullscreen}
-                <button class="menu-item" aria-label={$_(mode === 'floating' ? 'assistant.menu.dock' : 'assistant.menu.undock')} onclick={() => { toggleMode(); closeMenu(); }} role="menuitem">
-                  <img src="{staticIconsBaseUrl}/{(mode === 'floating') ? 'expand' : 'picture-in-picture-2'}.svg" alt="" width="18" height="18" />
-                  {$_(mode === 'floating' ? 'assistant.menu.dock' : 'assistant.menu.undock')}
-                </button>
-                {/if}
-                <a class="menu-item" aria-label={$_('assistant.menu.feedback')} href={$_('assistant.menu.feedbackURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu}>
-                  <img src="{staticIconsBaseUrl}/message-square.svg" alt="" width="18" height="18" />
-                  {$_('assistant.menu.feedback')}
-                </a>
-<a class="menu-item" aria-label={$_('assistant.menu.help.aria')} href={$_('assistant.menu.helpURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu}>
-                  <img src="{staticIconsBaseUrl}/info.svg" alt="" width="16" height="16" />
-                  {$_('assistant.menu.help')}
-                </a>
                 {#if isLoggedIn}
-                  <a class="menu-item" aria-label={$_('assistant.menu.optOut.aria')} href="/settings/account" role="menuitem" onclick={closeMenu}>
+                  <!-- Personalization opens the Personalized answers section of the Library Assistant tab. -->
+                  <a class="menu-item" aria-label={$_('assistant.menu.personalization.aria')} href={settingsHref('personalization', 'personalization_menu_item')} role="menuitem" onclick={closeMenu} data-feature-name="personalization_menu_item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 21a8 8 0 0 1 10.821-7.487"></path>
+                      <path d="M21.378 16.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"></path>
+                      <circle cx="10" cy="8" r="5"></circle>
+                    </svg>
+                    {$_('assistant.menu.personalization')}
+                  </a>
+                {/if}
+                <button class="menu-item" aria-label={$_('assistant.menu.floating_button_aria')} onclick={() => { showFloatingButtonModal = true; closeMenu(); }} role="menuitem" data-feature-name={launcherHidden ? 'show_ask_button_menu_item' : 'hide_ask_button_menu_item'}>
+                  <img src="{staticIconsBaseUrl}/{launcherHidden ? 'eye' : 'eye-off'}.svg" alt="" width="18" height="18" />
+                  {$_(launcherHidden ? 'assistant.menu.show_floating_button' : 'assistant.menu.hide_floating_button')}
+                </button>
+                {#if isLoggedIn}
+                  <!-- Disable opens the top of the Library Assistant tab, at the on/off switch. -->
+                  <a class="menu-item" aria-label={$_('assistant.menu.optOut.aria')} href={settingsHref('', 'disable_assistant_menu_item')} role="menuitem" onclick={closeMenu} data-feature-name="disable_assistant_menu_item">
                     <img src="{staticIconsBaseUrl}/toggle-right.svg" alt="" width="16" height="16" />
                     {$_('assistant.menu.optout')}
                   </a>
                 {/if}
+                <a class="menu-item" aria-label={$_('assistant.menu.feedback')} href={$_('assistant.menu.feedbackURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu} data-feature-name="feedback_menu_item">
+                  <img src="{staticIconsBaseUrl}/message-square.svg" alt="" width="18" height="18" />
+                  {$_('assistant.menu.feedback')}
+                </a>
+<a class="menu-item" aria-label={$_('assistant.menu.help.aria')} href={$_('assistant.menu.helpURL')} target="_blank" rel="noopener noreferrer" role="menuitem" onclick={closeMenu} data-feature-name="help_menu_item">
+                  <img src="{staticIconsBaseUrl}/info.svg" alt="" width="16" height="16" />
+                  {$_('assistant.menu.help')}
+                </a>
               </div>
             {/if}
           </div>
@@ -2729,6 +2982,7 @@
       <div
         class="lc-chatbot-messages"
         class:clearing={isClearing}
+        class:has-p13n-toast={showPersonalizationToast || toastLeaving}
         bind:this={messageListRef}
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
@@ -2820,7 +3074,35 @@
                   <TopicAppetizer collapsed data={normalizeAppetizerData(item.appetizerData)} onClickTopic={handleAppetizerClick} />
                 </Accordion>
               {/if}
-              {@render assistantBubble(item.content, item.status === 'sent' && !!item.traceId, item)}
+              {#if item.compareKey && comparePlain[item.compareKey]}
+                {@const plain = comparePlain[item.compareKey]}
+                <div class="lab-compare-wrap">
+                <div class="lab-compare" data-testid="lab-compare">
+                  <div class="lab-compare-col" data-testid="lab-compare-personalized">
+                    <div class="lab-compare-label">Personalized</div>
+                    {@render assistantBubble(item.content, item.status === 'sent' && !!item.traceId, item)}
+                  </div>
+                  <div class="lab-compare-col" data-testid="lab-compare-plain">
+                    <div class="lab-compare-label">Plain</div>
+                    <div class="message assistant no-entry-animation">
+                      <div class="message-content">
+                        {#if plain.status === 'loading'}
+                          <p>Loading…</p>
+                        {:else if plain.status === 'error'}
+                          <p>The plain answer failed.</p>
+                        {:else if plain.status === 'stopped'}
+                          <p>Stopped.</p>
+                        {:else}
+                          {@html renderMarkdown(plain.markdown)}
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                </div>
+              {:else}
+                {@render assistantBubble(item.content, item.status === 'sent' && !!item.traceId, item)}
+              {/if}
             </div>
           {:else}
             <div class="message user" class:no-entry-animation={item.noEntryAnimation}>
@@ -2867,9 +3149,20 @@
               {#if !isCurrentSessionStopping && !(streamingMarkdown && streamTextDone)}
                 <div class="lc-thinking-block" class:is-writing={!!streamingMarkdown} class:is-paused={toolWaitActive}>
                   <div class="lc-thinking-step">
-                    <span class="lc-thinking-glyph" aria-hidden="true">✦</span>
+                    {#if HANUKKAH_ON}
+                      <span class="lc-thinking-glyph lc-dreidel" aria-hidden="true">
+                        <svg viewBox="0 0 40 56" width="11.43" height="16" focusable="false">
+                          <g class="lc-dreidel-tilt">
+                            <rect x="17" y="1" width="6" height="12" rx="2.5" />
+                            <path class="lc-dreidel-body" d="M5,12 H35 V33 L20,53 L5,33 Z" />
+                          </g>
+                        </svg>
+                      </span>
+                    {:else}
+                      <span class="lc-thinking-glyph" aria-hidden="true">✦</span>
+                    {/if}
                     <span class="lc-thinking-label-wrap" class:is-fading={isThinkingMessageFading}>
-                      <span class="lc-thinking-label lc-thinking-label-base">{$_(thinkingMessageKey)}</span>
+                      <span class="lc-thinking-label lc-thinking-label-base">{$_(getThinkingLabelKey(thinkingMessageKey, { hanukkah: HANUKKAH_ON, lang: interfaceLang }))}</span>
                     </span>
                   </div>
                 </div>
@@ -2895,6 +3188,26 @@
       {#if stopErrors[sessionId]}
         <p class="stop-error" role="alert">{$_('assistant.stop.error')}</p>
       {/if}
+      <!-- Live region: always present (empty), so a screen reader announces the toast inserted into it -->
+      <div role="status" data-testid="personalization-live-region">
+        {#if showPersonalizationToast}
+          <!-- Personalization toast: floats over the bottom of the message list, just above the text box, so the list and
+               its scrollbar run all the way down to the text box (Penina, 2026-11-29). Dismissable (see showPersonalizationToast). -->
+          <div class="p13n-toast-anchor" style:--p13n-scrollbar="{listScrollbarWidth}px">
+            <div class="p13n-toast" data-testid="personalization-toast" bind:this={toastRef}
+              onintrostart={() => { toastLeaving = false; }} onoutrostart={() => { toastLeaving = true; }} onoutroend={() => { toastLeaving = false; messageListRef?.style.removeProperty('--p13n-toast-h'); }}
+              transition:fly={{ y: 8, duration: reducedMotion() ? 0 : 200 }}>
+              <p class="p13n-toast-text">{$_('assistant.personalization.toast.text')}</p>
+              <a class="p13n-toast-action" href={settingsHref('personalization', 'personalization_toast')} aria-label={$_('assistant.personalization.toast.manage.aria')} data-feature-name="personalization_toast_manage"
+                onclick={() => dismissPersonalizationToast({ focusInput: false })}>{$_('assistant.personalization.toast.manage.link')}</a>
+              <button type="button" class="p13n-toast-close" aria-label={$_('assistant.personalization.toast.dismiss.aria')} data-feature-name="personalization_toast_dismiss"
+                onclick={() => dismissPersonalizationToast()}>
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
       <!-- Input Footer -->
       {#if loginRequired}
         <!-- The free answers are used up: the login prompt replaces the text box.
@@ -2917,7 +3230,7 @@
             rows="1"
             disabled={isCurrentSessionFinalizing || limitReached}
           ></textarea>
-          {#if isCurrentSessionFinalizing}
+          {#if showStop}
             <Tooltip text={isFullscreen ? '' : $_('assistant.stop.tooltip')}>
               <button type="button" class="stop-btn" onclick={handleStop}
                 disabled={isCurrentSessionStopping} aria-label={$_('assistant.stop.aria')}>
@@ -2928,7 +3241,7 @@
           <button
             class="send-btn"
             onclick={() => handleSend()}
-            disabled={!inputText.trim() || isCurrentSessionSending || limitReached}
+            disabled={!inputText.trim() || isCurrentSessionSending || !!plainArms[sessionId] || limitReached}
             aria-label={$_('assistant.input.send.tooltip')}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2988,6 +3301,36 @@
           </div>
         </div>
       {/if}
+      {#if showFloatingButtonModal}
+        <!-- Ask button settings: reuses the feedback modal's card -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="feedback-modal-overlay" onclick={(e) => { if (e.target === e.currentTarget) showFloatingButtonModal = false; }} onkeydown={(e) => e.key === 'Escape' && (showFloatingButtonModal = false)}>
+          <div class="feedback-modal floating-button-modal" role="dialog" aria-labelledby="lc-floating-button-modal-title">
+            <h3 class="feedback-modal-title" id="lc-floating-button-modal-title">{$_('assistant.floating_button_modal.title')}</h3>
+            <label class="floating-button-toggle">
+              <span>{$_('assistant.floating_button_modal.toggle')}</span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={launcherHidden
+                  ? $_('assistant.floating_button_modal.toggle_show_aria')
+                  : $_('assistant.floating_button_modal.toggle_hide_aria')}
+                checked={!launcherHidden}
+                onchange={(e) => setLauncherHidden(!e.currentTarget.checked)}
+              />
+            </label>
+            <p class="floating-button-modal-text">{$_('assistant.floating_button_modal.description')}</p>
+            <p class="floating-button-modal-text">
+              {#each floatingButtonNoteParts as part}{#if part.link}<a href={part.link.href()}>{$_(part.link.key)}</a>{:else}{part.text}{/if}{/each}
+            </p>
+            <div class="feedback-modal-actions">
+              <button class="feedback-modal-btn submit" onclick={() => { showFloatingButtonModal = false; }}>
+                {$_('assistant.floating_button_modal.done')}
+              </button>
+            </div>
+          </div>
+        </div>
+      {/if}
       {#if deletingConversation}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="feedback-modal-overlay delete-modal-overlay" onclick={() => { deletingConversation = null; }}>
@@ -3013,42 +3356,21 @@
 <style>
   /* CSS Custom Properties for theming */
   :host {
-    /* Figma design tokens (canonical) */
-    --global-dimension-0: 0px;
-    --global-dimension-100: 8px;
-    --global-dimension-150: 12px;
-    --global-dimension-200: 16px;
-    --global-dimension-250: 20px;
-    --global-dimension-300: 24px;
-    --space-1: 4px;
-    --spacing-spacing-large: 16px;
-    --spacing-spacing-medium: 12px;
-    --semantic-action-primary: #18345D;
-    --semantic-text-link: #18345D;
-    --semantic-text-primary: #121212;
-    --semantic-text-secondary: #575757;
-    --semantic-text-muted: #707070;
-    --core-blue-tbr-100: #F0F7FF;
-    --core-blue-tbr-200: #DDEEFF;
-    --core-base-white: #FFFFFF;
-    --core-neutral-gray-100: #EEEEEE;
-    --core-neutral-gray-300: #CCCCCC;
-    --functional-icon-icon-primary: #666666;
-    --semantic-icon-muted: #6F6F6F;
+    /* Core and semantic tokens come from @sefaria/design-system (injected at the top of the markup).
+       Don't redefine them here; to change one, change it in the design system. */
 
-    /* Component tokens — aliased to Figma tokens where applicable */
-    --lc-primary: var(--semantic-action-primary);
-    --brand-sefaria-blue: #18345D;
+    /* Component tokens: the Library Assistant's own layer. Point them at semantic tokens. */
+    --lc-primary: var(--action-primary);
     --lc-primary-hover: #465D7D;
     --lc-bg: #ffffff;
     --lc-body-bg: #F9FAFB;
     --lc-bg-secondary: #FAFAFA;
     --lc-bg-tertiary: #f1f5f9;
     --lc-text: #1e293b;
-    --lc-text-secondary: var(--semantic-text-secondary);
+    --lc-text-secondary: var(--text-secondary);
     --lc-text-muted: #999999;
     --lc-border: #e2e8f0;
-    --lc-user-bg: var(--brand-sefaria-blue);
+    --lc-user-bg: var(--module-primary);
     --lc-user-text: #ffffff;
     --lc-assistant-bg: #f1f5f9;
     --lc-assistant-text: #1e293b;
@@ -3071,9 +3393,9 @@
     --lc-border-strong: var(--core-neutral-gray-300);
     --lc-bg-hover: var(--core-neutral-gray-100);
     --lc-on-primary: var(--core-base-white);
-    --lc-icon-primary: var(--functional-icon-icon-primary);
-    --lc-icon-muted: var(--semantic-icon-muted);
-    --lc-topics-bg: var(--core-blue-tbr-100);
+    --lc-icon-primary: var(--icon-muted);
+    --lc-icon-muted: var(--icon-muted);
+    --lc-topics-bg: var(--module-accent);
     --lc-tooltip-bg: #3a3a3a;
     --lc-tooltip-text: var(--core-base-white);
     --lc-danger: #C03522;
@@ -3410,7 +3732,7 @@
     height: 48px;
     margin: 0 var(--global-dimension-150) var(--global-dimension-150);
     padding: 0 1px 0 var(--global-dimension-200);
-    gap: var(--space-1);
+    gap: var(--spacing-xsmall);
   }
 
   .mode-fullscreen .history-search input {
@@ -3766,7 +4088,7 @@
 
   .history-search input:focus,
   .history-rename-form input:focus {
-    border-color: var(--brand-sefaria-blue);
+    border-color: var(--border-strong);
   }
 
   .history-search-submit {
@@ -3848,17 +4170,17 @@
   }
 
   .history-row:hover:not(:disabled) {
-    background: var(--core-blue-tbr-100);
+    background: var(--surface-hover-accent);
   }
 
   .history-row.active {
-    background: var(--core-blue-tbr-200);
+    background: var(--surface-selected-accent);
   }
 
   /* Active + hover keeps the active background — only the kebab menu's own
      hover-visibility (handled elsewhere) changes on hover while active. */
   .history-row.active:hover:not(:disabled) {
-    background: var(--core-blue-tbr-200);
+    background: var(--surface-selected-accent);
   }
 
   .history-row:disabled {
@@ -4127,7 +4449,7 @@
     white-space: nowrap;
     margin: 0;
     line-height: 1.1;
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
     font-family: Roboto, Arial, sans-serif;
     font-style: normal;
     font-weight: 600;
@@ -4149,7 +4471,7 @@
   /* Foundations icon-small (12px) */
   .header-sparkle {
     flex-shrink: 0;
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
   }
 
   .header-actions {
@@ -4233,10 +4555,10 @@
        makes overflow-x compute to `auto` too (CSS spec), so any 1px-too-wide
        child shows a horizontal scrollbar. Clip horizontally so it can never. */
     overflow-x: hidden;
-    padding: var(--spacing-spacing-medium, 12px) var(--global-dimension-300, 24px) var(--global-dimension-300, 24px) var(--global-dimension-300, 24px);
+    padding: var(--spacing-medium, 12px) var(--global-dimension-300, 24px) var(--global-dimension-300, 24px) var(--global-dimension-300, 24px);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-spacing-large, 16px);
+    gap: var(--spacing-large, 16px);
     scroll-behavior: smooth;
   }
 
@@ -4314,11 +4636,9 @@
     margin-bottom: 10px;
   }
 
-  .message-content {
-    max-width: 560px;
-  }
-
   .message.user .message-content {
+    /* Answers fill the window's width; the user's own bubble keeps the Figma 560px cap. */
+    max-width: 560px;
     padding: 12px 16px;
     font-size: var(--lc-font-size);
     word-wrap: break-word;
@@ -4437,7 +4757,7 @@
   }
 
   .message-status.sending {
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
   }
 
   .retry-btn {
@@ -4517,10 +4837,42 @@
     line-height: var(--global-dimension-250, 20px);
   }
   .lc-thinking-glyph {
-    color: var(--semantic-text-secondary, #575757);
+    color: var(--text-secondary, #575757);
   }
   .lc-thinking-glyph {
     flex-shrink: 0;
+  }
+  /* Hanukkah: a dreidel in the star's gray spins in place of the ✦. The body squashes
+     to |cos θ| (min .12) at ~5.5 rad/s around its top centre, with a slow tilt wobble. */
+  .lc-dreidel {
+    display: inline-flex;
+    align-items: center;
+  }
+  .lc-dreidel svg {
+    display: block;
+    overflow: visible;
+    fill: currentColor;
+  }
+  .lc-dreidel-tilt {
+    transform-origin: 20px 54px;
+    animation: lc-dreidel-wobble 1.14s ease-in-out infinite alternate;
+  }
+  .lc-dreidel-body {
+    transform-origin: 20px 0;
+    animation: lc-dreidel-spin 0.57s linear infinite;
+  }
+  @keyframes lc-dreidel-spin {
+    0%, 100% { transform: scaleX(1); }
+    10%, 90% { transform: scaleX(0.951); }
+    20%, 80% { transform: scaleX(0.809); }
+    30%, 70% { transform: scaleX(0.588); }
+    40%, 60% { transform: scaleX(0.309); }
+    45%, 55% { transform: scaleX(0.156); }
+    50% { transform: scaleX(0.12); }
+  }
+  @keyframes lc-dreidel-wobble {
+    from { transform: rotate(-7deg); }
+    to { transform: rotate(7deg); }
   }
   .lc-thinking-label-wrap {
     position: relative;
@@ -4541,7 +4893,7 @@
     min-width: 0;
   }
   .lc-thinking-label-base {
-    color: var(--semantic-text-secondary, #575757);
+    color: var(--text-secondary, #575757);
     background-image: linear-gradient(
       100deg,
       currentColor 38%,
@@ -4574,6 +4926,10 @@
     .lc-thinking-label-wrap {
       transition: none;
     }
+    .lc-dreidel-tilt,
+    .lc-dreidel-body {
+      animation: none;
+    }
     .lc-thinking-label-base {
       animation: none;
       background-image: none;
@@ -4588,7 +4944,7 @@
     margin-bottom: 0;
   }
   .lc-thinking-block.is-writing {
-    margin-top: calc(var(--global-dimension-100, 8px) - var(--spacing-spacing-large, 16px));
+    margin-top: calc(var(--global-dimension-100, 8px) - var(--spacing-large, 16px));
   }
   .lc-thinking-block.is-writing:not(.is-paused) .lc-thinking-label-base {
     animation: none;
@@ -4614,7 +4970,7 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: var(--spacing-spacing-large, 16px);
+    gap: var(--spacing-large, 16px);
   }
 
   /* Loading Indicator */
@@ -4654,7 +5010,7 @@
 
   .login-prompt-text {
     margin: 0;
-    color: var(--semantic-text-primary);
+    color: var(--text-primary);
     /* Font family is inherited: the widget's font in English, Heebo in Hebrew. */
     font-size: var(--lc-font-size);
     line-height: var(--global-dimension-250);
@@ -4722,7 +5078,7 @@
   }
 
   .lc-chatbot-input textarea:focus {
-    border-color: var(--brand-sefaria-blue);
+    border-color: var(--border-strong);
   }
 
   .lc-chatbot-input textarea::placeholder {
@@ -4742,7 +5098,7 @@
     justify-content: center;
     width: var(--lc-send-size);
     height: var(--lc-send-size);
-    background: var(--brand-sefaria-blue);
+    background: var(--action-primary);
     color: white;
     border: none;
     border-radius: var(--lc-radius-sm);
@@ -4793,7 +5149,7 @@
   .settings-back {
     border: none;
     background: transparent;
-    color: var(--brand-sefaria-blue);
+    color: var(--action-primary);
     font-weight: 600;
     cursor: pointer;
     padding: 6px 0;
@@ -4877,7 +5233,7 @@
   }
 
   .settings-save {
-    background: var(--brand-sefaria-blue);
+    background: var(--action-primary);
     color: white;
     border-color: transparent;
   }
@@ -4900,6 +5256,149 @@
   .settings-reset:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  /* Personalization toast: a white card resting on the text box. Tokens from @sefaria/design-system;
+     the shadow and corner radius have no semantic token yet. */
+  /* A zero-height anchor between the message list and the text box: the toast hangs above it, over the list. */
+  .p13n-toast-anchor {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  /* Room under the last message, so it can scroll clear of the toast (toast height plus its gap). */
+  .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 50px));
+  }
+
+  .mode-fullscreen .lc-chatbot-messages.has-p13n-toast {
+    padding-bottom: calc(var(--global-dimension-300, 24px) + var(--p13n-toast-h, 62px));
+  }
+
+  .p13n-toast {
+    /* One line: text, action, Dismiss. In a too-narrow panel the text wraps, the buttons stay put. */
+    position: absolute;
+    bottom: var(--spacing-small);
+    /* The scrollbar's side of the list (the end side, in both directions) gives up its width */
+    inset-inline: 0 var(--p13n-scrollbar, 0px);
+    display: flex;
+    align-items: center;
+    column-gap: var(--spacing-xsmall);
+    /* Desktop: 12px from the conversation's edges (the scrollbar's width is left free above) and 12px inside on both
+       sides, so the toast reads roomy rather than the gaps around it (Penina, 2026-11-29). Inside, the space after
+       the ✕ icon is the button's own 8px (32px - 16px icon) / 2 plus 4px of padding, matching the 12px before the
+       text. Manage has no side padding, so "Answers are personalized." stays on one line in the 300px panel even
+       beside a 15px scrollbar. Phones: below. */
+    margin: 0 var(--spacing-medium);
+    padding-block: var(--spacing-xsmall);
+    padding-inline: var(--spacing-medium) var(--spacing-xsmall);
+    background: var(--surface-page);
+    border: var(--border-width-thin, 1px) solid var(--border-default);
+    border-radius: var(--global-dimension-150);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+    color: var(--text-primary);
+    font-size: var(--lc-font-size-sm);
+    line-height: 1.4;
+  }
+
+  .p13n-toast-text {
+    /* Takes the spare width, so Manage and Dismiss sit at the end of the line */
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+  }
+
+  /* Manage: Developer Settings' inline link (devE-inlineLink): underlined, no fill */
+  .p13n-toast-action {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0;
+    color: var(--text-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+  }
+
+  .p13n-toast-action:hover {
+    /* As Developer Settings' inline link: navy-1000 */
+    color: var(--action-primary-pressed);
+  }
+
+  /* Dismiss: Developer Settings' icon button, color only and never a background */
+  .p13n-toast-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: var(--global-dimension-50);
+    background: transparent;
+    color: var(--icon-muted);
+    cursor: pointer;
+  }
+
+  .p13n-toast-close:hover {
+    color: var(--action-primary);
+  }
+
+  .p13n-toast-action:focus-visible,
+  .p13n-toast-close:focus-visible {
+    /* --border-focus (gray-300) is under 3:1 on white, so the primary action color, as the stop button */
+    outline: 2px solid var(--action-primary);
+    outline-offset: 1px;
+  }
+
+  /* Phones: 44px touch targets */
+  .mode-fullscreen .p13n-toast-action {
+    min-height: 44px;
+  }
+
+  .mode-fullscreen .p13n-toast-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Phones: 16px from the screen's edges. The ✕ button is 44px, so its icon sits 14px in with no padding after it;
+     the text starts 14px in to match. */
+  .mode-fullscreen .p13n-toast {
+    margin: 0 var(--spacing-large);
+    padding-inline: calc((44px - 16px) / 2) 0;
+  }
+
+  /* The two answers stack (Personalized, then Plain) and sit side by side only when the panel,
+     not the viewport, has room for two readable columns. */
+  .lab-compare-wrap {
+    container-type: inline-size;
+  }
+
+  .lab-compare {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  @container (min-width: 640px) {
+    .lab-compare {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .lab-compare-col {
+    min-width: 0;
+  }
+
+  .lab-compare-label {
+    font-size: var(--lc-font-size-sm);
+    font-weight: 600;
+    color: var(--lc-text-secondary);
+    padding: 0 0 4px;
   }
 
   /* Clearing animation for message list */
@@ -4979,7 +5478,7 @@
   }
 
   .delete-modal .feedback-modal-btn.skip:hover {
-    background: var(--semantic-surface-hover, #eee);
+    background: var(--surface-hover, #eee);
   }
 
   .delete-modal .feedback-modal-btn {
@@ -5000,6 +5499,82 @@
       opacity: 1;
       transform: translateY(0);
     }
+  }
+
+  .floating-button-modal .feedback-modal-title {
+    font-size: var(--lc-font-size-lg);
+    margin-bottom: var(--global-dimension-200);
+  }
+
+  .floating-button-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--global-dimension-200);
+    min-height: 44px;
+    margin-bottom: var(--global-dimension-200);
+    font-size: var(--lc-font-size);
+    color: var(--lc-text);
+    cursor: pointer;
+  }
+
+  /* A switch: a 44×24 track with a 20px knob */
+  .floating-button-toggle input {
+    appearance: none;
+    flex: 0 0 auto;
+    position: relative;
+    width: 44px;
+    height: 24px;
+    margin: 0;
+    border-radius: 12px;
+    background: var(--core-neutral-gray-300, #ccc);
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .floating-button-toggle input::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    inset-inline-start: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--core-base-white, #fff);
+    transition: transform 0.15s ease;
+  }
+
+  .floating-button-toggle input:checked {
+    background: var(--action-primary);
+  }
+
+  .floating-button-toggle input:checked::after {
+    transform: translateX(20px);
+  }
+
+  .interface-hebrew .floating-button-toggle input:checked::after {
+    transform: translateX(-20px);
+  }
+
+  .floating-button-toggle input:focus-visible {
+    outline: 2px solid var(--action-primary);
+    outline-offset: 2px;
+  }
+
+  .floating-button-modal-text {
+    font-size: var(--lc-font-size);
+    line-height: 1.45;
+    color: var(--lc-text-secondary);
+    margin: 0 0 var(--global-dimension-150);
+  }
+
+  .floating-button-modal-text a {
+    color: var(--text-link);
+    text-decoration: underline;
+  }
+
+  .floating-button-modal .feedback-modal-actions {
+    margin-top: var(--global-dimension-300);
   }
 
   .feedback-modal-title {
@@ -5061,7 +5636,7 @@
   }
 
   .feedback-modal-select:focus {
-    border-color: var(--brand-sefaria-blue);
+    border-color: var(--border-strong);
   }
 
   .feedback-modal-select.is-placeholder {
@@ -5069,7 +5644,7 @@
   }
 
   .feedback-modal-input:focus {
-    border-color: var(--brand-sefaria-blue);
+    border-color: var(--border-strong);
   }
 
   .feedback-modal-input::placeholder {
@@ -5140,7 +5715,7 @@
   .message-content :global(.response-title) {
     font-size: var(--lc-font-size-lg);
     font-weight: 600;
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
     font-style: normal;
     line-height: normal;
   }
@@ -5149,7 +5724,7 @@
   }
 
   .message-content :global(.response-generic) {
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
     font-size: var(--lc-font-size);
     font-style: normal;
     font-weight: 400;
@@ -5157,7 +5732,7 @@
   }
 
   .message-content :global(.response-section) {
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
     font-size: var(--lc-font-size);
     font-style: normal;
     font-weight: 700;
@@ -5171,7 +5746,7 @@
   }
 
   .mode-fullscreen .message-content :global(.response-section) {
-    margin-block: 14px var(--space-1);
+    margin-block: 14px var(--spacing-xsmall);
   }
 
   .mode-fullscreen .message-content :global(.response-title + .response-section) {
@@ -5185,7 +5760,7 @@
   }
 
   .message-content :global(.response-list) {
-    color: var(--brand-sefaria-blue);
+    color: var(--module-primary);
     font-size: var(--lc-font-size);
     font-style: normal;
     font-weight: 400;
@@ -5200,7 +5775,7 @@
     text-decoration-thickness: auto;
     text-underline-offset: auto;
     text-underline-position: from-font;
-    color: var(--brand-sefaria-blue);
+    color: var(--text-link);
     font-size: var(--lc-font-size);
     font-style: normal;
     font-weight: 700;
@@ -5282,7 +5857,7 @@
     text-overflow: ellipsis;
   }
   :global(.trail-ref-link) {
-    color: var(--semantic-text-link);
+    color: var(--text-link);
     font-weight: 600;
     text-decoration: underline;
     text-decoration-color: color-mix(in srgb, currentColor 30%, transparent);
@@ -5296,7 +5871,7 @@
     display: inline-block;
     vertical-align: middle;
     margin-inline-end: 2px;
-    color: var(--semantic-text-link);
+    color: var(--text-link);
     opacity: 0.6;
   }
 
