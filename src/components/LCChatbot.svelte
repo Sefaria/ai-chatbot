@@ -454,12 +454,13 @@
     track('assistant_element_shown', { feature_name: 'personalization_toast_shown' });
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  // Phones and tablets
+  const isTouchFirst = () => isFullscreen || !!window.matchMedia?.('(pointer: coarse)').matches;
   // For a control that disappears when used, so keyboard focus isn't lost. On phones and tablets focusing the
   // text box would open the keyboard over the answer: the panel takes focus instead (also when there is no usable
   // text box)
   function focusTextBox() {
-    const touchFirst = isFullscreen || window.matchMedia?.('(pointer: coarse)').matches;
-    const target = touchFirst || !inputRef || inputRef.disabled ? panelRef : inputRef;
+    const target = isTouchFirst() || !inputRef || inputRef.disabled ? panelRef : inputRef;
     target?.focus({ preventScroll: true });
   }
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -1548,13 +1549,18 @@
     }
   }
 
+  /** Smooth-scroll to the end. By touch, also through a momentum scroll or the chat area resizing. */
+  function glideToEnd() {
+    if (isTouchFirst()) pinChatToBottom(() => messageListRef);
+    else scrollToBottom();
+  }
+
   // The button hides once the list gets there (updateScrollToBottomBtn), not before: hiding it here
   // would flash it back on during the smooth scroll
   function handleScrollToBottomClick() {
     autoScrollEnabled = true;
     followStream = isCurrentSessionSending;
-    if (isFullscreen) pinChatToBottom(() => messageListRef);
-    else scrollToBottom();
+    glideToEnd();
     focusTextBox();
   }
 
@@ -1968,7 +1974,7 @@
         if (!didStream) {
           followStream = false;
           scrollToResponseStart();
-        } else if (followStream) scrollToBottom();
+        } else if (followStream) glideToEnd();
       } else {
         setStorage(STORAGE_KEYS.MESSAGES + ':' + sendingSessionId, completedMessages);
       }
@@ -2269,6 +2275,7 @@
   // Following a streaming answer (followStream) ends on anything the reader does in the chat, so it never
   // pulls against them. If they fall behind, the scroll-to-bottom button is back to resume it.
   function stopFollowing() {
+    if (followStream) autoScrollEnabled = false; // before the text starts: the scrolls to the loading steps
     followStream = false;
   }
 

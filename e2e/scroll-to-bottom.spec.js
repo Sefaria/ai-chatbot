@@ -118,6 +118,20 @@ test('works on a phone without moving focus to the text box', async ({ page, con
   await expect(assistant.textBox).not.toBeFocused();
 });
 
+test('in a narrow window, a key pressed during the glide after a click wins', async ({ page, context }) => {
+  await page.setViewportSize({ width: 590, height: 800 });
+  const assistant = await opened(page, context);
+  await assistant.ask('First question');
+  await assistant.ask('Second question');
+  await assistant.scrollMessagesToTop();
+  await assistant.scrollToBottomButton.click();
+  await page.waitForTimeout(300); // into the glide, before its last correction
+  await assistant.pressKeyInMessages('PageUp');
+
+  await page.waitForTimeout(1500); // past the glide's own last correction
+  await expect(assistant.scrollToBottomButton).toBeVisible();
+});
+
 test.describe('on a tablet', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 768 } });
 
@@ -192,6 +206,34 @@ test.describe('while an answer streams', () => {
       await assistant.scrollMessagesToDistanceFromEnd(150);
       await assistant.clickScrollToBottomMidGlide();
     });
+  });
+
+  test('on a phone, following ends at the very end when the login prompt replaces the text box', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await streamAnswerSlowly(page, { lastFreeAnswer: true });
+    const assistant = await opened(page, context, { loggedIn: false });
+    await assistant.send('Last question');
+    await assistant.scrollToBottomButton.click({ timeout: 10_000 });
+
+    await expect(assistant.loginPrompt).toBeVisible({ timeout: 15_000 });
+    await assistant.waitForLoginPromptSettled();
+    await expect.poll(() => assistant.isScrolledToEnd()).toBe(true);
+  });
+
+  test('scrolling up while it is still thinking also stops the scrolls to its steps', async ({ page, context }) => {
+    await streamAnswerSlowly(page, { statuses: 40 });
+    const assistant = await opened(page, context);
+    await assistant.ask('First question');
+    await assistant.send('Second question');
+    await expect(assistant.userMessages).toHaveCount(2);
+    await assistant.wheelMessages(-600);
+    await assistant.scrollToBottomButton.click();
+    await expect(assistant.scrollToBottomButton).toBeHidden();
+
+    const before = await assistant.messagesScrollTop();
+    await assistant.dragScrollbarUp();
+    await page.waitForTimeout(1000); // more steps arrive meanwhile
+    expect(await assistant.messagesScrollTop()).toBeLessThan(before - 200);
   });
 
   /** Follow a streaming answer, scroll up, and check the chat stays where the reader left it. */
