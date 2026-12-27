@@ -67,9 +67,11 @@ from .agent import (
 from .agent.tracing_guard import suppress_tracing
 from .logging import get_turn_logging_service
 from .origin import resolve_origin
+from .personalization import gate as personalization_gate
+from .personalization import plain_shadow
+from .personalization import runtime as personalization_runtime
 from .pricing import bind_cost_accumulator, init_cost_accumulator, reset_cost_accumulator
 from .prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE, INTERNAL_ERROR_MESSAGE
-from .sentry import capture_exception, capture_message
 from .services import (
     create_or_get_session,
     load_session_summary,
@@ -234,8 +236,9 @@ def _build_response_payload(
     trace_id: str | None = None,
     recovered: bool = False,
     narration_messages: list | None = None,
+    personalization_notice: bool = False,
 ) -> dict:
-    return {
+    payload = {
         "messageId": response_message.message_id,
         "sessionId": session_id,
         "timestamp": response_message.server_timestamp.isoformat(),
@@ -248,6 +251,18 @@ def _build_response_payload(
         "status": response_message.status,
         "narrationMessages": _narration_messages_payload(narration_messages or []),
     }
+    if personalization_notice:
+        payload["personalizationNotice"] = True
+    return payload
+
+
+def _personalization_record(*, notice: bool) -> dict | None:
+    """What the assistant message keeps of the turn's personalization, so history and recover show
+    it again: the notice flag, only when the turn showed it."""
+    record = {}
+    if notice:
+        record["notice"] = True
+    return record or None
 
 
 def _anon_payload_fields(actor) -> dict:
@@ -278,6 +293,75 @@ def _build_appetizer_payload(result) -> dict:
         ],
         "servedAt": timezone.now().isoformat(),
     }
+
+
+def _queue_personalization_job(
+    actor,
+    user_id: str,
+    *,
+    plain: bool,
+    response_message,
+    trace_id: str | None = None,
+) -> None:
+    """After a saved, successful reply on a personalized-eligible turn, queue the `every_message`
+    Profile job when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's testing
+    switch is on (a tester's own choice, lab only). Otherwise the nightly update and Run Now build
+    the Profile. Never raises and never waits."""
+    try:
+        if (
+            plain
+            or actor.is_anonymous
+            or response_message.status != ChatMessage.Status.SUCCESS
+            or not personalization_gate.enabled_for(user_id)
+        ):
+            return
+        if not (
+            settings.PERSONALIZATION_EVERY_MESSAGE
+            or personalization_runtime.update_every_message(user_id)
+        ):
+            return
+        personalization_runtime.queue_job(
+            user_id, personalization_runtime.EVERY_MESSAGE, trace_id=trace_id
+        )
+    except Exception:
+        logger.warning("Could not queue the personalization job", exc_info=True)
+
+
+def _schedule_plain_shadow(
+    actor,
+    *,
+    personalization,
+    is_load_test: bool,
+    response_message,
+    text: str,
+    core_prompt_id: str,
+    msg_context,
+    trace_id: str | None,
+) -> None:
+    """After a personalized answer has reached the user, queue the hidden plain answer to the same
+    question (see `personalization/plain_shadow.py`). Never raises and never waits."""
+    try:
+        if (
+            not trace_id
+            or response_message.status != ChatMessage.Status.SUCCESS
+            or not plain_shadow.eligible(
+                user_id=actor.user_id,
+                is_anonymous=actor.is_anonymous,
+                is_load_test=is_load_test,
+                personalized=bool((personalization.meta or {}).get("personalized")),
+            )
+        ):
+            return
+        plain_shadow.schedule(
+            plain_shadow.ShadowRequest(
+                text=text,
+                core_prompt_id=core_prompt_id,
+                context=msg_context,
+                pair_trace_id=trace_id,
+            )
+        )
+    except Exception:
+        logger.warning("Could not schedule the plain shadow", exc_info=True)
 
 
 def _is_stream_break_test_enabled() -> bool:
@@ -318,6 +402,18 @@ def _authenticate_actor_or_response(request, data):
 
 _bt_config = get_braintrust_config()
 _bt_logger = None
+
+
+def _lab_compare_hidden(persistent_user_id, context) -> bool:
+    """True when the plain arm of a lab compare asked for a hidden session and may have one.
+
+    Honoured only on a lab deployment, for a signed-in user the personalization gate admits, on a
+    request that turns personalization off; anywhere else `labCompare` is ignored."""
+    if context.get("labCompare") is not True or context.get("personalizationMode") != "off":
+        return False
+    return (
+        personalization_gate.enabled_for(persistent_user_id) and personalization_gate.lab_enabled()
+    )
 
 
 def _get_bt_logger():
@@ -478,7 +574,12 @@ def chat_stream_v2(request):
     turn_id = ChatMessage.generate_turn_id()
 
     # Create or get session with ownership validation
-    session, _ = create_or_get_session(data["sessionId"], actor)
+    hidden_defaults = (
+        {"is_deleted": True, "deleted_at": timezone.now()}
+        if _lab_compare_hidden(actor.user_id, context)
+        else {}
+    )
+    session, _ = create_or_get_session(data["sessionId"], actor, **hidden_defaults)
 
     # Load summary for this session (if any)
     summary_text = load_session_summary(session)
@@ -505,6 +606,12 @@ def chat_stream_v2(request):
         user_message.save(update_fields=["appetizer_data"])
     _mark_turn_started(user_message.id)
 
+    personalization = personalization_runtime.context_for_request(
+        actor.user_id,
+        plain=context.get("personalizationMode") == "off",
+        message_id=data["messageId"],
+    )
+
     msg_context = MessageContext(
         summary_text=summary_text,
         page_url=page_url or None,
@@ -517,6 +624,9 @@ def chat_stream_v2(request):
         sefaria_user_id=actor.sefaria_user_id,
         encrypted_user_token=actor.encrypted_token,
         turn_number=_compute_turn_count(data["sessionId"]) + 1,
+        profile_text=personalization.profile_text,
+        instructions_text=personalization.instructions_text,
+        personalization_meta=personalization.meta or None,
     )
 
     def generate_sse():
@@ -622,12 +732,6 @@ def chat_stream_v2(request):
                 )
             except Exception as e:
                 logger.exception("Agent error in streaming endpoint")
-                capture_exception(
-                    e,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                )
                 result_holder["error"] = str(e)
             finally:
                 if not is_load_test:
@@ -849,6 +953,7 @@ def chat_stream_v2(request):
                     agent_response=agent_response,
                     latency_ms=latency_ms,
                     model_name=agent_response.model or "unknown",
+                    personalization=_personalization_record(notice=personalization.notice),
                 )
                 response_message = logging_result.response_message
                 if free_answer and response_message.status == ChatMessage.Status.SUCCESS:
@@ -885,16 +990,8 @@ def chat_stream_v2(request):
                     response_message.total_cost_usd = Decimal(str(agent_response.total_cost_usd))
                     response_message.save(update_fields=["total_cost_usd"])
                     logging_result.stats["totalCostUsd"] = agent_response.total_cost_usd
-            except Exception as exc:
+            except Exception:
                 logger.exception("Summary update failed after agent success")
-                capture_exception(
-                    exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="summary_after_success",
-                    response_message_id=response_message.message_id,
-                )
 
             try:
                 logging_service.update_session_success(
@@ -904,16 +1001,16 @@ def chat_stream_v2(request):
                     summary_text=summary_text,
                 )
                 session.refresh_from_db()
-            except Exception as exc:
+            except Exception:
                 logger.exception("Session update failed after assistant persist")
-                capture_exception(
-                    exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="session_update_after_success",
-                    response_message_id=response_message.message_id,
-                )
+
+            _queue_personalization_job(
+                actor,
+                actor.user_id,
+                plain=context.get("personalizationMode") == "off",
+                response_message=response_message,
+                trace_id=agent_response.trace_id,
+            )
 
             final_data = _build_response_payload(
                 response_message=response_message,
@@ -922,6 +1019,7 @@ def chat_stream_v2(request):
                 trace_id=agent_response.trace_id,
                 stats=logging_result.stats,
                 narration_messages=logging_result.narration_messages,
+                personalization_notice=personalization.notice,
             )
             final_data.update(_anon_payload_fields(actor))
 
@@ -938,14 +1036,6 @@ def chat_stream_v2(request):
                         "response_message_id": response_message.message_id,
                     },
                 )
-                capture_exception(
-                    test_exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="forced_break_before_final_sse",
-                    response_message_id=response_message.message_id,
-                )
                 raise test_exc
 
             yield f"event: message\ndata: {json.dumps(final_data)}\n\n"
@@ -957,6 +1047,17 @@ def chat_stream_v2(request):
                     "turn_id": turn_id,
                     "response_message_id": response_message.message_id,
                 },
+            )
+            # The answer has been handed to the client: only now queue the hidden plain answer.
+            _schedule_plain_shadow(
+                actor,
+                personalization=personalization,
+                is_load_test=is_load_test,
+                response_message=response_message,
+                text=data["text"],
+                core_prompt_id=core_prompt_slug,
+                msg_context=msg_context,
+                trace_id=agent_response.trace_id,
             )
         except TurnCancelled:
             relay_cancel_if_flagged()
@@ -1102,6 +1203,14 @@ def chat_recover_v2(request):
         if user_message.turn_id
         else []
     )
+    # The notice the answer was shown with comes back on the lab only, like history.
+    stored_notice = False
+    if personalization_gate.lab_enabled():
+        stored_notice = response_message.personalization_shown()
+        # An answer saved before the message kept it: the settings row still knows the notice turn.
+        stored_notice = stored_notice or personalization_runtime.notice_for_message(
+            user_message.user_id, user_message.message_id
+        )
     payload = _build_response_payload(
         response_message=response_message,
         session_id=user_message.session_id,
@@ -1109,6 +1218,7 @@ def chat_recover_v2(request):
         stats=stats,
         recovered=True,
         narration_messages=narration_messages,
+        personalization_notice=stored_notice,
     )
     payload.update(_anon_payload_fields(actor))
     recovery_status = (
@@ -1205,7 +1315,9 @@ def anon_claim_v2(request):
 
     anon_user_id = anonymous_user_id(data["anonId"])
     with transaction.atomic():
-        claimed = ChatSession.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
+        claimed = ChatSession.objects.filter(user_id=anon_user_id, is_deleted=False).update(
+            user_id=actor.user_id
+        )
         ChatMessage.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
 
     return Response({"claimedSessions": claimed})
@@ -1213,7 +1325,7 @@ def anon_claim_v2(request):
 
 @api_view(["POST"])
 def chat_client_event_v2(request):
-    """Ingest browser-side stream telemetry into server logs and Sentry."""
+    """Ingest browser-side stream telemetry into server logs."""
     serializer = ClientStreamEventSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -1241,12 +1353,6 @@ def chat_client_event_v2(request):
         "locale": context.get("locale", ""),
     }
     logger.warning("Client stream telemetry", extra=log_payload)
-    capture_message(
-        f"client_stream:{data['event']}",
-        level="warning",
-        endpoint="chat_stream_v2_client",
-        **log_payload,
-    )
     return Response({"success": True})
 
 
@@ -1263,7 +1369,13 @@ def prompt_defaults(request):
 
 @api_view(["POST"])
 def chat_feedback_v2(request):
-    """Capture user feedback for the latest chat trace in Braintrust."""
+    """Capture user feedback for the latest chat trace in Braintrust.
+
+    POST /api/v2/chat/feedback
+
+    Feedback is accepted only for a session owned by the authenticated actor, and
+    the logged user is the authenticated actor rather than the request payload.
+    """
     serializer = FeedbackRequestSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -1272,6 +1384,25 @@ def chat_feedback_v2(request):
         )
 
     data = serializer.validated_data
+    actor = _authenticate_actor_or_response(request, data)
+    if isinstance(actor, Response):
+        return actor
+
+    session_owned = ChatSession.objects.filter(
+        session_id=data["sessionId"],
+        user_id__in=actor.user_id_candidates,
+    ).exists()
+    if not session_owned:
+        return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+
+    # The feedback must refer to a message that exists in that owned session.
+    message_in_session = ChatMessage.objects.filter(
+        message_id=data["messageId"],
+        session_id=data["sessionId"],
+    ).exists()
+    if not message_in_session:
+        return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+
     bt_logger = _get_bt_logger()
 
     feedback_reason = (data.get("feedbackReason") or "").strip()
@@ -1289,7 +1420,7 @@ def chat_feedback_v2(request):
                 "feedback_reason": feedback_reason,
                 "feedback_comment": comment,
                 "session_id": data["sessionId"],
-                "user_id": data.get("userId") or anonymous_user_id(data["anonId"]),
+                "user_id": actor.user_id,
                 "message_id": data["messageId"],
             }
             try:

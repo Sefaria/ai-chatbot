@@ -26,3 +26,12 @@ def _mock_guardrail_allow_all():
 
     with patch("chat.V2.agent.guardrail_gate.get_guardrail_service", return_value=mock_service):
         yield mock_service
+
+
+@pytest.fixture(autouse=True)
+def _no_plain_shadow_by_default(settings):
+    """Turn the hidden plain comparison answer off unless a test turns it on: a personalized turn
+    in any test would otherwise start a real agent run in the background."""
+    import dataclasses
+
+    settings.PERSONALIZATION = dataclasses.replace(settings.PERSONALIZATION, plain_shadow_rate=0.0)

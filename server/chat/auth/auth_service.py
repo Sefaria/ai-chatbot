@@ -17,6 +17,17 @@ from .anonymous import anonymous_user_id
 
 logger = logging.getLogger("chat")
 
+# Placeholder value used only for local development; never accepted when DEBUG is off.
+DEFAULT_TOKEN_SECRET = "secret"
+
+
+def usable_token_secret() -> str | None:
+    """Return the user-token secret, or None when it is unset or the dev default outside DEBUG."""
+    secret = settings.CHATBOT_USER_TOKEN_SECRET
+    if not secret or (secret == DEFAULT_TOKEN_SECRET and not settings.DEBUG):
+        return None
+    return secret
+
 
 class AuthenticationError(Exception):
     """Base exception for authentication failures."""
@@ -47,7 +58,9 @@ class UserTokenExpired(AuthenticationError):
         super().__init__("User token expired", "user_token_expired")
 
 
-def authenticate_request(request, body_data: dict | None = None) -> Actor:
+def authenticate_request(
+    request, body_data: dict | None = None, *, body_only: bool = False
+) -> Actor:
     """
     Authenticate a request and return an Actor.
 
@@ -59,6 +72,8 @@ def authenticate_request(request, body_data: dict | None = None) -> Actor:
     Args:
         request: Django request object
         body_data: Optional dict containing userId or anonId
+        body_only: Read the token only from body_data["userId"], never from the X-Api-Key
+            header (the personalization settings endpoint)
 
     Returns:
         Actor with user_id set
@@ -69,7 +84,7 @@ def authenticate_request(request, body_data: dict | None = None) -> Actor:
         UserTokenExpired: User token is expired
     """
     # Check X-Api-Key header first (for Anthropic-compatible endpoints)
-    api_key_header = request.headers.get("X-Api-Key")
+    api_key_header = None if body_only else request.headers.get("X-Api-Key")
     if api_key_header:
         return _authenticate_user_token(api_key_header)
 
@@ -91,9 +106,9 @@ def authenticate_request(request, body_data: dict | None = None) -> Actor:
 
 def _authenticate_user_token(encrypted_token: str) -> Actor:
     """Decrypt a user token and return an Actor with user_id."""
-    secret = settings.CHATBOT_USER_TOKEN_SECRET
+    secret = usable_token_secret()
     if not secret:
-        logger.error("CHATBOT_USER_TOKEN_SECRET is not configured")
+        logger.error("CHATBOT_USER_TOKEN_SECRET is not configured or is the development default")
         raise InvalidUserToken("server configuration error")
 
     try:

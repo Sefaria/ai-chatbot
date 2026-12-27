@@ -38,6 +38,14 @@ class ToolResult:
     is_error: bool = False
 
 
+# Tools that change the user's Sefaria account. A read-only run (the hidden plain comparison
+# answer) must never repeat the visible answer's side effects, so these refuse there.
+WRITE_TOOLS = frozenset({"create_source_sheet", "update_source_sheet", "update_topic_prompt"})
+READ_ONLY_REFUSAL = (
+    "This tool is not available in this session: it would change the user's account."
+)
+
+
 class SefariaToolExecutor:
     """Routes tool calls to SefariaClient methods and normalizes results.
 
@@ -46,14 +54,18 @@ class SefariaToolExecutor:
 
     def __init__(self, client: SefariaClient | None = None):
         self.client = client or SefariaClient()
+        self._read_only = False
         self.catalog_service = CatalogService(self.client)
 
     def set_message_context(self, context: MessageContext) -> None:
         """Propagate per-request auth context to the Sefaria client."""
         self.client.set_user_session(context.sefaria_user_id, context.encrypted_user_token)
+        self._read_only = context.read_only
 
     async def execute(self, tool_name: str, tool_input: dict[str, Any]) -> ToolResult:
         """Execute a tool by name. Errors are caught and returned as ToolResult(is_error=True)."""
+        if self._read_only and tool_name in WRITE_TOOLS:
+            return self._wrap_error(READ_ONLY_REFUSAL)
         try:
             result = await self._dispatch(tool_name, tool_input)
             return self._wrap(result)
