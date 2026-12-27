@@ -175,7 +175,7 @@ class TestChatAnthropicEndpoint:
     @pytest.fixture
     def user_token(self, secret):
         """Create a valid user token for authentication."""
-        return create_test_token("test-user", secret)
+        return create_test_token("test-user", secret, payload_override={"user_id": 12345})
 
     @pytest.fixture
     def mock_agent_response(self):
@@ -337,11 +337,11 @@ class TestChatAnthropicEndpoint:
             format="json",
             HTTP_X_API_KEY=user_token,
         )
-        with patch("chat.V2.anthropic_views.capture_exception") as mock_capture:
+        with patch("chat.V2.anthropic_views.logger") as mock_logger:
             response = chat_anthropic_v2(request)
 
         assert response.status_code == 500
-        mock_capture.assert_called_once()
+        mock_logger.exception.assert_called_once()
         assert response.data["error"]["type"] == "api_error"
         assert response.data["error"]["message"] == "An internal error occurred."
         # Error response should also have metadata
@@ -460,7 +460,7 @@ class TestChatAnthropicHTTPIntegration:
     @pytest.fixture
     def user_token(self, secret):
         """Create a valid user token for authentication."""
-        return create_test_token("test-user", secret)
+        return create_test_token("test-user", secret, payload_override={"user_id": 12345})
 
     @pytest.fixture
     def mock_agent_response(self):
@@ -749,4 +749,20 @@ class TestChatAnthropicHTTPIntegration:
         assert response.status_code == 200
         ctx = mock_agent_service.send_message.call_args.kwargs["context"]
         assert ctx.user_id == "test-user"
+        assert ctx.sefaria_user_id == "12345"
         assert ctx.encrypted_user_token == user_token
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("debug,expected", [(False, 401), (True, 400)])
+def test_shared_authenticator_default_token_secret_only_allowed_in_debug(debug, expected):
+    default = "secret"
+    token = create_test_token("synthetic-user-1", default)
+    with override_settings(CHATBOT_USER_TOKEN_SECRET=default, DEBUG=debug):
+        response = APIClient().post(
+            "/api/v2/chat/anthropic",
+            {"messages": [{"role": "assistant", "content": "Hello"}]},
+            format="json",
+            HTTP_X_API_KEY=token,
+        )
+    assert response.status_code == expected

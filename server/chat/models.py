@@ -19,6 +19,11 @@ class ChatSession(models.Model):
     message_count = models.IntegerField(default=0)
     turn_count = models.IntegerField(default=0)
 
+    title = models.CharField(max_length=64, blank=True, default="")
+    title_updated_at = models.DateTimeField(null=True, blank=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
     # Legacy flow state (unused in v2 agent flow)
     current_flow = models.CharField(
         max_length=20,
@@ -220,6 +225,15 @@ class ChatMessage(models.Model):
         RUNNING = "running", "Running"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
+        CANCELLING = "cancelling", "Cancelling"
+        CANCELLED = "cancelled", "Cancelled"
+
+    class MessageKind(models.TextChoices):
+        # Pre-tool-use narration the model wrote before its real answer (e.g.
+        # "Let me check the calendar..."). Several of these can precede the
+        # final_response row in the same turn.
+        NARRATION = "narration", "Narration"
+        FINAL_RESPONSE = "final_response", "Final response"
 
     # Identifiers
     message_id = models.CharField(max_length=100, unique=True, db_index=True)
@@ -246,7 +260,14 @@ class ChatMessage(models.Model):
     )
 
     # Metadata
+    # Blank for user messages; for assistant messages, distinguishes a
+    # narration row from the turn's one final_response row.
+    message_kind = models.CharField(
+        max_length=20, choices=MessageKind.choices, blank=True, default=""
+    )
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.SUCCESS)
+    # A logged-out visitor's answer that doesn't use up a free answer (see anon_access.py)
+    free_answer = models.BooleanField(default=False)
     latency_ms = models.IntegerField(null=True, blank=True)
     processing_state = models.CharField(
         max_length=20, choices=ProcessingState.choices, blank=True, default=""
@@ -269,28 +290,19 @@ class ChatMessage(models.Model):
     llm_calls = models.IntegerField(null=True, blank=True)
     tool_calls_count = models.IntegerField(null=True, blank=True)
     tool_calls_data = models.JSONField(null=True, blank=True)  # List of tool calls
+    appetizer_data = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Prompt-level topic appetizer metadata displayed in chat history",
+    )
+    # Personalization shown with this assistant message, so history and recover show it again:
+    # {"notice": true} when the turn showed the notice. Null otherwise.
+    personalization = models.JSONField(null=True, blank=True)
     input_tokens = models.IntegerField(null=True, blank=True)
     output_tokens = models.IntegerField(null=True, blank=True)
     cache_creation_tokens = models.IntegerField(null=True, blank=True)
     cache_read_tokens = models.IntegerField(null=True, blank=True)
     total_cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
-
-    # Processing lifecycle metadata
-    processing_state = models.CharField(
-        max_length=20,
-        choices=[
-            ("started", "Started"),
-            ("running", "Running"),
-            ("completed", "Completed"),
-            ("failed", "Failed"),
-        ],
-        blank=True,
-        default="",
-    )
-    processing_started_at = models.DateTimeField(null=True, blank=True)
-    processing_heartbeat_at = models.DateTimeField(null=True, blank=True)
-    processing_finished_at = models.DateTimeField(null=True, blank=True)
-    processing_error = models.TextField(blank=True, default="")
 
     class Meta:
         ordering = ["server_timestamp"]
@@ -303,6 +315,11 @@ class ChatMessage(models.Model):
     def __str__(self):
         return f"{self.role}: {self.content[:50]}..."
 
+    def personalization_shown(self) -> bool:
+        """Whether the notice was shown with this message."""
+        record = self.personalization if isinstance(self.personalization, dict) else {}
+        return record.get("notice") is True
+
     @classmethod
     def generate_message_id(cls):
         """Generate a unique message ID."""
@@ -312,3 +329,115 @@ class ChatMessage(models.Model):
     def generate_turn_id(cls):
         """Generate a unique turn ID."""
         return f"turn_{uuid.uuid4().hex[:16]}"
+
+
+class PersonalizationSettings(models.Model):
+    """One row per signed-in user: Instructions, the Profile switches and the writer's watermark."""
+
+    user_id = models.CharField(max_length=100, unique=True)
+    # Written by the user; the 300-character cap is a column limit as well as an API check.
+    instructions_text = models.CharField(max_length=300, blank=True, default="")
+    instructions_enabled = models.BooleanField(default=True)
+    instructions_updated_at = models.DateTimeField(null=True, blank=True)
+    profile_enabled = models.BooleanField(default=True)
+    profile_updated_at = models.DateTimeField(null=True, blank=True)
+    # "la" (the writer) or "you_la" (the user asked LA to edit); None before the first write.
+    profile_updated_by = models.CharField(max_length=10, null=True, blank=True)
+    # Bumped by every applied write, so a write computed from an older Profile is refused.
+    profile_revision = models.PositiveIntegerField(default=0)
+    # Time of the newest prompt already processed (the watermark) and of the last Clear.
+    processed_through = models.DateTimeField(null=True, blank=True)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    # When the nightly profile update last ran for this user.
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    notice_pending = models.BooleanField(default=False)
+    # The user message whose turn showed the notice, so a recovered reply can repeat it.
+    notice_message_id = models.CharField(max_length=100, blank=True, default="")
+    # Lab-only testing switches.
+    show_plain_response = models.BooleanField(default=False)
+    update_every_message = models.BooleanField(default=False)
+
+
+class ProfileSection(models.Model):
+    """One section of a user's Profile: a core slot or a dynamic section LA opened."""
+
+    class Kind(models.TextChoices):
+        CORE = "core", "Core"
+        DYNAMIC = "dynamic", "Dynamic"
+
+    class Origin(models.TextChoices):
+        STATED = "stated", "Stated"
+        INFERRED = "inferred", "Inferred"
+        # Set by the learner in Settings or through "alter"; the nightly update keeps it.
+        USER = "user", "User"
+
+    user_id = models.CharField(max_length=100, db_index=True)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    # The core slot key; null for a dynamic section.
+    key = models.CharField(max_length=40, null=True, blank=True)
+    heading = models.CharField(max_length=100)
+    body = models.TextField()
+    origin = models.CharField(max_length=10, choices=Origin.choices, default=Origin.INFERRED)
+    last_supported_at = models.DateTimeField()
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user_id", "heading"], name="uniq_profile_section_heading"
+            )
+        ]
+
+
+class ProfileWriterRun(models.Model):
+    """One run of the Profile job, kept for review and for a later judge."""
+
+    user_id = models.CharField(max_length=100, db_index=True)
+    trigger = models.CharField(max_length=20)
+    window = models.CharField(max_length=10, default="session")
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    watermark_from = models.DateTimeField(null=True, blank=True)
+    watermark_to = models.DateTimeField(null=True, blank=True)
+    prompt_ids = models.JSONField(default=list)
+    # The text fields below are blanked when the user clears their Profile.
+    extraction = models.TextField(blank=True, default="")
+    profile_before = models.TextField(blank=True, default="")
+    profile_after = models.TextField(blank=True, default="")
+    chapter_hashes = models.JSONField(default=dict)
+    model = models.CharField(max_length=100, blank=True, default="")
+    input_tokens = models.IntegerField(null=True, blank=True)
+    output_tokens = models.IntegerField(null=True, blank=True)
+    cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
+    # applied | no_change | rejected | failed | over_limit
+    status = models.CharField(max_length=12)
+    failed_check = models.CharField(max_length=40, blank=True, default="")
+    reason = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        indexes = [models.Index(fields=["user_id", "started_at"])]
+
+
+class LabQuota(models.Model):
+    """A lab cost counter: calls of one kind by one learner (or "__all__") in one time window."""
+
+    scope = models.CharField(max_length=16)  # "job" or "seed"
+    key = models.CharField(max_length=100)
+    window_start = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scope", "key", "window_start"], name="lab_quota_scope_key_window"
+            )
+        ]
+
+
+class LabJobLock(models.Model):
+    """Single-flight marker for one learner's job run; a stale start (over 300 s) is ignored."""
+
+    user_id = models.CharField(max_length=100, unique=True)
+    running = models.BooleanField(default=False)
+    started_at = models.DateTimeField(null=True)

@@ -189,11 +189,30 @@
 
   <!-- The chatbot custom element -->
   <lc-chatbot
-    user-id="VrEKrbLVo8iV0AgQDGNStkXu0fWsD08bM7iYQ2AwZKRkiTrPuoBxYTPWumaIdMLw_YpJKfZl1ZXvNTtVm-CLUfz5Drtk9si4t-3k2hVKutEt36uzWtsk-frg-Eb-WmxCyi2mVVOTqQ2jMWQ"
     api-base-url="/api"
     default-open="false"
     placement="right"
   ></lc-chatbot>
+
+  <!-- Logged out by default (no user-id), as a logged-out visitor sees it.
+       ?user-id=<encrypted user token> shows it logged in as that user, and
+       ?anon-free-answers=<n> passes the host's free-answer limit, and
+       ?start-closed (or =true) starts it closed whatever its saved state, and
+       ?hide-launcher=true|false the logged-in user's saved "Hide Ask button" choice, and
+       ?design-system-preview=<branch or commit> previews that Sefaria/design-system version.
+       Runs before the widget module below, which loads deferred. -->
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    for (const attribute of ['user-id', 'anon-free-answers', 'hide-launcher', 'design-system-preview']) {
+      if (params.get(attribute)) {
+        document.querySelector('lc-chatbot').setAttribute(attribute, params.get(attribute));
+      }
+    }
+    // ?start-closed (bare) sets the bare attribute; ?start-closed=false sets "false".
+    if (params.has('start-closed')) {
+      document.querySelector('lc-chatbot').setAttribute('start-closed', params.get('start-closed'));
+    }
+  </script>
 
   <!-- Load the chatbot bundle -->
   <script type="module" src="/src/main.js"></script>
@@ -204,6 +223,7 @@
     document.addEventListener('chatbot:closed', () => console.log('Chatbot closed'));
     document.addEventListener('chatbot:message_sent', (e) => console.log('Message sent:', e.detail));
     document.addEventListener('chatbot:error', (e) => console.error('Chatbot error:', e.detail));
+    document.addEventListener('chatbot:launcher_visibility', (e) => console.log('Ask button hidden:', e.detail.hidden));
   </script>
 </body>
 </html>

@@ -11,20 +11,43 @@ from django.conf import settings
 
 from ..prompts.prompt_fragments import (
     ERROR_FALLBACK_MESSAGE,
-    NO_THINKING_NARRATION_INSTRUCTION,
     SECTION_SEPARATOR,
 )
-from .contracts import AgentProgressUpdate, AgentResponse, ConversationMessage, MessageContext
+from .contracts import (
+    AgentProgressUpdate,
+    AgentResponse,
+    CancelCheck,
+    ConversationMessage,
+    MessageContext,
+    TurnCancelled,
+)
 from .guardrail_gate import DefaultGuardrailGate
 from .metrics_mapper import build_agent_response, build_braintrust_metrics, map_usage
 from .progress import ProgressEmitter
 from .prompt_pipeline import build_turn_prompt
+from .response_link_validator import ResponseLinkValidator, format_link_validation_issues
 from .router import Router
 from .sdk_options_builder import SDKOptionsBuilder
 from .sdk_runner import ClaudeSDKRunner
 from .tool_runtime import ToolRuntime
 from .tool_schemas import get_tools_for_labs
 from .trace_logger import BraintrustTraceLogger
+
+MAX_RESPONSE_LINK_REPAIR_ATTEMPTS = 1
+LINK_REPAIR_INSTRUCTION = """The draft response below contains links that failed deterministic validation.
+
+Problematic links:
+{issues}
+
+Rewrite the response for the user. Preserve the useful substance, but remove or replace the problematic links. Final response rules:
+- Do not include non-Sefaria links.
+- Sefaria topic, sheet, search, and other app-page links are allowed.
+- Sefaria text/source links must be valid text refs. Use validate_refs if you need to check a ref before linking it.
+- Return only the corrected final response HTML, with no explanation of this validation step.
+
+Draft response:
+{draft_response}
+"""
 
 
 class TurnOrchestrator:
@@ -64,6 +87,7 @@ class TurnOrchestrator:
         core_prompt_id: str | None,
         on_progress: Callable[[AgentProgressUpdate], None] | None,
         context: MessageContext,
+        should_cancel: CancelCheck | None = None,
     ) -> AgentResponse:
         start_time = time.time()
         # The tracing guard (tracing_guard.py) ensures start_span returns
@@ -71,6 +95,14 @@ class TurnOrchestrator:
         # unconditionally here.
         bt_span = current_span()
         emitter = ProgressEmitter(on_progress)
+
+        def raise_if_cancelled() -> None:
+            """Checkpoint between phases, so a cancel is honoured even while
+            the turn is between LLM calls rather than inside the SDK loop."""
+            if should_cancel and should_cancel():
+                raise TurnCancelled()
+
+        raise_if_cancelled()
 
         last_user_message = next(
             (message.content for message in reversed(messages) if message.role == "user"),
@@ -91,13 +123,19 @@ class TurnOrchestrator:
             start_time=start_time,
         )
         if guardrail_response:
+            # The guardrail may have been in flight when the user stopped, and
+            # this early return would otherwise skip every later checkpoint.
+            raise_if_cancelled()
             return guardrail_response
 
+        raise_if_cancelled()
         router_prompt_id, route, messages = await self.router.run_router(
             bt_span, last_user_message, messages
         )
         if router_prompt_id:
             core_prompt_id = router_prompt_id
+
+        raise_if_cancelled()
 
         # Fetch the response-format prompt and pass it as a template variable.
         # Braintrust prompts that include {{response_format}} will get it substituted.
@@ -133,8 +171,6 @@ class TurnOrchestrator:
         )
 
         system_prompt = prompt_result.full_prompt
-        if self.options_builder.thinking_disabled:
-            system_prompt += SECTION_SEPARATOR + NO_THINKING_NARRATION_INSTRUCTION
 
         options, system_prompt_in_options = self.options_builder.build(
             system_prompt=system_prompt,
@@ -162,28 +198,87 @@ class TurnOrchestrator:
         synthesis_status_emitted = False
 
         def emit_synthesis_status_once():
+            # Fires once, right before the first text delta of the model's
+            # final answer -- used only for the time-to-first-final-token
+            # metric below. Narration (any text before that point) streams
+            # to the client too; see emit_content_delta.
             nonlocal synthesis_status_emitted
             if synthesis_status_emitted:
                 return
             synthesis_status_emitted = True
             emitter.emit(AgentProgressUpdate(type="status", text="Synthesizing response..."))
 
+        def emit_content_delta(delta: str):
+            # Stream every delta, narration included.
+            emitter.emit(AgentProgressUpdate(type="content_delta", text=delta))
+
         try:
             sdk_start_time = time.time()
             sdk_result = await self.sdk_runner.run(
                 options=options,
                 prompt_text=prompt_text,
+                on_text_delta=emit_content_delta,
                 on_first_final_text_delta=emit_synthesis_status_once,
+                should_cancel=should_cancel,
             )
+        except TurnCancelled:
+            # A user stopping the turn is not a failure; don't log it as one.
+            raise
         except Exception as exc:
             latency_ms = int((time.time() - start_time) * 1000)
             self.trace_logger.log_error(bt_span=bt_span, exc=exc, latency_ms=latency_ms)
             raise
 
         emit_synthesis_status_once()
+        # The streamed answer text is complete; link validation and saving
+        # still follow, but the client can stop showing "Writing…" now.
+        emitter.emit(AgentProgressUpdate(type="content_done"))
+        raise_if_cancelled()
+
+        validator = ResponseLinkValidator(self.tool_runtime.tool_executor.client)
+        output = sdk_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
+        validation_result = await validator.validate_response(output)
+        repair_attempts = 0
+
+        while (
+            not validation_result.is_valid and repair_attempts < MAX_RESPONSE_LINK_REPAIR_ATTEMPTS
+        ):
+            # Link validation resolves every ref in the answer over the network,
+            # one at a time, so this is a multi-second gap late in the turn —
+            # exactly when a waiting user gives up and hits stop. Without this
+            # the repair prompt is still assembled and handed to the runner.
+            raise_if_cancelled()
+
+            repair_attempts += 1
+            emitter.emit(AgentProgressUpdate(type="status", text="Repairing response links..."))
+            repair_prompt = (
+                prompt_text
+                + SECTION_SEPARATOR
+                + LINK_REPAIR_INSTRUCTION.format(
+                    issues=format_link_validation_issues(validation_result.issues),
+                    draft_response=output,
+                )
+            )
+            repair_result = await self.sdk_runner.run(
+                options=options,
+                prompt_text=repair_prompt,
+                on_first_final_text_delta=emit_synthesis_status_once,
+                should_cancel=should_cancel,
+            )
+            output = repair_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
+            validation_result = await validator.validate_response(output)
+            sdk_result.llm_call_count += repair_result.llm_call_count
+            if repair_result.total_cost_usd is not None:
+                sdk_result.total_cost_usd = (sdk_result.total_cost_usd or 0.0) + (
+                    repair_result.total_cost_usd or 0.0
+                )
+            if repair_result.trace_id:
+                sdk_result.trace_id = repair_result.trace_id
+
+        if not validation_result.is_valid:
+            output = ERROR_FALLBACK_MESSAGE
 
         latency_ms = int((time.time() - start_time) * 1000)
-        output = sdk_result.final_text.strip() or ERROR_FALLBACK_MESSAGE
         trace_id = sdk_result.trace_id or bt_span.id
         usage = map_usage(sdk_result.usage)
         time_to_first_final_response_token = None
@@ -215,4 +310,5 @@ class TurnOrchestrator:
             llm_call_count=sdk_result.llm_call_count,
             usage=usage,
             total_cost_usd=sdk_result.total_cost_usd,
+            narration_segments=sdk_result.narration_segments,
         )

@@ -134,6 +134,28 @@ def get_cost_accumulator() -> CostAccumulator | None:
     return _cost_accumulator_var.get()
 
 
+_UNSUPPORTED_SAMPLING_KEYS = ("temperature", "top_p", "top_k")
+
+
+def _normalize_messages_create_kwargs(kwargs: dict) -> dict:
+    """Drop sampling kwargs the current Anthropic API no longer accepts.
+
+    These were previously routed into `extra_body` as a passthrough for
+    SDK versions that removed them as typed params on messages.create(),
+    on the assumption the API would still accept them as raw fields. That
+    assumption no longer holds -- the API now rejects them outright, in
+    extra_body or not, with "<key>: Extra inputs are not permitted" (seen
+    breaking the guardrail/summarization/appetizer/router calls in
+    production). Until the API exposes a supported way to control
+    sampling for the affected models, call sites that want deterministic
+    output have no client-side lever here; just drop the keys instead of
+    sending a request that will 400.
+    """
+    for key in _UNSUPPORTED_SAMPLING_KEYS:
+        kwargs.pop(key, None)
+    return kwargs
+
+
 def tracked_messages_create(client, **kwargs):
     """Anthropic `messages.create` wrapper that records cost via the accumulator.
 
@@ -141,6 +163,7 @@ def tracked_messages_create(client, **kwargs):
     whose cost should roll up into the per-turn total. No-op (just forwards)
     when no accumulator is bound.
     """
+    kwargs = _normalize_messages_create_kwargs(kwargs)
     response = client.messages.create(**kwargs)
     accumulator = get_cost_accumulator()
     if accumulator and (model := kwargs.get("model")):

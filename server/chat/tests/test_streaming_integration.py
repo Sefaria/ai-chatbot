@@ -4,9 +4,12 @@ These tests ensure backwards compatibility when refactoring the authentication
 and session management code.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,16 +20,45 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from chat.models import ChatMessage, ChatSession
-from chat.V2.agent import AgentResponse
+from chat.V2.agent import AgentProgressUpdate, AgentResponse, TurnCancelled
 from chat.V2.views import _compute_turn_count
 
 
-def create_test_token(user_id: str, secret: str, expires_at=None) -> str:
+@pytest.fixture(autouse=True)
+def mock_auxiliary_services():
+    """Endpoint tests exercise persistence and transport without external LLM calls."""
+    executors = []
+
+    def executor_factory():
+        executor = ThreadPoolExecutor(max_workers=1)
+        executors.append(executor)
+        return executor
+
+    with (
+        patch("chat.V2.views._create_traced_executor", side_effect=executor_factory),
+        patch("chat.V2.views._flush_braintrust"),
+        patch("chat.V2.views.get_summary_service") as summary,
+        patch("chat.V2.appetizer.appetizer_service.get_appetizer_service") as appetizer,
+    ):
+        summary.return_value.update_summary.return_value.to_prompt_text.return_value = (
+            "test summary"
+        )
+        appetizer.return_value.find_appetizer = AsyncMock(return_value=None)
+        yield
+        for executor in executors:
+            executor.shutdown(wait=True)
+
+
+def create_test_token(
+    user_id: str, secret: str, expires_at=None, payload_override: dict | None = None
+) -> str:
     """Create a valid encrypted token for testing."""
     if expires_at is None:
         expires_at = timezone.now() + timedelta(hours=1)
 
     payload = {"id": user_id, "expiration": expires_at.isoformat()}
+    if payload_override:
+        payload.update(payload_override)
     payload_bytes = json.dumps(payload).encode("utf-8")
 
     key = hashlib.sha256(secret.encode("utf-8")).digest()
@@ -378,6 +410,75 @@ class TestStreamingEndpointMessagePersistence:
         assert user_msg.response_message is not None
         assert user_msg.response_message.role == "assistant"
 
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_real_token_payload_uses_anonymized_id_for_history_and_persistence(
+        self, mock_get_agent, client, secret, mock_agent
+    ):
+        """Tokens with raw Sefaria ids should read mixed rows and write anonymized rows."""
+        raw_sefaria_user_id = 186013
+        raw_sefaria_user_id_str = str(raw_sefaria_user_id)
+        anonymized_user_id = hashlib.sha256(str(raw_sefaria_user_id).encode()).hexdigest()
+        user_token = create_test_token(
+            anonymized_user_id,
+            secret,
+            payload_override={"user_id": raw_sefaria_user_id},
+        )
+        session_id = "sess_existing_raw_user"
+        old_message_id = "msg_existing_raw_user"
+        new_message_id = "msg_new_anonymized_user"
+        mock_get_agent.return_value = mock_agent
+
+        ChatSession.objects.create(
+            session_id=session_id,
+            user_id=raw_sefaria_user_id_str,
+            turn_count=1,
+            message_count=1,
+        )
+        ChatMessage.objects.create(
+            message_id=old_message_id,
+            session_id=session_id,
+            user_id=raw_sefaria_user_id_str,
+            role="user",
+            content="Old conversation message",
+        )
+
+        history_response = client.get(
+            "/api/history",
+            data={"userId": user_token, "sessionId": session_id, "limit": 20},
+        )
+
+        assert history_response.status_code == 200
+        assert [message["messageId"] for message in history_response.data["messages"]] == [
+            old_message_id
+        ]
+        assert history_response.data["messages"][0]["userId"] == raw_sefaria_user_id_str
+
+        stream_response = client.post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": user_token,
+                "sessionId": session_id,
+                "messageId": new_message_id,
+                "timestamp": timezone.now().isoformat(),
+                "text": "New conversation message",
+            },
+            format="json",
+        )
+        assert stream_response.status_code == 200
+        list(stream_response.streaming_content)
+
+        assert ChatSession.objects.get(session_id=session_id).user_id == anonymized_user_id
+        persisted_user_ids = set(
+            ChatMessage.objects.filter(session_id=session_id).values_list("user_id", flat=True)
+        )
+        assert persisted_user_ids == {raw_sefaria_user_id_str, anonymized_user_id}
+        assert ChatMessage.objects.get(message_id=new_message_id).user_id == anonymized_user_id
+
+        ctx = mock_agent.send_message.call_args.kwargs["context"]
+        assert ctx.user_id == anonymized_user_id
+        assert ctx.sefaria_user_id == raw_sefaria_user_id_str
+
 
 @pytest.mark.django_db
 class TestStreamingEndpointSSEFormat:
@@ -484,14 +585,14 @@ class TestStreamingEndpointErrorHandling:
             "text": "This will fail",
         }
 
-        with patch("chat.V2.views.capture_exception") as mock_capture:
+        with patch("chat.V2.views.logger") as mock_logger:
             response = client.post("/api/v2/chat/stream", data=request_data, format="json")
 
             # Still returns 200 for SSE (error is in the stream)
             assert response.status_code == 200
 
             content = b"".join(response.streaming_content).decode("utf-8")
-            mock_capture.assert_called_once()
+            mock_logger.exception.assert_called_once()
         assert "event: error" in content
 
     def test_missing_required_fields_returns_400(self, client):
@@ -685,7 +786,9 @@ class TestStreamingEndpointIsStaffPropagation:
         self, mock_get_agent, client, secret, mock_agent
     ):
         """The agent context should retain both user_id and the encrypted user token."""
-        user_token = create_test_token("186013", secret)
+        user_token = create_test_token(
+            "hashed-user-id", secret, payload_override={"user_id": 186013}
+        )
         mock_get_agent.return_value = mock_agent
 
         response = client.post(
@@ -705,7 +808,8 @@ class TestStreamingEndpointIsStaffPropagation:
         list(response.streaming_content)
 
         ctx = mock_agent.send_message.call_args.kwargs["context"]
-        assert ctx.user_id == "186013"
+        assert ctx.user_id == "hashed-user-id"
+        assert ctx.sefaria_user_id == "186013"
         assert ctx.encrypted_user_token == user_token
 
 
@@ -818,7 +922,7 @@ class TestStreamingEndpointRecovery:
 
         with patch("chat.V2.views.get_agent_service", return_value=mock_agent):
             with patch("chat.V2.views.get_summary_service") as mock_summary_service:
-                with patch("chat.V2.views.capture_exception") as mock_capture:
+                with patch("chat.V2.views.logger") as mock_logger:
                     mock_summary_service.return_value.update_summary.side_effect = Exception(
                         "summary db error"
                     )
@@ -829,7 +933,7 @@ class TestStreamingEndpointRecovery:
         assert response.status_code == 200
         assert "event: message" in content
         assert "Recovered despite summary failure" in content
-        mock_capture.assert_called_once()
+        mock_logger.exception.assert_called_once()
 
         session = ChatSession.objects.get(session_id="sess_summary_fail")
         user_msg = ChatMessage.objects.get(message_id="msg_summary_fail")
@@ -840,7 +944,12 @@ class TestStreamingEndpointRecovery:
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     def test_recovery_endpoint_returns_linked_response(self, client, secret):
         """Recovery endpoint should return an already linked assistant response."""
-        session = ChatSession.objects.create(session_id="sess_recover", user_id="user_recover")
+        raw_sefaria_user_id = "186014"
+        anonymized_user_id = hashlib.sha256(raw_sefaria_user_id.encode()).hexdigest()
+        session = ChatSession.objects.create(
+            session_id="sess_recover",
+            user_id=raw_sefaria_user_id,
+        )
         user_msg = ChatMessage.objects.create(
             message_id="msg_recover",
             session_id=session.session_id,
@@ -866,7 +975,11 @@ class TestStreamingEndpointRecovery:
         response = client.post(
             "/api/v2/chat/recover",
             data={
-                "userId": create_test_token("user_recover", secret),
+                "userId": create_test_token(
+                    anonymized_user_id,
+                    secret,
+                    payload_override={"user_id": raw_sefaria_user_id},
+                ),
                 "sessionId": "sess_recover",
                 "messageId": "msg_recover",
             },
@@ -997,8 +1110,8 @@ class TestChatClientEventV2:
         return "test-secret-key-for-tokens"
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
-    @patch("chat.V2.views.capture_message")
-    def test_valid_event_emits_telemetry(self, mock_capture_message, client, secret):
+    @patch("chat.V2.views.logger")
+    def test_valid_event_emits_telemetry(self, mock_logger, client, secret):
         response = client.post(
             "/api/v2/chat/client-event",
             data={
@@ -1018,8 +1131,8 @@ class TestChatClientEventV2:
 
         assert response.status_code == 200
         assert response.data == {"success": True}
-        mock_capture_message.assert_called_once()
-        assert mock_capture_message.call_args.kwargs["page_url"] == "/topics/shabbat"
+        mock_logger.warning.assert_called_once()
+        assert mock_logger.warning.call_args.kwargs["extra"]["page_url"] == "/topics/shabbat"
 
     @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
     def test_invalid_token_is_rejected(self, client):
@@ -1053,6 +1166,133 @@ class TestChatClientEventV2:
 
         assert response.status_code == 400
         assert response.data["error"] == "Invalid request"
+
+
+@pytest.mark.django_db
+class TestChatFeedbackV2:
+    """Feedback is authenticated and only accepted for sessions the actor owns."""
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @pytest.fixture
+    def feedback_payload(self):
+        def build(user_token, session_id):
+            return {
+                "traceId": "trace_fb_1",
+                "score": "up",
+                "userId": user_token,
+                "sessionId": session_id,
+                "messageId": "msg_fb_1",
+                "comment": "",
+                "feedbackReason": "",
+            }
+
+        return build
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    def test_invalid_token_returns_401_and_skips_logging(
+        self, mock_get_bt_logger, client, feedback_payload
+    ):
+        response = client.post(
+            "/api/v2/chat/feedback",
+            data=feedback_payload("not-a-valid-token", "sess_fb_invalid"),
+            format="json",
+        )
+
+        assert response.status_code == 401
+        assert response.data["error"] == "invalid_userId"
+        mock_get_bt_logger.assert_not_called()
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    def test_other_users_session_returns_403_and_skips_logging(
+        self, mock_get_bt_logger, client, secret, feedback_payload
+    ):
+        ChatSession.objects.create(session_id="sess_fb_other", user_id="user_fb_other")
+
+        response = client.post(
+            "/api/v2/chat/feedback",
+            data=feedback_payload(create_test_token("user_fb_owner", secret), "sess_fb_other"),
+            format="json",
+        )
+
+        assert response.status_code == 403
+        mock_get_bt_logger.assert_not_called()
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    def test_unknown_session_returns_403(
+        self, mock_get_bt_logger, client, secret, feedback_payload
+    ):
+        response = client.post(
+            "/api/v2/chat/feedback",
+            data=feedback_payload(create_test_token("user_fb_owner", secret), "sess_fb_missing"),
+            format="json",
+        )
+
+        assert response.status_code == 403
+        mock_get_bt_logger.assert_not_called()
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    def test_own_session_is_logged_with_authenticated_user_id(
+        self, mock_get_bt_logger, client, secret, feedback_payload
+    ):
+        ChatSession.objects.create(session_id="sess_fb_own", user_id="user_fb_owner")
+        ChatMessage.objects.create(
+            message_id="msg_fb_1",
+            session_id="sess_fb_own",
+            user_id="user_fb_owner",
+            role=ChatMessage.Role.ASSISTANT,
+            content="answer",
+        )
+        bt_logger = MagicMock()
+        mock_get_bt_logger.return_value = bt_logger
+
+        response = client.post(
+            "/api/v2/chat/feedback",
+            data=feedback_payload(create_test_token("user_fb_owner", secret), "sess_fb_own"),
+            format="json",
+        )
+
+        assert response.status_code == 200
+        assert response.data == {"success": True}
+        bt_logger.update_span.assert_called_once()
+        assert bt_logger.update_span.call_args.kwargs["id"] == "trace_fb_1"
+        metadata = bt_logger.update_span.call_args.kwargs["metadata"]
+        assert metadata["user_id"] == "user_fb_owner"
+        assert metadata["session_id"] == "sess_fb_own"
+        assert metadata["feedback"] == "up"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views._get_bt_logger")
+    def test_unknown_message_id_in_owned_session_returns_403_and_skips_logging(
+        self, mock_get_bt_logger, client, secret, feedback_payload
+    ):
+        ChatSession.objects.create(session_id="sess_fb_nomsg", user_id="user_fb_owner")
+        ChatMessage.objects.create(
+            message_id="msg_fb_1",
+            session_id="sess_fb_elsewhere",
+            user_id="user_fb_owner",
+            role=ChatMessage.Role.ASSISTANT,
+            content="answer in another session",
+        )
+
+        response = client.post(
+            "/api/v2/chat/feedback",
+            data=feedback_payload(create_test_token("user_fb_owner", secret), "sess_fb_nomsg"),
+            format="json",
+        )
+
+        assert response.status_code == 403
+        mock_get_bt_logger.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -1200,3 +1440,520 @@ class TestAppetizerTimeMetric:
         assert ttf >= 0.0
         # One-decimal rounding.
         assert round(ttf, 1) == ttf
+
+
+@pytest.mark.django_db
+class TestChatCancelV2:
+    """Tests for POST /api/v2/chat/cancel."""
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    def _make_turn(self, processing_state):
+        ChatSession.objects.create(session_id="sess_cancel", user_id="user_cancel")
+        return ChatMessage.objects.create(
+            message_id="msg_cancel",
+            session_id="sess_cancel",
+            user_id="user_cancel",
+            turn_id="turn_cancel",
+            role=ChatMessage.Role.USER,
+            content="Stop me",
+            processing_state=processing_state,
+        )
+
+    def _post(self, client, secret, message_id="msg_cancel"):
+        return client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": create_test_token("user_cancel", secret),
+                "sessionId": "sess_cancel",
+                "messageId": message_id,
+            },
+            format="json",
+        )
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_cancels_a_running_turn(self, client, secret):
+        user_msg = self._make_turn(ChatMessage.ProcessingState.RUNNING)
+
+        response = self._post(client, secret)
+
+        assert response.status_code == 200
+        assert response.data["status"] == "cancelled"
+        user_msg.refresh_from_db()
+        assert user_msg.processing_state == ChatMessage.ProcessingState.CANCELLED
+        assert user_msg.processing_finished_at is not None
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_cancels_a_turn_that_has_only_started(self, client, secret):
+        user_msg = self._make_turn(ChatMessage.ProcessingState.STARTED)
+
+        response = self._post(client, secret)
+
+        assert response.data["status"] == "cancelled"
+        user_msg.refresh_from_db()
+        assert user_msg.processing_state == ChatMessage.ProcessingState.CANCELLED
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_completed_turn_is_left_alone(self, client, secret):
+        """A stop that races a finished answer must not rewrite the completed row."""
+        user_msg = self._make_turn(ChatMessage.ProcessingState.COMPLETED)
+
+        response = self._post(client, secret)
+
+        assert response.status_code == 200
+        assert response.data["status"] == "complete"
+        assert response.data["processingState"] == ChatMessage.ProcessingState.COMPLETED
+        user_msg.refresh_from_db()
+        assert user_msg.processing_state == ChatMessage.ProcessingState.COMPLETED
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_double_cancel_is_idempotent(self, client, secret):
+        self._make_turn(ChatMessage.ProcessingState.RUNNING)
+
+        assert self._post(client, secret).data["status"] == "cancelled"
+        second = self._post(client, secret)
+
+        assert second.status_code == 200
+        assert second.data["status"] == "cancelled"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_unknown_message_returns_404(self, client, secret):
+        self._make_turn(ChatMessage.ProcessingState.RUNNING)
+
+        response = self._post(client, secret, message_id="msg_does_not_exist")
+
+        assert response.status_code == 404
+        assert response.data["status"] == "not_found"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    def test_another_users_turn_cannot_be_cancelled(self, client, secret):
+        user_msg = self._make_turn(ChatMessage.ProcessingState.RUNNING)
+
+        response = client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": create_test_token("someone_else", secret),
+                "sessionId": "sess_cancel",
+                "messageId": "msg_cancel",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 404
+        user_msg.refresh_from_db()
+        assert user_msg.processing_state == ChatMessage.ProcessingState.RUNNING
+
+    def test_invalid_token_is_rejected(self, client):
+        self._make_turn(ChatMessage.ProcessingState.RUNNING)
+
+        response = client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": "not-a-real-token",
+                "sessionId": "sess_cancel",
+                "messageId": "msg_cancel",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 401
+
+    def test_missing_fields_are_rejected(self, client):
+        response = client.post(
+            "/api/v2/chat/cancel", data={"sessionId": "sess_cancel"}, format="json"
+        )
+
+        assert response.status_code == 400
+
+
+@pytest.mark.django_db
+class TestStreamingEndpointCancellation:
+    """The stream's behaviour when the agent raises TurnCancelled."""
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @staticmethod
+    def _request_data(secret):
+        return {
+            "userId": create_test_token("user_stop", secret),
+            "sessionId": "sess_stop",
+            "messageId": "msg_stop",
+            "timestamp": timezone.now().isoformat(),
+            "text": "Long question",
+        }
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cancelled_turn_persists_no_assistant_message(self, mock_get_agent, client, secret):
+        agent = MagicMock()
+        agent.send_message = AsyncMock(side_effect=TurnCancelled())
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream", data=self._request_data(secret), format="json"
+        )
+        body = b"".join(response.streaming_content).decode()
+
+        assert "event: cancelled" in body
+        assert "event: message" not in body
+        assert not ChatMessage.objects.filter(
+            session_id="sess_stop", role=ChatMessage.Role.ASSISTANT
+        ).exists()
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cancelled_turn_is_recorded_on_the_user_message(self, mock_get_agent, client, secret):
+        """This flag is what a later history load reads to redraw the stop note."""
+        agent = MagicMock()
+        agent.send_message = AsyncMock(side_effect=TurnCancelled())
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream", data=self._request_data(secret), format="json"
+        )
+        list(response.streaming_content)
+
+        user_msg = ChatMessage.objects.get(message_id="msg_stop")
+        assert user_msg.processing_state == ChatMessage.ProcessingState.CANCELLED
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cancel_check_is_passed_to_the_agent(self, mock_get_agent, client, secret):
+        """Without this the agent has no way to notice a stop mid-run."""
+        agent = MagicMock()
+        agent.send_message = AsyncMock(
+            return_value=AgentResponse(content="Answer", tool_calls=[], latency_ms=10)
+        )
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream", data=self._request_data(secret), format="json"
+        )
+        list(response.streaming_content)
+
+        should_cancel = agent.send_message.await_args.kwargs["should_cancel"]
+        assert callable(should_cancel)
+        assert should_cancel() is False
+
+
+@pytest.mark.django_db(transaction=True)
+class TestStreamingCancelPropagation:
+    """End-to-end: a POST to /chat/cancel actually stops a running agent.
+
+    Exercises the real machinery — the database flag, the SSE loop's poll, and
+    the in-process relay to the agent thread — rather than raising TurnCancelled
+    directly the way the mocked tests above do.
+    """
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_cancel_request_stops_a_running_agent(self, mock_get_agent, client, secret):
+        observed = {"polls": 0, "saw_cancel": False}
+        acknowledged = threading.Event()
+
+        async def slow_send_message(*, should_cancel=None, **kwargs):
+            # Stand-in for the SDK loop: works until told to stop.
+            for _ in range(400):  # ~20s ceiling so a bug fails the test, not hangs it
+                observed["polls"] += 1
+                if should_cancel and should_cancel():
+                    observed["saw_cancel"] = True
+                    acknowledged.set()
+                    raise TurnCancelled()
+                await asyncio.sleep(0.05)
+            return AgentResponse(content="Never reached", tool_calls=[], latency_ms=0)
+
+        agent = MagicMock()
+        agent.send_message = slow_send_message
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_prop", secret),
+                "sessionId": "sess_prop",
+                "messageId": "msg_prop",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Take your time",
+            },
+            format="json",
+        )
+        stream = response.streaming_content
+
+        # Pull the proxy-flush comment so the generator has started the agent.
+        next(stream)
+
+        cancel = client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": create_test_token("user_prop", secret),
+                "sessionId": "sess_prop",
+                "messageId": "msg_prop",
+            },
+            format="json",
+        )
+        assert cancel.data["status"] == "cancelled"
+
+        body = b"".join(stream).decode()
+
+        assert acknowledged.wait(2), "agent never observed the cancel flag"
+        assert "event: cancelled" in body
+        assert "event: message" not in body
+        assert not ChatMessage.objects.filter(
+            session_id="sess_prop", role=ChatMessage.Role.ASSISTANT
+        ).exists()
+
+
+@pytest.mark.django_db
+class TestStreamingAcceptedStopWins:
+    """An accepted stop rejects an answer returned later by the worker."""
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_summary_service")
+    @patch("chat.V2.views.get_agent_service")
+    def test_late_response_cannot_overwrite_accepted_stop(
+        self, mock_get_agent, mock_get_summary, client, secret
+    ):
+        cancel_done = threading.Event()
+
+        async def responds_despite_cancel(*, should_cancel=None, **kwargs):
+            # Stands in for the guardrail's early return: ignores should_cancel
+            # entirely and hands back a perfectly good response after the stop.
+            cancel_done.wait(timeout=10)
+            return AgentResponse(
+                content="Blocked by guardrail", tool_calls=[], latency_ms=5, trace_id="t_late"
+            )
+
+        agent = MagicMock()
+        agent.send_message = responds_despite_cancel
+        mock_get_agent.return_value = agent
+        # Return a real string so that, if the guard regresses, the success path
+        # runs to completion and the assertions below report the actual problem
+        # rather than the summary mock blowing up mid-transaction.
+        mock_get_summary.return_value.update_summary.return_value.to_prompt_text.return_value = (
+            "summary"
+        )
+
+        response = client.post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_late", secret),
+                "sessionId": "sess_late",
+                "messageId": "msg_late",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Stop me mid-guardrail",
+            },
+            format="json",
+        )
+        stream = response.streaming_content
+        next(stream)  # start the agent
+
+        assert (
+            client.post(
+                "/api/v2/chat/cancel",
+                data={
+                    "userId": create_test_token("user_late", secret),
+                    "sessionId": "sess_late",
+                    "messageId": "msg_late",
+                },
+                format="json",
+            ).data["status"]
+            == "cancelled"
+        )
+        cancel_done.set()
+
+        body = b"".join(stream).decode()
+
+        assert "event: cancelled" in body
+        assert "event: message" not in body
+        assert not ChatMessage.objects.filter(
+            session_id="sess_late", role=ChatMessage.Role.ASSISTANT
+        ).exists()
+        assert not mock_get_summary.called
+
+        user_msg = ChatMessage.objects.get(message_id="msg_late")
+        assert user_msg.processing_state == ChatMessage.ProcessingState.CANCELLED
+        assert user_msg.response_message is None
+
+
+@pytest.mark.django_db
+class TestStreamingCancelDuringBusyStream:
+    """A stop must be noticed while the agent is actively emitting progress.
+
+    Regression: the cancel flag used to be read only inside the ``queue.Empty``
+    branch of the SSE loop. A working agent streams progress continuously, so
+    the queue was never empty, the check was never reached, and the turn ran to
+    completion — and cost — after the user had pressed stop.
+    """
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.STREAM_CANCEL_POLL_SECONDS", 0.05)
+    @patch("chat.V2.views.get_agent_service")
+    def test_cancel_is_seen_while_progress_is_streaming(self, mock_get_agent, client, secret):
+        observed = {"saw_cancel": False}
+        acknowledged = threading.Event()
+
+        async def chatty_send_message(*, should_cancel=None, on_progress=None, **kwargs):
+            # Emits faster than the loop's poll interval, so the queue never
+            # runs dry and the idle branch is never reached.
+            for _ in range(4000):  # ~20s ceiling so a bug fails the test, not hangs it
+                if on_progress:
+                    on_progress(AgentProgressUpdate(type="status", text="Searching sources"))
+                if should_cancel and should_cancel():
+                    observed["saw_cancel"] = True
+                    acknowledged.set()
+                    raise TurnCancelled()
+                await asyncio.sleep(0.005)
+            return AgentResponse(content="Never reached", tool_calls=[], latency_ms=0)
+
+        agent = MagicMock()
+        agent.send_message = chatty_send_message
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_busy", secret),
+                "sessionId": "sess_busy",
+                "messageId": "msg_busy",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Keep talking",
+            },
+            format="json",
+        )
+        stream = response.streaming_content
+
+        # Pull the proxy-flush comment so the generator has started the agent.
+        next(stream)
+
+        cancel = client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": create_test_token("user_busy", secret),
+                "sessionId": "sess_busy",
+                "messageId": "msg_busy",
+            },
+            format="json",
+        )
+        assert cancel.data["status"] == "cancelled"
+
+        body = b"".join(stream).decode()
+
+        assert "event: progress" in body, "the busy path this test exists for was never exercised"
+        assert acknowledged.wait(2), "agent never observed the cancel flag"
+        assert "event: cancelled" in body
+        assert "event: message" not in body
+        assert not ChatMessage.objects.filter(
+            session_id="sess_busy", role=ChatMessage.Role.ASSISTANT
+        ).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+class TestStreamingCancelAfterClientDisconnect:
+    """A stop still stops the agent when the browser hangs up immediately.
+
+    The client aborts its read as soon as the cancel POST returns, which can be
+    sooner than the stream loop's next poll. Since ``future.cancel()`` cannot
+    interrupt a thread that is already running, the disconnect path has to relay
+    the flag itself or the turn runs to completion unwatched.
+    """
+
+    @pytest.fixture
+    def client(self):
+        return APIClient()
+
+    @pytest.fixture
+    def secret(self):
+        return "test-secret-key-for-tokens"
+
+    @override_settings(CHATBOT_USER_TOKEN_SECRET="test-secret-key-for-tokens")
+    @patch("chat.V2.views.get_agent_service")
+    def test_agent_is_stopped_when_the_client_hangs_up(self, mock_get_agent, client, secret):
+        started = threading.Event()
+        saw_cancel = threading.Event()
+
+        async def slow_send_message(*, should_cancel=None, **kwargs):
+            started.set()
+            for _ in range(400):  # ~20s ceiling so a bug fails the test, not hangs it
+                if should_cancel and should_cancel():
+                    saw_cancel.set()
+                    raise TurnCancelled()
+                await asyncio.sleep(0.05)
+            return AgentResponse(content="Never reached", tool_calls=[], latency_ms=0)
+
+        agent = MagicMock()
+        agent.send_message = slow_send_message
+        mock_get_agent.return_value = agent
+
+        response = client.post(
+            "/api/v2/chat/stream",
+            data={
+                "userId": create_test_token("user_hangup", secret),
+                "sessionId": "sess_hangup",
+                "messageId": "msg_hangup",
+                "timestamp": timezone.now().isoformat(),
+                "text": "Take your time",
+            },
+            format="json",
+        )
+        stream = response.streaming_content
+
+        next(stream)
+        assert started.wait(timeout=5), "agent thread never started"
+
+        cancel = client.post(
+            "/api/v2/chat/cancel",
+            data={
+                "userId": create_test_token("user_hangup", secret),
+                "sessionId": "sess_hangup",
+                "messageId": "msg_hangup",
+            },
+            format="json",
+        )
+        assert cancel.data["status"] == "cancelled"
+
+        # Stands in for the browser hanging up: closing the underlying generator
+        # raises GeneratorExit at the yield, exactly as a dropped socket does.
+        # (Django 4.2 keeps the raw generator on the response as ``_iterator``;
+        # ``streaming_content`` only hands back a map() wrapper around it.)
+        response._iterator.close()
+
+        assert saw_cancel.wait(timeout=10), "agent kept running after the client hung up"
+        assert not ChatMessage.objects.filter(
+            session_id="sess_hangup", role=ChatMessage.Role.ASSISTANT
+        ).exists()

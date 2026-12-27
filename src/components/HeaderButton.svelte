@@ -30,10 +30,14 @@
   }
 
   .menu-btn,
-  .panel-btn {
+  .panel-btn,
+  .history-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
+    width: 26px;
+    height: 26px;
     padding: 4px;
     border: 0px;
     background: transparent;
@@ -47,24 +51,37 @@
 
   .menu-btn:hover,
   .panel-btn:hover,
+  .history-btn:hover,
   .menu-btn:focus-visible,
   .panel-btn:focus-visible,
+  .history-btn:focus-visible,
   .menu-btn:active,
-  .panel-btn:active {
+  .panel-btn:active,
+  .history-btn:active {
     background: var(--lc-bg-tertiary);
     color: var(--lc-text);
     border-color: var(--lc-border);
   }
 
+  /* Locked (e.g. history for a logged-out visitor): faded, no hover highlight. */
+  .history-btn[aria-disabled='true'],
+  .history-btn[aria-disabled='true']:hover,
+  .history-btn[aria-disabled='true']:active {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: transparent;
+  }
+
   .close-btn {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 26px;
+    height: 26px;
+    padding: 4px;
     background: transparent;
     border: none;
-    border-radius: var(--lc-radius-sm);
+    border-radius: 6px;
     cursor: pointer;
     color: var(--lc-text-secondary);
     transition: all 0.15s ease;

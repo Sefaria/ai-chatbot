@@ -16,15 +16,25 @@ import asyncio
 import base64
 import html
 import json
+import logging
 import os
 import re
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
-from .source_sheet_serializer import prepare_source_sheet_sources, serialize_source_sheet_payload
+from ...sefaria_base_url import request_sefaria_base_url
+from .source_sheet_serializer import (
+    SHEET_ATTRIBUTION,
+    attributed_summary,
+    merge_source_sheet_sources,
+    prepare_source_sheet_sources,
+    serialize_source_sheet_payload,
+)
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Base URL configuration — supports both public Sefaria and local k8s service
@@ -33,9 +43,152 @@ from .source_sheet_serializer import prepare_source_sheet_sources, serialize_sou
 
 DEFAULT_SEFARIA_BASE_URL = "https://www.sefaria.org"
 
+# Sefaria/<service> (<env>) is the format the Sefaria API expects from first-party callers.
+USER_AGENT = "Sefaria/library-assistant"
+
+
+def _sanitize(value: str) -> str:
+    # Parentheses would break the "(<env>)" token and CR/LF could inject a header.
+    return value.replace("(", "").replace(")", "").replace("\r", "").replace("\n", "").strip()
+
+
+def _user_agent() -> str:
+    """Append ``settings.ENVIRONMENT`` when it is set.
+
+    ``SEFARIA_USER_AGENT_SERVICE`` replaces the service name, so the public MCP server
+    can identify itself as ``Sefaria/mcp``. The MCP process runs without Django
+    settings, so ``ENVIRONMENT`` is then read from the environment directly. Settings
+    are imported lazily so this module can be imported before Django is configured.
+    """
+    from django.conf import settings
+
+    service = _sanitize(os.environ.get("SEFARIA_USER_AGENT_SERVICE", ""))
+    base = f"Sefaria/{service}" if service else USER_AGENT
+    if settings.configured:
+        env = str(getattr(settings, "ENVIRONMENT", "") or "")
+    else:
+        env = os.environ.get("ENVIRONMENT", "")
+    env = _sanitize(env)
+    return f"{base} ({env})" if env else base
+
+
+def _get_configured_sefaria_base_url() -> str:
+    """The deployment's Sefaria: `SEFARIA_API_BASE_URL`, else production."""
+    return os.environ.get("SEFARIA_API_BASE_URL") or DEFAULT_SEFARIA_BASE_URL
+
 
 def _get_default_sefaria_base_url() -> str:
-    return os.environ.get("SEFARIA_API_BASE_URL") or DEFAULT_SEFARIA_BASE_URL
+    """The current request's Sefaria when it has an allowed one (see
+    chat/sefaria_base_url.py), else the deployment's."""
+    return request_sefaria_base_url() or _get_configured_sefaria_base_url()
+
+
+_API_KEY_PATTERN = re.compile(r"[A-Za-z0-9_\-]{8,256}")
+_warned_bad_keys: set[str] = set()
+
+# x-api-key is sent only over https, and only to an exact host allowlist: the host of the
+# client's Sefaria API base URL plus its www/apex counterpart (when that host is in one of
+# _SEFARIA_DOMAINS), plus SEFARIA_API_KEY_EXTRA_HOSTS (comma-separated exact hostnames, e.g. an
+# in-cluster service). The base URL follows the request's allowed Sefaria (see
+# chat/sefaria_base_url.py), so the Hebrew and preprod sites get the key too. Other subdomains
+# get no key. A plain-http URL, or a redirect to one, never carries the key. Hosts in
+# MANUSCRIPT_IMAGE_HOSTS are never approved.
+_SEFARIA_DOMAINS = ("sefaria.org", "sefaria.org.il", "sefariapreprod.org", "sefariapreprod-il.org")
+
+
+def _read_api_key(env_var: str) -> str:
+    """Return the key in ``env_var``, or "" when unset, blank or malformed.
+
+    A key that is not a plain token (letters, digits, ``_``, ``-``; 8-256 characters) is
+    dropped with a constant warning, once per variable, so a stray CR/LF or space can never
+    reach a header. Never log the value.
+    """
+    key = os.environ.get(env_var, "").strip()
+    if not key or _API_KEY_PATTERN.fullmatch(key):
+        return key
+    if env_var not in _warned_bad_keys:
+        _warned_bad_keys.add(env_var)
+        logger.warning("%s is malformed; requests are sent without x-api-key", env_var)
+    return ""
+
+
+def _get_sefaria_api_key() -> str:
+    """The chatbot's key, from SEFARIA_API_KEY."""
+    return _read_api_key("SEFARIA_API_KEY")
+
+
+# Cauldrons check keys against the dev key registry, which does not know the production
+# key in SEFARIA_API_KEY. A deployment that serves cauldrons (a PR preview, chat-dev) sets
+# SEFARIA_API_KEY_CAULDRON to a dev-registry key; it is used only when the base URL is a
+# cauldron, so production hosts never see it.
+_CAULDRON_DOMAIN = ".cauldron.sefaria.org"
+
+
+def _is_cauldron_base_url(base_url: str) -> bool:
+    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    return host.endswith(_CAULDRON_DOMAIN) and host != "www" + _CAULDRON_DOMAIN
+
+
+def _get_chatbot_api_key(base_url: str) -> str:
+    """SEFARIA_API_KEY_CAULDRON for a cauldron base URL when it is set and valid, else SEFARIA_API_KEY."""
+    if _is_cauldron_base_url(base_url):
+        cauldron_key = _read_api_key("SEFARIA_API_KEY_CAULDRON")
+        if cauldron_key:
+            return cauldron_key
+    return _get_sefaria_api_key()
+
+
+def _get_mcp_sefaria_api_key() -> str | None:
+    """The MCP server's key, from MCP_SEFARIA_API_KEY; None when there is none.
+
+    The chatbot never sends MCP_SEFARIA_API_KEY and the MCP process never sends SEFARIA_API_KEY.
+    """
+    return _read_api_key("MCP_SEFARIA_API_KEY") or None
+
+
+def _validated(key: str | None) -> str:
+    key = (key or "").strip()
+    return key if _API_KEY_PATTERN.fullmatch(key) else ""
+
+
+def _base_url_key_hosts(base_url: str) -> set[str]:
+    """The base URL's host and its www/apex counterpart; empty unless it is a Sefaria host.
+
+    A base URL outside _SEFARIA_DOMAINS (local, in-cluster, staging) gets the key only via
+    SEFARIA_API_KEY_EXTRA_HOSTS.
+    """
+    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    if not any(host == d or host.endswith("." + d) for d in _SEFARIA_DOMAINS):
+        return set()
+    apex = host[4:] if host.startswith("www.") else host
+    return {host, apex, "www." + apex}
+
+
+def _api_key_host_approved(url: httpx.URL, base_url: str, allow_extra_hosts: bool = True) -> bool:
+    """https only, no userinfo, and the base URL's port (443 unless it names one).
+
+    ``allow_extra_hosts=False`` (the cauldron key) approves only the base URL's own hosts.
+    """
+    if url.scheme != "https" or url.userinfo:
+        return False
+    if (url.port or 443) != (urlsplit(base_url).port or 443):
+        return False
+    host = (url.host or "").lower().rstrip(".")
+    if not host or host in MANUSCRIPT_IMAGE_HOSTS:
+        return False
+    extra = (
+        {
+            h.strip().lower().rstrip(".")
+            for h in os.environ.get("SEFARIA_API_KEY_EXTRA_HOSTS", "").split(",")
+            if h.strip()
+        }
+        if allow_extra_hosts
+        else set()
+    )
+    return host in extra or host in _base_url_key_hosts(base_url)
+
+
+_UNSET: Any = object()
 
 
 # Mapping from Sefaria search filter paths to human-friendly dictionary names.
@@ -54,6 +207,12 @@ LEXICON_SEARCH_FILTERS = list(LEXICON_MAP.keys())
 # refs are cached, new refs are still resolved but no longer stored, so the cache
 # of a long-lived client cannot grow without bound.
 REF_CACHE_MAX_SIZE = 512
+
+# get_manuscript_image fetches a caller-supplied URL, so it is limited to the host
+# /api/manuscripts returns image URLs on, and to a size that covers its full-resolution
+# scans (observed up to ~6 MB).
+MANUSCRIPT_IMAGE_HOSTS = frozenset({"manuscripts.sefaria.org"})
+MAX_MANUSCRIPT_IMAGE_BYTES = 10_000_000
 
 # Minimum number of completions to request from the name API in search_topics.
 # The API returns ref/text completions first for book-name queries, which we drop
@@ -121,8 +280,25 @@ class SefariaClient:
     (e.g. asyncio.run in a new thread), a fresh client is created.
     """
 
-    def __init__(self, base_url: str | None = None, timeout: float = 30.0):
+    def __init__(
+        self,
+        base_url: str | None = None,
+        timeout: float = 30.0,
+        api_key: str | None = _UNSET,
+    ):
+        """``api_key`` defaults to SEFARIA_API_KEY (SEFARIA_API_KEY_CAULDRON for a cauldron
+        base URL); pass ``None`` to never send one (MCP)."""
         self.base_url = (base_url or _get_default_sefaria_base_url()).rstrip("/")
+        self._api_key = (
+            _get_chatbot_api_key(self.base_url) if api_key is _UNSET else _validated(api_key)
+        )
+        # The cauldron key never goes to SEFARIA_API_KEY_EXTRA_HOSTS, only to the cauldron itself.
+        self._is_cauldron_key = (
+            api_key is _UNSET
+            and bool(self._api_key)
+            and self._api_key != _get_sefaria_api_key()
+            and _is_cauldron_base_url(self.base_url)
+        )
         self.timeout = timeout
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
@@ -142,6 +318,13 @@ class SefariaClient:
             self._client = None
             self._client_loop = None
 
+    async def _attach_api_key(self, request: httpx.Request) -> None:
+        request.headers.pop("x-api-key", None)
+        if self._api_key and _api_key_host_approved(
+            request.url, self.base_url, allow_extra_hosts=not self._is_cauldron_key
+        ):
+            request.headers["x-api-key"] = self._api_key
+
     async def _get_client(self) -> httpx.AsyncClient:
         """Get an AsyncClient bound to the current event loop.
 
@@ -158,7 +341,13 @@ class SefariaClient:
             except Exception:
                 pass
 
-        self._client = httpx.AsyncClient(timeout=self.timeout)
+        # The key is attached per request, only for approved hosts. The hook runs again
+        # for every redirect hop and removes a header copied from the earlier request.
+        self._client = httpx.AsyncClient(
+            timeout=self.timeout,
+            headers={"User-Agent": _user_agent()},
+            event_hooks={"request": [self._attach_api_key]},
+        )
         self._client_loop = loop
         return self._client
 
@@ -225,10 +414,6 @@ class SefariaClient:
             payload["filters"] = filters
 
         headers = {"Content-Type": "application/json"}
-        bearer = os.environ.get("SEMANTIC_SEARCH_API_TOKEN")
-        if bearer:
-            headers["Authorization"] = f"Bearer {bearer}"
-
         url = f"{self.base_url}/api/knn-search"
         client = await self._get_client()
 
@@ -311,29 +496,6 @@ class SefariaClient:
         if not isinstance(data, list):
             raise ValueError("Expected api/index to return a top-level list")
         return data
-
-    async def get_author_indexes(
-        self,
-        author_slug: str,
-        include_aggregations: bool = False,
-        include_descriptions: bool = False,
-    ) -> dict[str, Any]:
-        """Get authored works for a Sefaria author slug."""
-        encoded_slug = quote(author_slug)
-        params = {
-            "include_aggregations": "1" if include_aggregations else None,
-            "include_descriptions": "1" if include_descriptions else None,
-        }
-        try:
-            data = await self._get_json(f"api/authors/{encoded_slug}/indexes", params)
-            return self._optimize_author_indexes_response(data)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                return {
-                    "error": f"Author slug '{author_slug}' was not found.",
-                    "suggestion": "Use clarify_name_argument to find the correct author slug, then try get_author_indexes again.",
-                }
-            raise
 
     async def clarify_name_argument(
         self, name: str, limit: int | None = None, type_filter: str | None = None
@@ -494,17 +656,6 @@ class SefariaClient:
         except Exception:
             return None
 
-    async def get_text_or_category_shape(self, name: str) -> dict[str, Any]:
-        """Get hierarchical structure of texts or categories."""
-        encoded_name = quote(name)
-        return await self._get_json(f"api/shape/{encoded_name}")
-
-    async def get_text_catalogue_info(self, title: str) -> dict[str, Any]:
-        """Get bibliographic information for a text."""
-        encoded_title = quote(title)
-        data = await self._get_json(f"api/v2/raw/index/{encoded_title}")
-        return self._optimize_index_response(data)
-
     async def get_available_manuscripts(self, reference: str) -> dict[str, Any]:
         """Get manuscript metadata for a text passage."""
         encoded_ref = quote(reference)
@@ -513,23 +664,59 @@ class SefariaClient:
     async def get_manuscript_image(
         self, image_url: str, manuscript_title: str | None = None
     ) -> dict[str, Any]:
-        """Download a manuscript image."""
+        """Download a manuscript image.
+
+        ``image_url`` comes from the caller, and on the public MCP server that is anyone,
+        so only Sefaria's manuscript host is fetched: no other hosts, no redirects, image
+        content only, and at most ``MAX_MANUSCRIPT_IMAGE_BYTES``. Anything looser lets a
+        caller make this server fetch internal URLs and read back the response.
+        """
+        parsed = urlsplit(image_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in MANUSCRIPT_IMAGE_HOSTS
+            or parsed.port is not None
+            or parsed.username is not None
+        ):
+            raise ValueError(
+                "image_url must be a manuscript image URL on "
+                + ", ".join(f"https://{host}" for host in sorted(MANUSCRIPT_IMAGE_HOSTS))
+                + ", as returned by get_available_manuscripts"
+            )
+
         client = await self._get_client()
-        response = await client.get(image_url)
-        response.raise_for_status()
+        async with client.stream("GET", image_url, follow_redirects=False) as response:
+            if response.status_code != 200:
+                raise ValueError(
+                    f"Manuscript image request failed with HTTP {response.status_code}"
+                )
 
-        content_type = response.headers.get("content-type", "image/jpeg")
-        image_data = base64.b64encode(response.content).decode("utf-8")
+            content_type = response.headers.get("content-type", "")
+            if not content_type.startswith("image/"):
+                raise ValueError("Manuscript URL did not return an image")
 
-        filename = image_url.split("/")[-1] or "manuscript.jpg"
+            too_large = ValueError(
+                f"Manuscript image is larger than {MAX_MANUSCRIPT_IMAGE_BYTES // 1_000_000} MB"
+            )
+            if int(response.headers.get("content-length") or 0) > MAX_MANUSCRIPT_IMAGE_BYTES:
+                raise too_large
+            content = bytearray()
+            async for chunk in response.aiter_bytes():
+                content.extend(chunk)
+                if len(content) > MAX_MANUSCRIPT_IMAGE_BYTES:
+                    raise too_large
+
+        image_data = base64.b64encode(content).decode("utf-8")
+
+        filename = parsed.path.split("/")[-1] or "manuscript.jpg"
         title = manuscript_title or f"Manuscript: {filename}"
 
         return {
             "success": True,
             "image_data": image_data,
             "mime_type": content_type,
-            "size": len(response.content),
-            "original_size": len(response.content),
+            "size": len(content),
+            "original_size": len(content),
             "was_resized": False,
             "filename": filename,
             "title": title,
@@ -600,6 +787,143 @@ class SefariaClient:
         )
         return self._optimize_source_sheet_response(data)
 
+    async def update_source_sheet(
+        self,
+        sheet_id: int | str,
+        *,
+        title: str | None = None,
+        summary: str | None = None,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Update one of the signed-in user's own sheets.
+
+        Reads the sheet's current state and sends it back with the changes, carrying its
+        ``dateModified`` as ``lastModified`` so Sefaria refuses the save if the sheet changed
+        in between. Sefaria keeps the publishing status and refuses sheets the user does not
+        own; see ``merge_source_sheet_sources`` for how ``sources`` is applied.
+        """
+        user_id, session_token = self._require_user_session("update_source_sheet")
+        headers = {"Accept": "application/json", "X-Session-ID": session_token}
+        sheet = await self._get_json(f"api/sheets/{quote(str(sheet_id), safe='')}", headers=headers)
+        if not isinstance(sheet, dict) or "error" in sheet or "id" not in sheet:
+            message = sheet.get("error") if isinstance(sheet, dict) else None
+            raise ValueError(message or f"Source sheet {sheet_id} was not found")
+        if str(sheet.get("owner")) != str(user_id):
+            raise ValueError("You can only update your own source sheets")
+
+        update: dict[str, Any] = {
+            key: value for key, value in sheet.items() if key not in ("_id", "error")
+        }
+        update["lastModified"] = sheet.get("dateModified")
+        if title is not None:
+            update["title"] = title
+        if summary is not None:
+            # Keep the "Created with Claude." note on sheets that had it.
+            existing_summary = (sheet.get("summary") or "").strip()
+            update["summary"] = (
+                attributed_summary(summary)
+                if existing_summary.endswith(SHEET_ATTRIBUTION)
+                else summary
+            )
+        if sources is not None:
+            merged, next_node = merge_source_sheet_sources(
+                sheet.get("sources", []), sources, int(sheet.get("nextNode") or 1)
+            )
+            missing_text = [i for i, s in enumerate(merged) if s.get("ref") and "text" not in s]
+            payloads = await asyncio.gather(
+                *[self._get_sheet_source_text(merged[i]["ref"]) for i in missing_text]
+            )
+            for i, payload in zip(missing_text, payloads, strict=True):
+                merged[i]["text"] = self._build_sheet_text_block(payload)
+            update["sources"] = merged
+            update["nextNode"] = max(next_node, max(s["node"] for s in merged) + 1)
+
+        client = await self._get_client()
+        response = await client.post(
+            f"{self.base_url}/api/sheets/",
+            data={"json": json.dumps(update, ensure_ascii=False)},
+            headers=headers,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if not response.is_success and not (isinstance(data, dict) and data.get("error")):
+            response.raise_for_status()
+        # Sefaria reports a refused update in the body, sometimes with HTTP 200.
+        if isinstance(data, dict) and data.get("error"):
+            if data["error"] == "Sheet updated.":
+                raise ValueError(
+                    "The sheet changed while it was being updated; read it again and retry"
+                )
+            raise ValueError(data["error"])
+        return self._optimize_source_sheet_response(data)
+
+    async def list_topic_prompts(
+        self,
+        *,
+        topic: str | list[str] | None = None,
+        lang: str = "en",
+        review_state: str | None = None,
+        published: bool | None = None,
+        ai_generated: bool | None = None,
+        ref: str | None = None,
+        query: str | None = None,
+        id: str | None = None,
+        limit: int = 25,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """List topic prompts through Sefaria's staff API (GET /api/admin/topic-prompts)."""
+        params: list[tuple[str, str]] = [("lang", lang), ("limit", str(limit))]
+        topics = [topic] if isinstance(topic, str) else topic or []
+        params += [("topic", t) for t in topics if t]
+        for key, value in (
+            ("id", id),
+            ("review_state", review_state),
+            ("ref", ref),
+            ("q", query),
+            ("cursor", cursor),
+        ):
+            if value:
+                params.append((key, value))
+        for key, flag in (("published", published), ("ai_generated", ai_generated)):
+            if flag is not None:
+                params.append((key, "true" if flag else "false"))
+        return await self._staff_request("GET", "api/admin/topic-prompts", params=params)
+
+    async def update_topic_prompt(self, id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Edit one topic prompt (PATCH /api/admin/topic-prompts/<id>)."""
+        return await self._staff_request(
+            "PATCH", f"api/admin/topic-prompts/{quote(id, safe='')}", json=fields
+        )
+
+    async def _staff_request(self, method: str, endpoint: str, **kwargs: Any) -> dict[str, Any]:
+        """Call a Sefaria staff API as the signed-in user, keeping its error message.
+
+        A 409 includes the current version, which the caller must see to resolve the conflict.
+        """
+        _, session_token = self._require_user_session(endpoint)
+        client = await self._get_client()
+        response = await client.request(
+            method,
+            f"{self.base_url}/{endpoint}",
+            headers={"Accept": "application/json", "X-Session-ID": session_token},
+            **kwargs,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if response.is_success and isinstance(data, dict):
+            return data
+        error = data.get("error") if isinstance(data, dict) else None
+        message = f"Sefaria returned HTTP {response.status_code}: {error or response.reason_phrase}"
+        if response.status_code in (401, 403):
+            message += ". Topic prompt tools need a Sefaria staff account; sign in as staff."
+        if response.status_code == 409 and isinstance(data, dict):
+            message += f"\nCurrent version: {json.dumps(data.get('current'), ensure_ascii=False)}"
+        raise RuntimeError(message)
+
     async def resolve_ref(self, tref: str) -> dict | None:
         """Resolve a tref into {is_ref, url_ref, en, he}, or None.
 
@@ -629,6 +953,44 @@ class SefariaClient:
             del self._ref_cache[oldest_tref]
         self._ref_cache[tref] = result
         return result
+
+    async def strict_resolve_ref(self, tref: str) -> dict | None:
+        """Resolve a tref using /api/ref only, with no local fallback.
+
+        Use this for safety or correctness validation. The fallback in
+        resolve_ref() is deliberately UI-friendly; this method is deliberately
+        strict so invalid or unverified refs are not treated as valid links.
+        """
+        return await self._fetch_ref(tref)
+
+    async def validate_refs(self, refs: list[str]) -> list[dict[str, Any]]:
+        """Bulk validate text refs via /api/ref, returning per-item results."""
+        results: list[dict[str, Any]] = []
+        for ref in refs:
+            try:
+                ref_data = await self.strict_resolve_ref(ref)
+            except Exception as exc:
+                results.append(
+                    {
+                        "input": ref,
+                        "is_valid": False,
+                        "error": str(exc),
+                    }
+                )
+                continue
+            if not ref_data:
+                results.append({"input": ref, "is_valid": False})
+                continue
+            results.append(
+                {
+                    "input": ref,
+                    "is_valid": True,
+                    "normalized": ref_data.get("en", ""),
+                    "hebrew": ref_data.get("he", ""),
+                    "url_ref": ref_data.get("url_ref", ""),
+                }
+            )
+        return results
 
     async def _fetch_ref(self, tref: str) -> dict | None:
         """Fetch /api/ref/<tref> and return {is_ref, url_ref, en, he}, or None.
@@ -800,30 +1162,6 @@ class SefariaClient:
 
         return optimized
 
-    def _optimize_index_response(self, data: Any) -> dict[str, Any]:
-        """Optimize index response."""
-        if not isinstance(data, dict):
-            return data
-
-        essential_fields = {
-            "title",
-            "heTitle",
-            "titleVariants",
-            "schema",
-            "categories",
-            "sectionNames",
-            "addressTypes",
-            "length",
-            "lengths",
-            "textDepth",
-            "primaryTitle",
-            "compDate",
-            "era",
-            "authors",
-        }
-
-        return {k: v for k, v in data.items() if k in essential_fields}
-
     def _optimize_source_sheet_response(self, data: Any) -> dict[str, Any]:
         """Keep the parts of a source sheet that are useful for the model."""
         if not isinstance(data, dict):
@@ -893,13 +1231,29 @@ class SefariaClient:
             return normalized_sources
 
         ref_payloads = await asyncio.gather(
-            *[self.get_text(normalized_sources[index]["ref"]) for index in ref_indices]
+            *[
+                self._get_sheet_source_text(normalized_sources[index]["ref"])
+                for index in ref_indices
+            ]
         )
 
         for index, ref_payload in zip(ref_indices, ref_payloads, strict=True):
             normalized_sources[index]["text"] = self._build_sheet_text_block(ref_payload)
 
         return normalized_sources
+
+    async def _get_sheet_source_text(self, reference: str) -> dict[str, Any]:
+        """Fetch the Hebrew and English of a ref for a sheet source.
+
+        Without a ``version`` parameter /api/v3/texts returns only the primary (usually Hebrew)
+        version, which left every sheet source's English as the "..." placeholder. Footnotes are
+        stripped because a sheet source shows the text alone.
+        """
+        data = await self._get_json(
+            f"api/v3/texts/{quote(reference)}",
+            {"version": ["source", "english"], "return_format": "strip_only_footnotes"},
+        )
+        return self._optimize_text_response(data)
 
     def _build_sheet_text_block(self, payload: dict[str, Any]) -> dict[str, str]:
         """Convert a get_text response into the bilingual HTML saved on sheets."""
@@ -1091,20 +1445,6 @@ class SefariaClient:
             return ""
         text = re.sub(r"<[^>]+>", " ", value)
         return re.sub(r"\s+", " ", html.unescape(text)).strip()
-
-    def _optimize_author_indexes_response(self, data: Any) -> dict[str, Any]:
-        """Preserve the main payload shape for now; placeholder for future trimming."""
-        if not isinstance(data, dict):
-            return data
-
-        essential_fields = {
-            "author",
-            "indexes",
-            "total",
-            "aggregations",
-        }
-
-        return {k: v for k, v in data.items() if k in essential_fields}
 
     def _format_search_results(
         self,

@@ -11,8 +11,10 @@ Request flow:
         2. Streams progress events (tool_start, tool_end, status) in real-time
         3. On success: updates summary, persists response, yields final "message" event
         4. On error: persists error message, yields "error" event
+        5. On cancel: abandons the turn, persists no answer, yields "cancelled" event
 
 Also includes:
+    POST /api/v2/chat/cancel      — abandons an in-flight turn (see chat_cancel_v2)
     GET  /api/v2/prompts/defaults — returns default Braintrust prompt slugs
     POST /api/v2/chat/feedback    — logs user feedback to Braintrust
 """
@@ -23,6 +25,7 @@ import contextvars
 import json
 import logging
 import queue
+import threading
 import time
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -30,32 +33,45 @@ from urllib.parse import urlsplit
 import braintrust
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from .. import anon_access
 from ..auth import (
     AuthenticationRequired,
     InvalidUserToken,
     UserTokenExpired,
+    anonymous_user_id,
     authenticate_request,
 )
-from ..models import ChatMessage
+from ..models import ChatMessage, ChatSession
 from ..serializers import (
+    AnonClaimRequestSerializer,
+    CancelRequestSerializer,
     ChatRequestSerializer,
     ClientStreamEventSerializer,
     FeedbackRequestSerializer,
     RecoveryRequestSerializer,
 )
-from .agent import AgentProgressUpdate, ConversationMessage, MessageContext, get_agent_service
+from .agent import (
+    AgentProgressUpdate,
+    ConversationMessage,
+    MessageContext,
+    TurnCancelled,
+    get_agent_service,
+)
 from .agent.tracing_guard import suppress_tracing
 from .logging import get_turn_logging_service
 from .origin import resolve_origin
+from .personalization import gate as personalization_gate
+from .personalization import plain_shadow
+from .personalization import runtime as personalization_runtime
 from .pricing import bind_cost_accumulator, init_cost_accumulator, reset_cost_accumulator
 from .prompts.prompt_fragments import ERROR_FALLBACK_MESSAGE, INTERNAL_ERROR_MESSAGE
-from .sentry import capture_exception, capture_message
 from .services import (
     create_or_get_session,
     load_session_summary,
@@ -68,6 +84,10 @@ from .utils import get_braintrust_config
 logger = logging.getLogger("chat")
 
 STREAM_KEEPALIVE_INTERVAL_SECONDS = 60
+# The SSE loop wakes on this cadence even when the agent is quiet, so the
+# shared cancel flag is noticed promptly. Keepalive comments are still only
+# emitted every STREAM_KEEPALIVE_INTERVAL_SECONDS of silence.
+STREAM_CANCEL_POLL_SECONDS = 0.25
 STREAM_HEARTBEAT_TIMEOUT_MS = 90_000
 STREAM_PROGRESS_QUEUE_MAXSIZE = 100
 CLIENT_STREAM_EVENT_RATE_LIMIT = 30
@@ -103,7 +123,9 @@ def _mark_turn_started(user_message_id: int) -> None:
 
 
 def _mark_turn_running(user_message_id: int) -> None:
-    ChatMessage.objects.filter(id=user_message_id).update(
+    ChatMessage.objects.filter(
+        id=user_message_id, processing_state=ChatMessage.ProcessingState.STARTED
+    ).update(
         processing_state=ChatMessage.ProcessingState.RUNNING,
         processing_heartbeat_at=timezone.now(),
         processing_error="",
@@ -116,9 +138,9 @@ def _mark_turn_heartbeat(user_message_id: int) -> None:
         processing_state__in=[
             ChatMessage.ProcessingState.STARTED,
             ChatMessage.ProcessingState.RUNNING,
+            ChatMessage.ProcessingState.CANCELLING,
         ],
     ).update(
-        processing_state=ChatMessage.ProcessingState.RUNNING,
         processing_heartbeat_at=timezone.now(),
     )
 
@@ -143,6 +165,35 @@ def _mark_turn_failed(user_message_id: int, error: str = "") -> None:
     )
 
 
+def _mark_turn_cancelled(user_message_id: int) -> int:
+    """Fence the turn against future publication; worker cleanup may continue."""
+    now = timezone.now()
+    return ChatMessage.objects.filter(
+        id=user_message_id,
+        processing_state__in=[
+            ChatMessage.ProcessingState.STARTED,
+            ChatMessage.ProcessingState.RUNNING,
+            ChatMessage.ProcessingState.CANCELLING,
+        ],
+    ).update(
+        processing_state=ChatMessage.ProcessingState.CANCELLED,
+        processing_heartbeat_at=now,
+        processing_finished_at=now,
+        processing_error="",
+    )
+
+
+def _is_turn_cancelled(user_message_id: int) -> bool:
+    """Read the durable cross-process stop fence (including legacy requests)."""
+    return ChatMessage.objects.filter(
+        id=user_message_id,
+        processing_state__in=[
+            ChatMessage.ProcessingState.CANCELLING,
+            ChatMessage.ProcessingState.CANCELLED,
+        ],
+    ).exists()
+
+
 def _build_recovery_status_payload(user_message: ChatMessage) -> dict:
     heartbeat_at = user_message.processing_heartbeat_at or user_message.processing_started_at
     payload = {
@@ -163,6 +214,19 @@ def _build_recovery_status_payload(user_message: ChatMessage) -> dict:
     return payload
 
 
+def _narration_messages_payload(messages) -> list[dict]:
+    """Narration rows in display order, for the live turn to show alongside
+    the final answer -- the same rows a history reload would show."""
+    return [
+        {
+            "messageId": message.message_id,
+            "timestamp": message.server_timestamp.isoformat(),
+            "content": message.content,
+        }
+        for message in messages
+    ]
+
+
 def _build_response_payload(
     *,
     response_message: ChatMessage,
@@ -171,8 +235,10 @@ def _build_response_payload(
     stats: dict,
     trace_id: str | None = None,
     recovered: bool = False,
+    narration_messages: list | None = None,
+    personalization_notice: bool = False,
 ) -> dict:
-    return {
+    payload = {
         "messageId": response_message.message_id,
         "sessionId": session_id,
         "timestamp": response_message.server_timestamp.isoformat(),
@@ -183,7 +249,119 @@ def _build_response_payload(
         "stats": stats,
         "recovered": recovered,
         "status": response_message.status,
+        "narrationMessages": _narration_messages_payload(narration_messages or []),
     }
+    if personalization_notice:
+        payload["personalizationNotice"] = True
+    return payload
+
+
+def _personalization_record(*, notice: bool) -> dict | None:
+    """What the assistant message keeps of the turn's personalization, so history and recover show
+    it again: the notice flag, only when the turn showed it."""
+    record = {}
+    if notice:
+        record["notice"] = True
+    return record or None
+
+
+def _anon_payload_fields(actor) -> dict:
+    """For a logged-out visitor under a limit: how many free answers are left. At the
+    limit, also how many questions they sent (for analytics; only then, so other
+    answers don't pay for the query)."""
+    if not actor.is_anonymous:
+        return {}
+    remaining = anon_access.anon_answers_remaining(actor.user_id)
+    if remaining is None:
+        return {}
+    fields = {"anonResponsesRemaining": remaining}
+    if remaining == 0:
+        fields["anonMessagesSent"] = anon_access.count_anon_messages(actor.user_id)
+    return fields
+
+
+def _build_appetizer_payload(result) -> dict:
+    return {
+        "version": 1,
+        "topics": [
+            {
+                "topicSlug": topic.topic_slug,
+                "topicTitle": topic.topic_title,
+                "topicUrl": topic.topic_url,
+            }
+            for topic in result.topics
+        ],
+        "servedAt": timezone.now().isoformat(),
+    }
+
+
+def _queue_personalization_job(
+    actor,
+    user_id: str,
+    *,
+    plain: bool,
+    response_message,
+    trace_id: str | None = None,
+) -> None:
+    """After a saved, successful reply on a personalized-eligible turn, queue the `every_message`
+    Profile job when `PERSONALIZATION_EVERY_MESSAGE` is on (any environment) or the user's testing
+    switch is on (a tester's own choice, lab only). Otherwise the nightly update and Run Now build
+    the Profile. Never raises and never waits."""
+    try:
+        if (
+            plain
+            or actor.is_anonymous
+            or response_message.status != ChatMessage.Status.SUCCESS
+            or not personalization_gate.enabled_for(user_id)
+        ):
+            return
+        if not (
+            settings.PERSONALIZATION_EVERY_MESSAGE
+            or personalization_runtime.update_every_message(user_id)
+        ):
+            return
+        personalization_runtime.queue_job(
+            user_id, personalization_runtime.EVERY_MESSAGE, trace_id=trace_id
+        )
+    except Exception:
+        logger.warning("Could not queue the personalization job", exc_info=True)
+
+
+def _schedule_plain_shadow(
+    actor,
+    *,
+    personalization,
+    is_load_test: bool,
+    response_message,
+    text: str,
+    core_prompt_id: str,
+    msg_context,
+    trace_id: str | None,
+) -> None:
+    """After a personalized answer has reached the user, queue the hidden plain answer to the same
+    question (see `personalization/plain_shadow.py`). Never raises and never waits."""
+    try:
+        if (
+            not trace_id
+            or response_message.status != ChatMessage.Status.SUCCESS
+            or not plain_shadow.eligible(
+                user_id=actor.user_id,
+                is_anonymous=actor.is_anonymous,
+                is_load_test=is_load_test,
+                personalized=bool((personalization.meta or {}).get("personalized")),
+            )
+        ):
+            return
+        plain_shadow.schedule(
+            plain_shadow.ShadowRequest(
+                text=text,
+                core_prompt_id=core_prompt_id,
+                context=msg_context,
+                pair_trace_id=trace_id,
+            )
+        )
+    except Exception:
+        logger.warning("Could not schedule the plain shadow", exc_info=True)
 
 
 def _is_stream_break_test_enabled() -> bool:
@@ -224,6 +402,18 @@ def _authenticate_actor_or_response(request, data):
 
 _bt_config = get_braintrust_config()
 _bt_logger = None
+
+
+def _lab_compare_hidden(persistent_user_id, context) -> bool:
+    """True when the plain arm of a lab compare asked for a hidden session and may have one.
+
+    Honoured only on a lab deployment, for a signed-in user the personalization gate admits, on a
+    request that turns personalization off; anywhere else `labCompare` is ignored."""
+    if context.get("labCompare") is not True or context.get("personalizationMode") != "off":
+        return False
+    return (
+        personalization_gate.enabled_for(persistent_user_id) and personalization_gate.lab_enabled()
+    )
 
 
 def _get_bt_logger():
@@ -268,8 +458,21 @@ def chat_stream_v2(request):
     if isinstance(actor, Response):
         return actor
 
+    free_answer = False
+    if actor.is_anonymous:
+        remaining = anon_access.anon_answers_remaining(actor.user_id)
+        if remaining == 0:
+            return Response({"error": "login_required"}, status=status.HTTP_403_FORBIDDEN)
+        free_answer = anon_access.gets_free_answer(
+            (data.get("context") or {}).get("source", ""), remaining
+        )
+
     progress_queue = queue.Queue(maxsize=STREAM_PROGRESS_QUEUE_MAXSIZE)
     stream_closed = False
+    # In-process relay for the shared cancel flag. The SSE thread polls Postgres
+    # (a sync context, where ORM calls are legal) and sets this; the agent thread
+    # runs async and only ever reads the in-memory flag.
+    cancel_event = threading.Event()
     appetizer_metrics = {}
 
     def run_appetizer():
@@ -325,20 +528,26 @@ def chat_stream_v2(request):
             else:
                 appetizer_metrics["topic_slugs"] = []
 
-            if result and not stream_closed:
+            if result and not stream_closed and not cancel_event.is_set():
+                appetizer_payload = _build_appetizer_payload(result)
+                appetizer_metrics["appetizer_data"] = appetizer_payload
+                try:
+                    ChatMessage.objects.filter(
+                        message_id=data["messageId"],
+                        session_id=data["sessionId"],
+                        role=ChatMessage.Role.USER,
+                    ).exclude(
+                        processing_state__in=[
+                            ChatMessage.ProcessingState.CANCELLING,
+                            ChatMessage.ProcessingState.CANCELLED,
+                        ]
+                    ).update(appetizer_data=appetizer_payload)
+                except Exception:
+                    logger.debug("Could not persist appetizer data immediately")
                 update = AgentProgressUpdate(
                     type="appetizer",
                     text=", ".join(t.topic_title for t in result.topics),
-                    appetizer_data={
-                        "topics": [
-                            {
-                                "topicSlug": t.topic_slug,
-                                "topicTitle": t.topic_title,
-                                "topicUrl": t.topic_url,
-                            }
-                            for t in result.topics
-                        ],
-                    },
+                    appetizer_data=appetizer_payload,
                 )
                 try:
                     progress_queue.put(update, timeout=0.5)
@@ -352,7 +561,9 @@ def chat_stream_v2(request):
             appetizer_metrics["error"] = True
             appetizer_metrics["thread_total_ms"] = int((time.time() - t_start) * 1000)
 
-    is_load_test = data.get("isLoadTest", False)
+    # A load test uses another model and turns tracing off: not for logged-out
+    # visitors, whose questions must stay traced.
+    is_load_test = data.get("isLoadTest", False) and not actor.is_anonymous
     context = data.get("context", {})
     page_url = context.get("pageUrl", "")
     prompt_slugs = data.get("promptSlugs") or {}
@@ -363,7 +574,12 @@ def chat_stream_v2(request):
     turn_id = ChatMessage.generate_turn_id()
 
     # Create or get session with ownership validation
-    session, _ = create_or_get_session(data["sessionId"], actor)
+    hidden_defaults = (
+        {"is_deleted": True, "deleted_at": timezone.now()}
+        if _lab_compare_hidden(actor.user_id, context)
+        else {}
+    )
+    session, _ = create_or_get_session(data["sessionId"], actor, **hidden_defaults)
 
     # Load summary for this session (if any)
     summary_text = load_session_summary(session)
@@ -385,7 +601,16 @@ def chat_stream_v2(request):
         locale=context.get("locale", ""),
         client_version=context.get("clientVersion", ""),
     )
+    if appetizer_metrics.get("appetizer_data"):
+        user_message.appetizer_data = appetizer_metrics["appetizer_data"]
+        user_message.save(update_fields=["appetizer_data"])
     _mark_turn_started(user_message.id)
+
+    personalization = personalization_runtime.context_for_request(
+        actor.user_id,
+        plain=context.get("personalizationMode") == "off",
+        message_id=data["messageId"],
+    )
 
     msg_context = MessageContext(
         summary_text=summary_text,
@@ -396,8 +621,12 @@ def chat_stream_v2(request):
         is_staff=context.get("isStaff", False),
         labs=labs_enabled,
         user_id=actor.user_id,
+        sefaria_user_id=actor.sefaria_user_id,
         encrypted_user_token=actor.encrypted_token,
         turn_number=_compute_turn_count(data["sessionId"]) + 1,
+        profile_text=personalization.profile_text,
+        instructions_text=personalization.instructions_text,
+        personalization_meta=personalization.meta or None,
     )
 
     def generate_sse():
@@ -426,7 +655,7 @@ def chat_stream_v2(request):
             int((sse_start - start_time) * 1000),
             extra={"session_id": data["sessionId"], "turn_id": turn_id},
         )
-        result_holder = {"response": None, "error": None}
+        result_holder = {"response": None, "error": None, "cancelled": False}
         assistant_persisted = False
         final_event_sent = False
 
@@ -447,6 +676,26 @@ def chat_stream_v2(request):
                     extra={"session_id": data["sessionId"], "turn_id": turn_id},
                 )
 
+        def relay_cancel_if_flagged() -> bool:
+            """Move a cancel set by any pod onto this turn's agent thread.
+
+            The flag lives in the database because the pod serving POST
+            /chat/cancel is not necessarily the one running this stream. Once
+            relayed, cancel_event is what the agent's should_cancel checkpoints
+            actually read. Cheap to call repeatedly: after the first hit the
+            in-memory event short-circuits the query.
+            """
+            if cancel_event.is_set():
+                return True
+            if not _is_turn_cancelled(user_message.id):
+                return False
+            cancel_event.set()
+            logger.info(
+                "Cancel flag observed; signalling agent",
+                extra={"session_id": data["sessionId"], "turn_id": turn_id},
+            )
+            return True
+
         def run_agent():
             """Background thread: runs the async agent and captures the result."""
             # Bind the outer accumulator into this thread's context so
@@ -465,6 +714,7 @@ def chat_stream_v2(request):
                         core_prompt_id=core_prompt_slug,
                         on_progress=on_progress,
                         context=msg_context,
+                        should_cancel=cancel_event.is_set,
                     )
 
                 if is_load_test:
@@ -472,14 +722,16 @@ def chat_stream_v2(request):
                         result_holder["response"] = asyncio.run(_send())
                 else:
                     result_holder["response"] = asyncio.run(_send())
+            except TurnCancelled:
+                result_holder["cancelled"] = True
+                if stream_closed:
+                    _mark_turn_cancelled(user_message.id)
+                logger.info(
+                    "Agent turn cancelled by user",
+                    extra={"session_id": data["sessionId"], "turn_id": turn_id},
+                )
             except Exception as e:
                 logger.exception("Agent error in streaming endpoint")
-                capture_exception(
-                    e,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                )
                 result_holder["error"] = str(e)
             finally:
                 if not is_load_test:
@@ -495,6 +747,7 @@ def chat_stream_v2(request):
         # For load tests, run in a clean context to prevent Braintrust span
         # leaking from the main thread.  Normal requests preserve contextvars
         # so Braintrust traces propagate correctly.
+        relay_cancel_if_flagged()
         if is_load_test:
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             _mark_turn_running(user_message.id)
@@ -521,9 +774,23 @@ def chat_stream_v2(request):
             yield ": " + " " * 4096 + "\n\n"
 
             # --- Stream progress events to the client ---
+            silent_since = time.time()
+            last_cancel_poll = time.time()
             while True:
+                # Poll the cancel flag on a timer rather than only when the
+                # queue runs dry. A turn that is working emits progress
+                # continuously, so the queue.Empty branch below may never be
+                # reached — and the stop would go unnoticed until the agent had
+                # finished, and billed for, an answer nobody is waiting for.
+                now = time.time()
+                if now - last_cancel_poll >= STREAM_CANCEL_POLL_SECONDS:
+                    last_cancel_poll = now
+                    if relay_cancel_if_flagged():
+                        break
+
                 try:
-                    update = progress_queue.get(timeout=STREAM_KEEPALIVE_INTERVAL_SECONDS)
+                    update = progress_queue.get(timeout=STREAM_CANCEL_POLL_SECONDS)
+                    silent_since = time.time()
 
                     # None sentinel means the agent thread finished
                     if update is None:
@@ -560,34 +827,67 @@ def chat_stream_v2(request):
                         event_data["refData"] = update.ref_data
 
                     _mark_turn_heartbeat(user_message.id)
-                    yield f"event: progress\ndata: {json.dumps(event_data)}\n\n"
+                    # Final-answer text goes out as its own event so the
+                    # client can render it as it streams.
+                    event_name = "partial" if update.type == "content_delta" else "progress"
+                    yield f"event: {event_name}\ndata: {json.dumps(event_data)}\n\n"
 
                 except queue.Empty:
-                    # No update in 60s — send a keepalive to prevent
+                    # The agent is quiet. Cancellation is handled at the top of
+                    # the loop, so there is nothing to do here but keep the
+                    # connection alive.
+                    if time.time() - silent_since < STREAM_KEEPALIVE_INTERVAL_SECONDS:
+                        continue
+
+                    # Genuinely idle — send a keepalive to prevent
                     # proxies/load-balancers from closing the connection
+                    silent_since = time.time()
                     _mark_turn_heartbeat(user_message.id)
                     yield ": keepalive\n\n"
 
             latency_ms = int((time.time() - start_time) * 1000)
             logging_service = get_turn_logging_service()
 
+            # An accepted stop fences all late results, including a worker that
+            # has not yet finished shutdown. Committed completion wins instead.
+            if result_holder["cancelled"] or _is_turn_cancelled(user_message.id):
+                _mark_turn_cancelled(user_message.id)
+                logger.info(
+                    "Turn cancelled; no assistant message persisted (agent_returned_response=%s)",
+                    result_holder["response"] is not None,
+                    extra={
+                        "session_id": data["sessionId"],
+                        "turn_id": turn_id,
+                        "latency_ms": latency_ms,
+                    },
+                )
+                yield f"event: cancelled\ndata: {json.dumps({'messageId': data['messageId']})}\n\n"
+                final_event_sent = True
+                return
+
             # --- Error path: persist an error message and notify client ---
             if result_holder["error"]:
                 logger.error(f"Agent error: {result_holder['error']}")
 
-                error_msg = logging_service.record_error_message(
-                    session_id=data["sessionId"],
-                    actor=actor,
-                    turn_id=turn_id,
-                    latency_ms=latency_ms,
-                    error_text=ERROR_FALLBACK_MESSAGE,
-                )
+                with transaction.atomic():
+                    locked_message = ChatMessage.objects.select_for_update().get(pk=user_message.pk)
+                    if locked_message.processing_state in (
+                        ChatMessage.ProcessingState.CANCELLED,
+                        ChatMessage.ProcessingState.CANCELLING,
+                    ):
+                        raise TurnCancelled()
+                    error_msg = logging_service.record_error_message(
+                        session_id=data["sessionId"],
+                        actor=actor,
+                        turn_id=turn_id,
+                        latency_ms=latency_ms,
+                        error_text=ERROR_FALLBACK_MESSAGE,
+                    )
 
-                user_message.response_message = error_msg
-                user_message.save(update_fields=["response_message"])
-                assistant_persisted = True
-                _mark_turn_failed(user_message.id, result_holder["error"])
-
+                    user_message.response_message = error_msg
+                    user_message.save(update_fields=["response_message"])
+                    assistant_persisted = True
+                    _mark_turn_failed(user_message.id, result_holder["error"])
                 logger.info(
                     "Assistant row persisted after agent error",
                     extra={
@@ -641,15 +941,26 @@ def chat_stream_v2(request):
                     agent_response.total_cost_usd or 0.0
                 ) + aux_cost_at_persist
 
-            logging_result = logging_service.persist_assistant_response(
-                user_message=user_message,
-                agent_response=agent_response,
-                latency_ms=latency_ms,
-                model_name=agent_response.model or "unknown",
-            )
-            response_message = logging_result.response_message
-            assistant_persisted = True
-            _mark_turn_completed(user_message.id)
+            with transaction.atomic():
+                locked_message = ChatMessage.objects.select_for_update().get(pk=user_message.pk)
+                if locked_message.processing_state in (
+                    ChatMessage.ProcessingState.CANCELLED,
+                    ChatMessage.ProcessingState.CANCELLING,
+                ):
+                    raise TurnCancelled()
+                logging_result = logging_service.persist_assistant_response(
+                    user_message=user_message,
+                    agent_response=agent_response,
+                    latency_ms=latency_ms,
+                    model_name=agent_response.model or "unknown",
+                    personalization=_personalization_record(notice=personalization.notice),
+                )
+                response_message = logging_result.response_message
+                if free_answer and response_message.status == ChatMessage.Status.SUCCESS:
+                    response_message.free_answer = True
+                    response_message.save(update_fields=["free_answer"])
+                assistant_persisted = True
+                _mark_turn_completed(user_message.id)
 
             logger.info(
                 "Assistant row persisted",
@@ -679,16 +990,8 @@ def chat_stream_v2(request):
                     response_message.total_cost_usd = Decimal(str(agent_response.total_cost_usd))
                     response_message.save(update_fields=["total_cost_usd"])
                     logging_result.stats["totalCostUsd"] = agent_response.total_cost_usd
-            except Exception as exc:
+            except Exception:
                 logger.exception("Summary update failed after agent success")
-                capture_exception(
-                    exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="summary_after_success",
-                    response_message_id=response_message.message_id,
-                )
 
             try:
                 logging_service.update_session_success(
@@ -698,16 +1001,16 @@ def chat_stream_v2(request):
                     summary_text=summary_text,
                 )
                 session.refresh_from_db()
-            except Exception as exc:
+            except Exception:
                 logger.exception("Session update failed after assistant persist")
-                capture_exception(
-                    exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="session_update_after_success",
-                    response_message_id=response_message.message_id,
-                )
+
+            _queue_personalization_job(
+                actor,
+                actor.user_id,
+                plain=context.get("personalizationMode") == "off",
+                response_message=response_message,
+                trace_id=agent_response.trace_id,
+            )
 
             final_data = _build_response_payload(
                 response_message=response_message,
@@ -715,7 +1018,10 @@ def chat_stream_v2(request):
                 turn_count=_compute_turn_count(data["sessionId"]),
                 trace_id=agent_response.trace_id,
                 stats=logging_result.stats,
+                narration_messages=logging_result.narration_messages,
+                personalization_notice=personalization.notice,
             )
+            final_data.update(_anon_payload_fields(actor))
 
             if (
                 context.get("forceStreamBreakBeforeFinal", False)
@@ -730,14 +1036,6 @@ def chat_stream_v2(request):
                         "response_message_id": response_message.message_id,
                     },
                 )
-                capture_exception(
-                    test_exc,
-                    endpoint="chat_stream_v2",
-                    session_id=data["sessionId"],
-                    turn_id=turn_id,
-                    phase="forced_break_before_final_sse",
-                    response_message_id=response_message.message_id,
-                )
                 raise test_exc
 
             yield f"event: message\ndata: {json.dumps(final_data)}\n\n"
@@ -750,6 +1048,22 @@ def chat_stream_v2(request):
                     "response_message_id": response_message.message_id,
                 },
             )
+            # The answer has been handed to the client: only now queue the hidden plain answer.
+            _schedule_plain_shadow(
+                actor,
+                personalization=personalization,
+                is_load_test=is_load_test,
+                response_message=response_message,
+                text=data["text"],
+                core_prompt_id=core_prompt_slug,
+                msg_context=msg_context,
+                trace_id=agent_response.trace_id,
+            )
+        except TurnCancelled:
+            relay_cancel_if_flagged()
+            _mark_turn_cancelled(user_message.id)
+            final_event_sent = True
+            yield f"event: cancelled\ndata: {json.dumps({'messageId': data['messageId']})}\n\n"
         except (BrokenPipeError, ConnectionResetError, GeneratorExit):
             if not final_event_sent:
                 logger.warning(
@@ -761,6 +1075,18 @@ def chat_stream_v2(request):
                         "agent_completed": result_holder["response"] is not None,
                     },
                 )
+                # The browser hangs up as soon as its cancel POST returns, which
+                # can be sooner than the next poll above. Relay the flag here
+                # too: future.cancel() cannot interrupt a thread that is already
+                # running, so without this the agent would run the turn to
+                # completion and bill for it. Deliberately conditional on the
+                # flag — an ordinary disconnect (closed tab, dropped wifi) must
+                # still finish and persist, or chat_recover_v2 has nothing to
+                # hand back when the user returns.
+                try:
+                    relay_cancel_if_flagged()
+                except Exception:
+                    logger.exception("Could not relay cancel flag after disconnect")
             raise
         finally:
             stream_closed = True
@@ -805,7 +1131,7 @@ def chat_recover_v2(request):
         .filter(
             message_id=data["messageId"],
             session_id=data["sessionId"],
-            user_id=actor.user_id,
+            user_id__in=actor.user_id_candidates,
             role=ChatMessage.Role.USER,
         )
         .first()
@@ -835,9 +1161,18 @@ def chat_recover_v2(request):
             user_message.save(update_fields=["response_message"])
 
     if response_message is None:
+        if user_message.processing_state == ChatMessage.ProcessingState.CANCELLED:
+            return Response(
+                {
+                    "status": "cancelled",
+                    "requestFound": True,
+                    "processingState": user_message.processing_state,
+                }
+            )
         if user_message.processing_state in (
             ChatMessage.ProcessingState.STARTED,
             ChatMessage.ProcessingState.RUNNING,
+            ChatMessage.ProcessingState.CANCELLING,
         ):
             return Response(_build_recovery_status_payload(user_message))
         if user_message.processing_state == ChatMessage.ProcessingState.FAILED:
@@ -860,13 +1195,32 @@ def chat_recover_v2(request):
         )
 
     stats = get_turn_logging_service().build_stats_from_message(response_message)
+    narration_messages = (
+        ChatMessage.objects.filter(
+            turn_id=user_message.turn_id,
+            message_kind=ChatMessage.MessageKind.NARRATION,
+        ).order_by("server_timestamp")
+        if user_message.turn_id
+        else []
+    )
+    # The notice the answer was shown with comes back on the lab only, like history.
+    stored_notice = False
+    if personalization_gate.lab_enabled():
+        stored_notice = response_message.personalization_shown()
+        # An answer saved before the message kept it: the settings row still knows the notice turn.
+        stored_notice = stored_notice or personalization_runtime.notice_for_message(
+            user_message.user_id, user_message.message_id
+        )
     payload = _build_response_payload(
         response_message=response_message,
         session_id=user_message.session_id,
         turn_count=_compute_turn_count(user_message.session_id),
         stats=stats,
         recovered=True,
+        narration_messages=narration_messages,
+        personalization_notice=stored_notice,
     )
+    payload.update(_anon_payload_fields(actor))
     recovery_status = (
         "failed" if response_message.status == ChatMessage.Status.FAILED else "complete"
     )
@@ -886,8 +1240,92 @@ def chat_recover_v2(request):
 
 
 @api_view(["POST"])
+def chat_cancel_v2(request):
+    """Fence an in-flight turn immediately, then interrupt its worker asynchronously.
+
+    POST /api/v2/chat/cancel
+
+    Writes the cancel flag to Postgres rather than to process memory: the pod
+    handling this request is not necessarily the pod streaming the turn, and the
+    streaming pod polls this row (see STREAM_CANCEL_POLL_SECONDS).
+    """
+    serializer = CancelRequestSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(
+            {"error": "Invalid request", "details": serializer.errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    data = serializer.validated_data
+    actor = _authenticate_actor_or_response(request, data)
+    if isinstance(actor, Response):
+        return actor
+
+    with transaction.atomic():
+        user_message = (
+            ChatMessage.objects.select_for_update()
+            .filter(
+                message_id=data["messageId"],
+                session_id=data["sessionId"],
+                user_id__in=actor.user_id_candidates,
+                role=ChatMessage.Role.USER,
+            )
+            .first()
+        )
+        if user_message is None:
+            return Response({"status": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        state = user_message.processing_state
+        if state in (
+            ChatMessage.ProcessingState.STARTED,
+            ChatMessage.ProcessingState.RUNNING,
+            ChatMessage.ProcessingState.CANCELLING,
+        ):
+            _mark_turn_cancelled(user_message.id)
+            state = ChatMessage.ProcessingState.CANCELLED
+        outcome = {
+            ChatMessage.ProcessingState.CANCELLING: "cancelling",
+            ChatMessage.ProcessingState.CANCELLED: "cancelled",
+            ChatMessage.ProcessingState.COMPLETED: "complete",
+            ChatMessage.ProcessingState.FAILED: "failed",
+        }.get(state, "not_running")
+        return Response({"status": outcome, "processingState": state})
+
+
+@api_view(["POST"])
+def anon_claim_v2(request):
+    """
+    After a logged-out visitor logs in or signs up, move their chats to the user.
+
+    POST /api/v2/anon/claim  {userId: <encrypted user token>, anonId: <the visitor's ID>}
+
+    Only a valid user token can claim, so nobody can move chats into someone
+    else's account. Claiming again moves nothing.
+    """
+    serializer = AnonClaimRequestSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(
+            {"error": "Invalid request", "details": serializer.errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    data = serializer.validated_data
+    actor = _authenticate_actor_or_response(request, {"userId": data["userId"]})
+    if isinstance(actor, Response):
+        return actor
+
+    anon_user_id = anonymous_user_id(data["anonId"])
+    with transaction.atomic():
+        claimed = ChatSession.objects.filter(user_id=anon_user_id, is_deleted=False).update(
+            user_id=actor.user_id
+        )
+        ChatMessage.objects.filter(user_id=anon_user_id).update(user_id=actor.user_id)
+
+    return Response({"claimedSessions": claimed})
+
+
+@api_view(["POST"])
 def chat_client_event_v2(request):
-    """Ingest browser-side stream telemetry into server logs and Sentry."""
+    """Ingest browser-side stream telemetry into server logs."""
     serializer = ClientStreamEventSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -915,12 +1353,6 @@ def chat_client_event_v2(request):
         "locale": context.get("locale", ""),
     }
     logger.warning("Client stream telemetry", extra=log_payload)
-    capture_message(
-        f"client_stream:{data['event']}",
-        level="warning",
-        endpoint="chat_stream_v2_client",
-        **log_payload,
-    )
     return Response({"success": True})
 
 
@@ -937,7 +1369,13 @@ def prompt_defaults(request):
 
 @api_view(["POST"])
 def chat_feedback_v2(request):
-    """Capture user feedback for the latest chat trace in Braintrust."""
+    """Capture user feedback for the latest chat trace in Braintrust.
+
+    POST /api/v2/chat/feedback
+
+    Feedback is accepted only for a session owned by the authenticated actor, and
+    the logged user is the authenticated actor rather than the request payload.
+    """
     serializer = FeedbackRequestSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -946,6 +1384,25 @@ def chat_feedback_v2(request):
         )
 
     data = serializer.validated_data
+    actor = _authenticate_actor_or_response(request, data)
+    if isinstance(actor, Response):
+        return actor
+
+    session_owned = ChatSession.objects.filter(
+        session_id=data["sessionId"],
+        user_id__in=actor.user_id_candidates,
+    ).exists()
+    if not session_owned:
+        return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+
+    # The feedback must refer to a message that exists in that owned session.
+    message_in_session = ChatMessage.objects.filter(
+        message_id=data["messageId"],
+        session_id=data["sessionId"],
+    ).exists()
+    if not message_in_session:
+        return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+
     bt_logger = _get_bt_logger()
 
     feedback_reason = (data.get("feedbackReason") or "").strip()
@@ -963,7 +1420,7 @@ def chat_feedback_v2(request):
                 "feedback_reason": feedback_reason,
                 "feedback_comment": comment,
                 "session_id": data["sessionId"],
-                "user_id": data["userId"],
+                "user_id": actor.user_id,
                 "message_id": data["messageId"],
             }
             try:

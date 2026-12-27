@@ -11,6 +11,9 @@ Local setup:
 
 import os
 
+# CI runs without secrets; settings.py refuses the development fallbacks outside DEBUG.
+os.environ.setdefault("DJANGO_DEBUG", "True")
+
 from .settings import *  # noqa: F401, F403
 
 # PostgreSQL config with defaults for local testing
@@ -25,3 +28,8 @@ DATABASES = {
         "PORT": os.environ.get("DB_PORT", "5432"),
     }
 }
+
+# Tests use the bundled prompt files; remote-loader tests opt in with override_settings and a mocked prompt service.
+PERSONALIZATION_PROMPT_SLUG_ANSWER = ""
+PERSONALIZATION_PROMPT_SLUG_PROFILE_UPDATE = ""
+PERSONALIZATION_PROMPT_SLUG_PROFILE_ALTER = ""

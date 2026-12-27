@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+
+class TurnCancelled(Exception):
+    """Raised inside the agent when the user abandons the turn.
+
+    Unwinding out of the SDK's `async with` block is what makes the cancel real:
+    it closes the ClaudeSDKClient, which terminates the agent subprocess, so no
+    further model calls are billed.
+    """
+
+
+#: Polled by the agent between steps. True means "stop now".
+CancelCheck = Callable[[], bool]
 
 
 @dataclass
 class AgentProgressUpdate:
     """Streamed to the client via SSE during a single chat turn."""
 
-    type: str  # 'status', 'tool_start', 'tool_end', 'complete', 'appetizer'
+    type: str  # 'status', 'tool_start', 'tool_end', 'complete', 'appetizer', 'content_delta', 'content_done'
     text: str | None = None
     tool_name: str | None = None
     tool_input: dict | None = None
@@ -41,8 +54,16 @@ class MessageContext:
     is_staff: bool = False
     labs: bool = False
     user_id: str | None = None
+    sefaria_user_id: str | None = None
     encrypted_user_token: str | None = None
     turn_number: int | None = None
+    # The user's Profile and Instructions for the prompt (see chat/V2/personalization).
+    profile_text: str | None = None
+    instructions_text: str | None = None
+    # Root-span metadata from personalization.runtime; None leaves the trace alone.
+    personalization_meta: dict[str, Any] | None = None
+    # A hidden run (the plain comparison answer): tools that change the user's account refuse.
+    read_only: bool = False
 
 
 @dataclass
@@ -60,6 +81,12 @@ class AgentResponse:
     cache_creation_tokens: int | None = None
     cache_read_tokens: int | None = None
     total_cost_usd: float | None = None
+    # The guardrail refused the question; `content` is its refusal reply.
+    refused: bool = False
+    # Narration rounds that preceded `content`, in display order. Shown to the
+    # user in history (see ChatMessage.MessageKind) but never re-sent to the
+    # model as conversation history or fed to the summarizer.
+    narration_segments: list[str] = field(default_factory=list)
 
 
 ProgressCallback = Callable[[AgentProgressUpdate], None]
@@ -82,6 +109,7 @@ class SdkRunner(Protocol):
         prompt_text: str,
         on_text_delta: Callable[[str], None] | None = None,
         on_first_final_text_delta: Callable[[], None] | None = None,
+        should_cancel: CancelCheck | None = None,
     ) -> Any: ...
 
 

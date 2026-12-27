@@ -74,6 +74,17 @@ BRAINTRUST_PUSH_TARGET=prod python prompts/core.py
 
 Use sparingly — skips PR review entirely.
 
+## Changing a personalization prompt
+
+The three personalization prompts (`personalization_answer`, `profile_update`, `profile_alter`) work differently from the core prompts above.
+
+- **The repo file is the source:** `server/chat/V2/prompts/chapters/<name>.md`.
+- **The server reads the newest Braintrust version** of its one shared slug (`la-p13n-*`) in every environment, within 5 minutes (the prompt cache TTL). A Braintrust edit reaches users without a deploy.
+- **To try a change,** publish a new version in Braintrust on the live slug and watch the result. Braintrust is the only place the text is live while you test.
+- **To keep a change,** copy the same text into the `.md` file in a PR and merge it. Merging to `main` runs `push-prompts`.
+- **What the guard does:** before a prod push, `personalization.py` reads each live slug. If the live text matches the repo file or any earlier committed version of it, the push replaces it. If it matches nothing the repo ever had, someone edited it in Braintrust, so the push is refused: nothing is created, the diff is printed, and the other prompts still run but the job fails. Fix it by copying the Braintrust text into the `.md` in a PR, or run the workflow manually with `force_overwrite` set (this replaces the Braintrust edit). `python prompts/personalization.py --check` runs the guard alone and pushes nothing.
+- The guard reads git history, so the checkout needs full depth. Sandbox pushes (`PROMPT_SLUG_OVERRIDE`) skip it.
+
 ## What NOT to do
 
 - Don't commit a `PROMPT_SLUG_OVERRIDE` value or replace the prod slug default in any `.py` file

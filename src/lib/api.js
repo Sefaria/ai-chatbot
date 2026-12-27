@@ -2,7 +2,17 @@
  * API client for chatbot communication
  */
 
-import { generateMessageId } from './session.js';
+import { generateMessageId, getOrCreateAnonId } from './session.js';
+
+/**
+ * The identity fields for a request body: the user token when there is a
+ * user, otherwise the logged-out visitor's anonymous ID.
+ * @param {string} userId - Encrypted user token, or '' when logged out
+ * @returns {{ userId: string } | { anonId: string }}
+ */
+export function identityFields(userId) {
+  return userId ? { userId } : { anonId: getOrCreateAnonId() };
+}
 
 /**
  * @typedef {Object} MessageContext
@@ -12,6 +22,8 @@ import { generateMessageId } from './session.js';
  * @property {string} [origin] - Origin identifier for Braintrust trace tagging
  * @property {boolean} [isStaff] - Whether the user is a Sefaria staff member
  * @property {boolean} [labs] - Whether Labs tools are enabled for this request
+ * @property {string} [personalizationMode] - "off" on the plain arm of the two-answer display
+ * @property {boolean} [labCompare] - True on the plain arm of the two-answer display
  * @property {boolean} [forceStreamBreakBeforeFinal] - Testing-only forced stream break hook
  */
 
@@ -106,7 +118,7 @@ async function reportClientStreamEvent(
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        userId,
+        ...identityFields(userId),
         sessionId,
         messageId,
         timestamp,
@@ -118,6 +130,30 @@ async function reportClientStreamEvent(
   } catch {
     // Avoid cascading client-side telemetry failures into the chat flow.
   }
+}
+
+/**
+ * The final answer as the widget uses it, from the stream's final `message` event or a recovered
+ * message (/v2/chat/recover): both carry the same payload, so both map the same way, the
+ * personalization notice included.
+ * @param {Object} data - The server's final message payload
+ */
+function toFinalMessage(data) {
+  return {
+    messageId: data.messageId,
+    sessionId: data.sessionId,
+    timestamp: data.timestamp,
+    markdown: data.markdown,
+    traceId: data.traceId,
+    toolCalls: data.toolCalls,
+    stats: data.stats,
+    session: data.session,
+    recovered: data.recovered || false,
+    narrationMessages: data.narrationMessages || [],
+    anonResponsesRemaining: data.anonResponsesRemaining,
+    anonMessagesSent: data.anonMessagesSent,
+    personalizationNotice: data.personalizationNotice === true
+  };
 }
 
 async function recoverStreamMessage(apiBaseUrl, { userId, sessionId, messageId, context }) {
@@ -133,7 +169,7 @@ async function recoverStreamMessage(apiBaseUrl, { userId, sessionId, messageId, 
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          userId,
+          ...identityFields(userId),
           sessionId,
           messageId
         })
@@ -141,7 +177,7 @@ async function recoverStreamMessage(apiBaseUrl, { userId, sessionId, messageId, 
 
       if (response.ok) {
         const data = await response.json();
-        if (data.status === 'complete' || data.status === 'failed') {
+        if (['complete', 'failed', 'cancelled'].includes(data.status)) {
           return data;
         }
         if (
@@ -244,6 +280,7 @@ export async function sendMessage(apiBaseUrl, userId, sessionId, text) {
 /**
  * @typedef {Object} StreamCallbacks
  * @property {function(ProgressEvent): void} [onProgress] - Progress update callback
+ * @property {function(string): void} [onPartial] - Streamed final-answer text callback
  * @property {function(ChatResponse): void} [onMessage] - Final message callback
  * @property {function(string): void} [onError] - Error callback
  */
@@ -261,6 +298,10 @@ export async function sendMessage(apiBaseUrl, userId, sessionId, text) {
  * @param {boolean} [labs] - Whether Labs tools are enabled for this request
  * @param {{messageId?: string, timestamp?: string}} [requestMetadata] - Stable request identifiers
  * @param {string} [interfaceLang] - Widget interface language ('en'|'he'); used as the request locale so server-side topic titles match the UI
+ * @param {{signal?: AbortSignal, source?: string}} [options] - `signal` aborts the stream; the resulting
+ *   AbortError is re-thrown untouched so callers can tell a deliberate stop from a failure.
+ *   `source` is where on the host page the question was asked from (e.g. 'search_no_results').
+ *   `contextOverrides` is merged over the request context last (the lab's plain compare stream).
  * @returns {Promise<ChatResponse>}
  */
 export async function sendMessageStream(
@@ -274,19 +315,29 @@ export async function sendMessageStream(
   isStaff = false,
   labs = false,
   requestMetadata = null,
-  interfaceLang = ''
+  interfaceLang = '',
+  options = {}
 ) {
+  const { signal = null, source = '', contextOverrides = null } = options;
+
   const messageId = requestMetadata?.messageId || generateMessageId();
   const timestamp = requestMetadata?.timestamp || new Date().toISOString();
 
   const context = buildMessageContext(origin, isStaff, labs, interfaceLang);
+  if (source) {
+    context.source = source;
+  }
+  // Two-answer display: the plain stream rides with personalizationMode "off".
+  if (contextOverrides) {
+    Object.assign(context, contextOverrides);
+  }
   if (shouldForceStreamBreak(text)) {
     context.forceStreamBreakBeforeFinal = true;
   }
 
   /** @type {SendMessagePayload} */
   const payload = {
-    userId,
+    ...identityFields(userId),
     sessionId,
     messageId,
     timestamp,
@@ -305,9 +356,13 @@ export async function sendMessageStream(
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal
     });
   } catch (error) {
+    // A user-initiated stop is not a stream failure: skip the telemetry and the
+    // recovery poll, which would otherwise wait for a response nobody wants.
+    if (error?.name === 'AbortError') throw error;
     await reportClientStreamEvent(apiBaseUrl, {
       userId,
       sessionId,
@@ -324,11 +379,17 @@ export async function sendMessageStream(
       messageId,
       context
     });
+    if (recovered?.status === 'cancelled') {
+      const error = new Error('Turn cancelled');
+      error.code = 'stream_cancelled';
+      throw error;
+    }
     if (recovered?.status === 'complete') {
+      const message = toFinalMessage(recovered.message);
       if (callbacks.onMessage) {
-        callbacks.onMessage(recovered.message);
+        callbacks.onMessage(message);
       }
-      return recovered.message;
+      return message;
     }
     throw error;
   }
@@ -352,6 +413,7 @@ export async function sendMessageStream(
   const decoder = new TextDecoder();
   let buffer = '';
   let finalMessage = null;
+  let cancelled = false;
   let streamError = '';
   let streamReadError = null;
   
@@ -382,21 +444,22 @@ export async function sendMessageStream(
               
               if (currentEvent === 'progress' && callbacks.onProgress) {
                 callbacks.onProgress(data);
+              } else if (currentEvent === 'partial' && callbacks.onPartial) {
+                callbacks.onPartial(data.text || '');
               } else if (currentEvent === 'message') {
-                finalMessage = {
-                  messageId: data.messageId,
-                  sessionId: data.sessionId,
-                  timestamp: data.timestamp,
-                  markdown: data.markdown,
-                  traceId: data.traceId,
-                  toolCalls: data.toolCalls,
-                  stats: data.stats,
-                  session: data.session,
-                  recovered: data.recovered || false
-                };
+                finalMessage = toFinalMessage(data);
                 if (callbacks.onMessage) {
                   callbacks.onMessage(finalMessage);
                 }
+              } else if (currentEvent === 'cancelled') {
+                // The server abandoned the turn because it saw a stop, and no
+                // final message is coming. Without this branch the stream just
+                // ends unanswered and the recovery path below marks a message
+                // the user deliberately stopped as FAILED. Whether this or the
+                // client's own abort() lands first is a race — most often on a
+                // slow connection, or when the cancel request outruns the 5s
+                // timeout — so both have to end the same way.
+                cancelled = true;
               } else if (currentEvent === 'error') {
                 streamError = data.error || 'Stream error';
                 await reportClientStreamEvent(apiBaseUrl, {
@@ -427,8 +490,11 @@ export async function sendMessageStream(
           currentData = '';
         }
       }
+
+      if (cancelled) break;
     }
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     streamReadError = error;
     await reportClientStreamEvent(apiBaseUrl, {
       userId,
@@ -441,6 +507,16 @@ export async function sendMessageStream(
     });
   }
   
+  // Reported as an abort so callers need one stopped-turn path, not two: the
+  // caller already treats AbortError as "the user stopped this", which is
+  // exactly what a server-side cancel means.
+  if (cancelled) {
+    const abort = new Error('Turn cancelled');
+    abort.name = 'AbortError';
+    abort.code = 'stream_cancelled';
+    throw abort;
+  }
+
   if (!finalMessage) {
     await reportClientStreamEvent(apiBaseUrl, {
       userId,
@@ -458,6 +534,11 @@ export async function sendMessageStream(
       messageId,
       context
     });
+    if (recovered?.status === 'cancelled') {
+      const error = new Error('Turn cancelled');
+      error.code = 'stream_cancelled';
+      throw error;
+    }
     if (recovered?.status === 'complete') {
       await reportClientStreamEvent(apiBaseUrl, {
         userId,
@@ -467,10 +548,11 @@ export async function sendMessageStream(
         context,
         timestamp
       });
+      const message = toFinalMessage(recovered.message);
       if (callbacks.onMessage) {
-        callbacks.onMessage(recovered.message);
+        callbacks.onMessage(message);
       }
-      return recovered.message;
+      return message;
     }
     if (recovered?.status === 'failed') {
       const error = new Error(recovered.error || streamError || 'Recovered failed response');
@@ -506,6 +588,31 @@ export async function fetchPromptDefaults(apiBaseUrl) {
   }
 
   return response.json();
+}
+
+/** Request cancellation without confusing transport failure with a confirmed stop.
+ * A just-submitted stream may not have created its message yet; retry that 404.
+ * SSE/recovery delivers the authoritative cancelled or completed result.
+ */
+export async function cancelStream(apiBaseUrl, { userId, sessionId, messageId }) {
+  const timeout = new AbortController();
+  const timeoutId = setTimeout(() => timeout.abort(), 5000);
+  try {
+    while (true) {
+      const response = await fetch(`${apiBaseUrl}/v2/chat/cancel`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...identityFields(userId), sessionId, messageId }), signal: timeout.signal
+      });
+      if (response.status === 404 && !timeout.signal.aborted) {
+        await sleep(100);
+        continue;
+      }
+      if (!response.ok) throw new Error(`Cancel failed: ${response.status}`);
+      return await response.json();
+    }
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 /**
@@ -578,4 +685,171 @@ export async function loadHistory(apiBaseUrl, userId, sessionId, before = null, 
     hasMore: data.hasMore ?? false,
     session: data.session || null
   };
+}
+
+/**
+ * After a logged-out visitor logs in or signs up: move their chats to the user,
+ * so they continue the same conversation and it shows in their history.
+ * @param {string} apiBaseUrl
+ * @param {string} userId - Encrypted user token
+ * @param {string} anonId - The visitor's anonymous ID
+ * @returns {Promise<{ claimedSessions: number }>}
+ */
+export async function claimAnonChats(apiBaseUrl, userId, anonId) {
+  const response = await fetch(`${apiBaseUrl}/v2/anon/claim`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ userId, anonId })
+  });
+
+  if (!response.ok) {
+    throw new Error(`Claim failed: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+/**
+ * Load saved conversation summaries for the chat history sidebar.
+ * @param {string} apiBaseUrl
+ * @param {string} userId
+ * @param {{ limit?: number, offset?: number, search?: string }} [options]
+ */
+export async function loadConversationList(apiBaseUrl, userId, options = {}) {
+  const params = new URLSearchParams({
+    userId,
+    limit: String(options.limit ?? 20),
+    offset: String(options.offset ?? 0)
+  });
+  if (options.search) {
+    params.set('search', options.search);
+  }
+
+  const response = await fetch(`${apiBaseUrl}/history/conversations?${params}`, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  });
+
+  if (!response.ok) {
+    const error = new Error(`Conversation list request failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.json();
+}
+
+/**
+ * Load one saved conversation with full messages.
+ * @param {string} apiBaseUrl
+ * @param {string} userId
+ * @param {string} sessionId
+ */
+export async function loadConversation(apiBaseUrl, userId, sessionId) {
+  const params = new URLSearchParams({ userId });
+  const response = await fetch(`${apiBaseUrl}/history/conversations/${sessionId}?${params}`, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  });
+
+  if (!response.ok) {
+    const error = new Error(`Conversation request failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.json();
+}
+
+/**
+ * Rename a saved conversation.
+ * @param {string} apiBaseUrl
+ * @param {string} userId
+ * @param {string} sessionId
+ * @param {string} title
+ */
+export async function renameConversation(apiBaseUrl, userId, sessionId, title) {
+  const response = await fetch(`${apiBaseUrl}/history/conversations/${sessionId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ userId, title })
+  });
+
+  if (!response.ok) {
+    const error = new Error(`Rename conversation request failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.json();
+}
+
+/**
+ * Delete a saved conversation.
+ * @param {string} apiBaseUrl
+ * @param {string} userId
+ * @param {string} sessionId
+ */
+export async function deleteConversation(apiBaseUrl, userId, sessionId) {
+  const response = await fetch(`${apiBaseUrl}/history/conversations/${sessionId}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ userId })
+  });
+
+  if (!response.ok) {
+    const error = new Error(`Delete conversation request failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.json();
+}
+
+
+// --- Personalization settings state ---
+
+const NO_PERSONALIZATION_STATE = {
+  labEnabled: false,
+  testing: { showPlainResponse: false, updateEveryMessage: false }
+};
+
+/**
+ * The signed-in user's personalization state (the `State` of the settings endpoint). Never
+ * throws: any failure resolves to a state with the lab and both testing flags off.
+ * @param {string} apiBaseUrl
+ * @param {string} userId - the signed user token; a signed-out visitor never calls this
+ * @returns {Promise<{labEnabled: boolean, testing: {showPlainResponse: boolean, updateEveryMessage: boolean}, [key: string]: any}>}
+ */
+export async function fetchPersonalizationState(apiBaseUrl, userId) {
+  if (!apiBaseUrl || !userId) return NO_PERSONALIZATION_STATE;
+  try {
+    const response = await fetch(`${apiBaseUrl}/v2/personalization/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...identityFields(userId), action: 'get' })
+    });
+    if (!response.ok) return NO_PERSONALIZATION_STATE;
+    const data = await response.json();
+    return {
+      ...data,
+      labEnabled: data?.labEnabled === true,
+      testing: {
+        showPlainResponse: data?.testing?.showPlainResponse === true,
+        updateEveryMessage: data?.testing?.updateEveryMessage === true
+      }
+    };
+  } catch {
+    return NO_PERSONALIZATION_STATE;
+  }
 }
