@@ -263,12 +263,8 @@
   let autoScrollEnabled = $state(true);
   let showScrollToBottomBtn = $state(false);
   // Set by the scroll-to-bottom button: keep the streaming answer's end in view (otherwise a
-  // streaming answer leaves the scroll position alone) until the reader scrolls up or it ends
+  // streaming answer leaves the scroll position alone) until the reader does anything in the chat or it ends
   let followStream = false;
-  // While the reader is scrolling, following waits: the scrollTop they started from, else null
-  let followPausedFrom = null;
-  let followSettleTimer = null;
-  const FOLLOW_SETTLE_MS = 150;
   const SCROLL_TO_BOTTOM_THRESHOLD = 100;
   // Per latency UX spec: on final response the top edge of the response package
   // is scrolled to sit 80px below the container top, clearing the package's top margin/padding.
@@ -441,7 +437,7 @@
   $effect(() => {
     if (!messageListRef) return;
     return observeContentSize(messageListRef, () => {
-      if (followStream && followPausedFrom === null && isCurrentSessionSending) {
+      if (followStream && isCurrentSessionSending) {
         // Line by line at once: a smooth scroll still running would undo the reader's own scroll up.
         // Smooth only while still on the way there from the click
         scrollToBottom({ instant: distanceFromBottom() <= SCROLL_TO_BOTTOM_THRESHOLD });
@@ -1557,7 +1553,6 @@
   function handleScrollToBottomClick() {
     autoScrollEnabled = true;
     followStream = isCurrentSessionSending;
-    followPausedFrom = null;
     if (isFullscreen) pinChatToBottom(() => messageListRef);
     else scrollToBottom();
     focusTextBox();
@@ -1973,7 +1968,7 @@
         if (!didStream) {
           followStream = false;
           scrollToResponseStart();
-        } else if (followStream && followPausedFrom === null) scrollToBottom();
+        } else if (followStream) scrollToBottom();
       } else {
         setStorage(STORAGE_KEYS.MESSAGES + ':' + sendingSessionId, completedMessages);
       }
@@ -2268,40 +2263,24 @@
     if (el.scrollTop < 50 && hasMoreHistory && !isLoadingHistory) {
       loadMoreHistory();
     }
-    if (followPausedFrom !== null) settleFollowSoon();
     updateScrollToBottomBtn();
   }
 
-  // Following a streaming answer (followStream) pauses on any reader input that may scroll the chat. Once
-  // the chat is still, it stops if they ended up higher, else it carries on. Position alone can't tell:
-  // smooth scrolls and phone resizes also move the chat up.
-  function pauseFollow() {
-    if (!followStream || !isCurrentSessionSending || !messageListRef) return;
-    followPausedFrom ??= messageListRef.scrollTop;
-    settleFollowSoon();
-  }
-
-  function settleFollowSoon() {
-    clearTimeout(followSettleTimer);
-    followSettleTimer = setTimeout(() => {
-      const from = followPausedFrom;
-      followPausedFrom = null;
-      if (from === null || !followStream || !messageListRef) return;
-      if (messageListRef.scrollTop < from && distanceFromBottom() > 2) followStream = false;
-      else scrollToBottom();
-    }, FOLLOW_SETTLE_MS);
+  // Following a streaming answer (followStream) ends on anything the reader does in the chat, so it never
+  // pulls against them. If they fall behind, the scroll-to-bottom button is back to resume it.
+  function stopFollowing() {
+    followStream = false;
   }
 
   // Genuine user-scroll intent is detected via explicit input events (wheel/touch)
   // rather than scroll-position drift, which programmatic smooth scrolls trip falsely.
-  function handleWheel(e) {
-    if (e.deltaY < 0) followStream = false;
-    else pauseFollow();
+  function handleWheel() {
+    stopFollowing();
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
   function handleTouchMove() {
-    pauseFollow();
+    stopFollowing();
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
@@ -2703,7 +2682,7 @@
     <!-- Chat Panel -->
     <div
       bind:this={panelRef}
-      onkeydown={(e) => { if (e.target !== inputRef) pauseFollow(); }}
+      onkeydown={(e) => { if (e.target !== inputRef) stopFollowing(); }}
       class="lc-chatbot-panel"
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
@@ -3060,8 +3039,7 @@
         onscroll={handleScroll}
         onwheel={handleWheel}
         ontouchmove={handleTouchMove}
-        onpointerdown={pauseFollow}
-        onpointermove={(e) => { if (e.buttons) pauseFollow(); }}
+        onpointerdown={stopFollowing}
         onclick={handleMessageLinkClick}
         role="log"
         aria-label={$_('assistant.messages.aria')}

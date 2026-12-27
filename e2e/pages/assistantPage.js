@@ -321,19 +321,26 @@ export class AssistantPage {
     }, distance);
   }
 
-  /** Press a key with the focus on a link in the chat, as a keyboard reader does. */
+  /**
+   * Press a key with the focus in the chat, as a keyboard reader does. On the question, not a link in
+   * the answer: a streaming answer is redrawn as it grows, which drops the focus.
+   */
   async pressKeyInMessages(key) {
-    await this.messageList.getByRole('link', { name: 'A source' }).evaluate((el) => el.focus({ preventScroll: true }));
+    await this.userMessages.last().evaluate((el) => {
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    });
     await this.page.keyboard.press(key);
   }
 
   /**
-   * Drag the chat's scrollbar up, as the page sees it: a press in the chat, then the chat moving.
+   * Drag the chat's scrollbar up, as the page sees it: a press in the chat, a moment's pause, then the chat moving.
    * (Headless browsers hide scrollbars, so there is none to drag.)
    */
   async dragScrollbarUp() {
     await this.messageList.evaluate(async (el) => {
       el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, buttons: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
       for (let i = 0; i < 5; i += 1) {
         el.scrollTo({ top: el.scrollTop - 60, behavior: 'instant' });
         await new Promise(requestAnimationFrame);

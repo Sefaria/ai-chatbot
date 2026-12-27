@@ -165,10 +165,11 @@ test.describe('while an answer streams', () => {
     await expect.poll(() => assistant.isScrolledToEnd()).toBe(true);
   }
 
-  test('scrolling down keeps following', async ({ page, context }) => {
+  test('scrolling down stops following too, and another click resumes it', async ({ page, context }) => {
     await followsThrough(page, context, async (assistant) => {
       await expect(assistant.scrollToBottomButton).toBeHidden();
       await assistant.wheelMessages(30);
+      await assistant.scrollToBottomButton.click({ timeout: 3000 });
     });
   });
 
@@ -190,13 +191,6 @@ test.describe('while an answer streams', () => {
       await expect(assistant.messageList.getByText('Streamed paragraph 25.')).toBeAttached();
       await assistant.scrollMessagesToDistanceFromEnd(150);
       await assistant.clickScrollToBottomMidGlide();
-    });
-  });
-
-  test('a key that scrolls nothing keeps following', async ({ page, context }) => {
-    await followsThrough(page, context, async (assistant) => {
-      await assistant.historyButton.focus();
-      await page.keyboard.press('Home');
     });
   });
 
