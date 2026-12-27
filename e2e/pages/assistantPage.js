@@ -273,6 +273,23 @@ export class AssistantPage {
     }, distance);
   }
 
+  /** Click in the chat and press Page Up, as a keyboard reader does. */
+  async pageUpMessages() {
+    // By coordinates: while an answer streams, nothing in the chat holds still for click()
+    const { x, y, width, height } = await this.messageList.boundingBox();
+    await this.page.mouse.click(x + width / 2, y + height / 3);
+    await this.page.keyboard.press('PageUp');
+  }
+
+  /** Press the button while the chat still glides up: one more glide step lands in the same frame. */
+  async clickScrollToBottomMidGlide() {
+    const list = await this.messageList.elementHandle();
+    await this.scrollToBottomButton.evaluate((button, el) => {
+      button.click();
+      el.scrollTo({ top: el.scrollTop - 15, behavior: 'instant' });
+    }, list);
+  }
+
   async messagesScrollTop() {
     return this.messageList.evaluate((el) => el.scrollTop);
   }

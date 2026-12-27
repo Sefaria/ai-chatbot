@@ -264,7 +264,7 @@
   // Set by the scroll-to-bottom button: keep the streaming answer's end in view (otherwise a
   // streaming answer leaves the scroll position alone) until the reader scrolls up or it ends
   let followStream = false;
-  let lastScrollTop = 0;
+  let touchStartY = 0;
   const SCROLL_TO_BOTTOM_THRESHOLD = 100;
   // Per latency UX spec: on final response the top edge of the response package
   // is scrolled to sit 80px below the container top, clearing the package's top margin/padding.
@@ -437,7 +437,7 @@
   $effect(() => {
     if (!messageListRef) return;
     return observeContentSize(messageListRef, () => {
-      if (followStream && autoScrollEnabled && isCurrentSessionSending) scrollToBottom();
+      if (followStream && isCurrentSessionSending) scrollToBottom();
       updateScrollToBottomBtn();
     });
   });
@@ -450,10 +450,12 @@
     track('assistant_element_shown', { feature_name: 'personalization_toast_shown' });
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  // For a control that disappears when used, so keyboard focus isn't lost. On phones focusing the text box
-  // would open the keyboard over the answer: the panel takes focus instead (also when there is no usable text box)
+  // For a control that disappears when used, so keyboard focus isn't lost. On phones and tablets focusing the
+  // text box would open the keyboard over the answer: the panel takes focus instead (also when there is no usable
+  // text box)
   function focusTextBox() {
-    const target = isFullscreen || !inputRef || inputRef.disabled ? panelRef : inputRef;
+    const touchFirst = isFullscreen || window.matchMedia?.('(pointer: coarse)').matches;
+    const target = touchFirst || !inputRef || inputRef.disabled ? panelRef : inputRef;
     target?.focus({ preventScroll: true });
   }
   function dismissPersonalizationToast({ focusInput = true } = {}) {
@@ -1961,7 +1963,7 @@
         if (!didStream) {
           followStream = false;
           scrollToResponseStart();
-        } else if (followStream && autoScrollEnabled) scrollToBottom();
+        } else if (followStream) scrollToBottom();
       } else {
         setStorage(STORAGE_KEYS.MESSAGES + ':' + sendingSessionId, completedMessages);
       }
@@ -2256,20 +2258,32 @@
     if (el.scrollTop < 50 && hasMoreHistory && !isLoadingHistory) {
       loadMoreHistory();
     }
-    // Scrolling up by keyboard or scrollbar stops following too (wheel and touch: below). A list that
-    // got shorter also lowers scrollTop, but leaves it at the end
-    if (el.scrollTop < lastScrollTop && distanceFromBottom() > 2) followStream = false;
-    lastScrollTop = el.scrollTop;
     updateScrollToBottomBtn();
   }
 
   // Genuine user-scroll intent is detected via explicit input events (wheel/touch)
   // rather than scroll-position drift, which programmatic smooth scrolls trip falsely.
-  function handleWheel() {
+  // Only scrolling up stops following a streaming answer (followStream), by whichever input.
+  function handleWheel(e) {
+    if (e.deltaY < 0) followStream = false;
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
-  function handleTouchMove() {
+  function handleTouchStart(e) {
+    touchStartY = e.touches[0].clientY;
+  }
+
+  function handleScrollKeys(e) {
+    if (e.target !== inputRef && ['ArrowUp', 'PageUp', 'Home'].includes(e.key)) followStream = false;
+  }
+
+  function handleScrollbarPress(e) {
+    const onScrollbar = e.target === messageListRef && (e.offsetX < 0 || e.offsetX >= messageListRef.clientWidth);
+    if (onScrollbar) followStream = false;
+  }
+
+  function handleTouchMove(e) {
+    if (e.touches[0].clientY > touchStartY) followStream = false;
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
@@ -2671,6 +2685,7 @@
     <!-- Chat Panel -->
     <div
       bind:this={panelRef}
+      onkeydown={handleScrollKeys}
       class="lc-chatbot-panel"
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
@@ -3026,7 +3041,9 @@
         use:keepAnchorOnResize={isFullscreen}
         onscroll={handleScroll}
         onwheel={handleWheel}
+        ontouchstart={handleTouchStart}
         ontouchmove={handleTouchMove}
+        onpointerdown={handleScrollbarPress}
         onclick={handleMessageLinkClick}
         role="log"
         aria-label={$_('assistant.messages.aria')}

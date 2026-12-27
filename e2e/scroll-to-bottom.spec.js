@@ -13,6 +13,8 @@ async function opened(page, context, { loggedIn = true, ...options } = {}) {
   const assistant = new AssistantPage(page);
   await (loggedIn ? assistant.logIn() : assistant.goto());
   await assistant.open();
+  // Phones: focus moves to the panel shortly after opening, which could swallow the Enter that sends
+  if (page.viewportSize().width <= 600) await expect(assistant.panel).toBeFocused();
   return assistant;
 }
 
@@ -116,6 +118,20 @@ test('works on a phone without moving focus to the text box', async ({ page, con
   await expect(assistant.textBox).not.toBeFocused();
 });
 
+test.describe('on a tablet', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 768 } });
+
+  test('leaves the text box unfocused, so no keyboard opens', async ({ page, context }) => {
+    const assistant = await opened(page, context);
+    await assistant.ask('First question');
+    await assistant.scrollMessagesToTop();
+
+    await assistant.scrollToBottomButton.tap();
+    await expect(assistant.scrollToBottomButton).toBeHidden();
+    await expect(assistant.textBox).not.toBeFocused();
+  });
+});
+
 test.describe('while an answer streams', () => {
   test('appears as the answer grows past the visible part, with no scrolling', async ({ page, context }) => {
     await streamAnswerSlowly(page);
@@ -137,9 +153,49 @@ test.describe('while an answer streams', () => {
     await expect(assistant.scrollToBottomButton).toBeHidden();
   });
 
+  /** Follow a streaming answer, do `disturb`, and check the chat still follows it to its end. */
+  async function followsThrough(page, context, disturb, click = (assistant) => assistant.scrollToBottomButton.click()) {
+    await streamAnswerSlowly(page, { paragraphs: 50 });
+    const assistant = await opened(page, context);
+    await assistant.send('First question');
+    await expect(assistant.scrollToBottomButton).toBeVisible({ timeout: 10_000 });
+    await click(assistant);
+    await disturb(assistant);
+    await expect(assistant.messageList.getByText('End of streamed answer.')).toBeInViewport({ timeout: 15_000 });
+    await expect.poll(() => assistant.isScrolledToEnd()).toBe(true);
+  }
+
+  test('scrolling down keeps following', async ({ page, context }) => {
+    await followsThrough(page, context, async (assistant) => {
+      await expect(assistant.scrollToBottomButton).toBeHidden();
+      await assistant.wheelMessages(30);
+    });
+  });
+
+  test('on a phone, the keyboard opening and closing keeps following', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await followsThrough(page, context, async (assistant) => {
+      await expect(assistant.scrollToBottomButton).toBeHidden();
+      await page.waitForTimeout(1200); // past the click's own scroll, which ignores resizes
+      await page.setViewportSize({ width: 390, height: 520 });
+      await page.waitForTimeout(400);
+      await page.setViewportSize({ width: 390, height: 800 });
+    });
+  });
+
+  test('on a phone, an upward glide still running at the tap keeps following', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await followsThrough(page, context, async () => {}, async (assistant) => {
+      // Somewhere to glide up from
+      await expect(assistant.messageList.getByText('Streamed paragraph 25.')).toBeAttached();
+      await assistant.scrollMessagesToDistanceFromEnd(150);
+      await assistant.clickScrollToBottomMidGlide();
+    });
+  });
+
   for (const [how, scrollUp] of [
     ['the wheel', (assistant) => assistant.wheelMessages(-400)],
-    ['the scrollbar or keyboard', (assistant) => assistant.scrollMessagesToTop()],
+    ['the keyboard', (assistant) => assistant.pageUpMessages()],
   ]) {
     test(`scrolling up with ${how} stops following`, async ({ page, context }) => {
       await streamAnswerSlowly(page, { paragraphs: 60 });
