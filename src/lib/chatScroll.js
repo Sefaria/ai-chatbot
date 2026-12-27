@@ -39,6 +39,25 @@ export function keepAnchorOnResize(el, enabled) {
   };
 }
 
+/**
+ * Call `onChange` now and whenever the message list, its messages or `extra` change size, or
+ * messages are added or removed. Returns a function that stops it.
+ */
+export function observeContentSize(el, onChange, extra = null) {
+  const observer = new ResizeObserver(onChange);
+  const observeChildren = () => { for (const child of el.children) observer.observe(child); };
+  const mutations = new MutationObserver(() => {
+    onChange();
+    observeChildren();
+  });
+  onChange();
+  observer.observe(el);
+  if (extra) observer.observe(extra);
+  observeChildren();
+  mutations.observe(el, { childList: true });
+  return () => { observer.disconnect(); mutations.disconnect(); };
+}
+
 // Counts pins, so an earlier one finishing (Send, then Stop within a second) leaves the flag alone
 let pinRun = 0;
 

@@ -262,6 +262,32 @@ export class AssistantPage {
     return this.messageList.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
   }
 
+  async scrollMessagesToTop() {
+    await this.messageList.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+  }
+
+  /** Scroll the chat instantly so its end is `distance` px below the visible part. */
+  async scrollMessagesToDistanceFromEnd(distance) {
+    await this.messageList.evaluate((el, d) => {
+      el.scrollTo({ top: el.scrollHeight - el.clientHeight - d, behavior: 'instant' });
+    }, distance);
+  }
+
+  async messagesScrollTop() {
+    return this.messageList.evaluate((el) => el.scrollTop);
+  }
+
+  /** Turn the mouse wheel over the chat (negative: up), as a reader does. */
+  async wheelMessages(deltaY) {
+    await this.messageList.hover();
+    await this.page.mouse.wheel(0, deltaY);
+  }
+
+  /** The floating "Scroll to latest message" button over the end of the chat. */
+  get scrollToBottomButton() {
+    return this.host.getByRole('button', { name: t('assistant.messages.scrollToBottom'), exact: true });
+  }
+
   // Input
 
   get input() {
