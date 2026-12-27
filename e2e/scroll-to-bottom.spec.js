@@ -193,24 +193,50 @@ test.describe('while an answer streams', () => {
     });
   });
 
+  test('a key that scrolls nothing keeps following', async ({ page, context }) => {
+    await followsThrough(page, context, async (assistant) => {
+      await assistant.historyButton.focus();
+      await page.keyboard.press('Home');
+    });
+  });
+
+  /** Follow a streaming answer, scroll up, and check the chat stays where the reader left it. */
+  async function stopsFollowing(page, context, scrollUp) {
+    await streamAnswerSlowly(page, { paragraphs: 60 });
+    const assistant = await opened(page, context);
+    await assistant.send('First question');
+    await assistant.scrollToBottomButton.click({ timeout: 10_000 });
+    await expect(assistant.scrollToBottomButton).toBeHidden();
+    await expect.poll(() => assistant.messagesScrollTop()).toBeGreaterThan(400); // room to scroll up
+
+    const before = await assistant.messagesScrollTop();
+    await scrollUp(assistant);
+    await expect(assistant.scrollToBottomButton).toBeVisible();
+    await page.waitForTimeout(500); // let the reader's own glide finish
+    const top = await assistant.messagesScrollTop();
+    expect(top).toBeLessThan(before);
+    await page.waitForTimeout(800); // the answer keeps growing meanwhile
+    expect(await assistant.messagesScrollTop()).toBe(top);
+    await expect(assistant.scrollToBottomButton).toBeVisible();
+  }
+
   for (const [how, scrollUp] of [
     ['the wheel', (assistant) => assistant.wheelMessages(-400)],
-    ['the keyboard', (assistant) => assistant.pageUpMessages()],
+    ['Page Up', (assistant) => assistant.pressKeyInMessages('PageUp')],
+    ['Shift+Space', (assistant) => assistant.pressKeyInMessages('Shift+Space')],
+    ['the scrollbar', (assistant) => assistant.dragScrollbarUp()],
   ]) {
     test(`scrolling up with ${how} stops following`, async ({ page, context }) => {
-      await streamAnswerSlowly(page, { paragraphs: 60 });
-      const assistant = await opened(page, context);
-      await assistant.send('First question');
-      await assistant.scrollToBottomButton.click({ timeout: 10_000 });
-      await expect(assistant.scrollToBottomButton).toBeHidden();
-
-      await scrollUp(assistant);
-      await expect(assistant.scrollToBottomButton).toBeVisible();
-      await page.waitForTimeout(300); // let the wheel's own glide finish
-      const top = await assistant.messagesScrollTop();
-      await page.waitForTimeout(800); // the answer keeps growing meanwhile
-      expect(await assistant.messagesScrollTop()).toBe(top);
-      await expect(assistant.scrollToBottomButton).toBeVisible();
+      await stopsFollowing(page, context, scrollUp);
     });
   }
+
+  test.describe('with a finger', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+    test('scrolling up stops following, even after first dragging the other way', async ({ page, context, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Real touch input needs the Chrome DevTools protocol');
+      await stopsFollowing(page, context, (assistant) => assistant.touchUpThenDown());
+    });
+  });
 });

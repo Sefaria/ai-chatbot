@@ -4,7 +4,7 @@
  * The mock chat server's route.fulfill sends a whole response at once, so this replaces the
  * page's fetch for /chat/stream only, with a response that sends one paragraph every
  * `intervalMs`. Call it before opening the page. Other requests still go to the mock server.
- * The last paragraph is `End of streamed answer.`
+ * The first paragraph is a link, `A source`; the last is `End of streamed answer.`
  */
 export async function streamAnswerSlowly(page, { paragraphs = 40, intervalMs = 100 } = {}) {
   await page.addInitScript(({ paragraphs, intervalMs }) => {
@@ -15,6 +15,7 @@ export async function streamAnswerSlowly(page, { paragraphs = 40, intervalMs = 1
 
       const { sessionId } = JSON.parse(init.body);
       const texts = Array.from({ length: paragraphs }, (_, i) => `Streamed paragraph ${i + 1}.\n\n`);
+      texts[0] = '[A source](https://www.sefaria.org/Genesis.1)\n\n';
       texts.push('End of streamed answer.\n\n');
       const encoder = new TextEncoder();
       const body = new ReadableStream({

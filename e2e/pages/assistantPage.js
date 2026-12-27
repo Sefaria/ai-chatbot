@@ -273,12 +273,38 @@ export class AssistantPage {
     }, distance);
   }
 
-  /** Click in the chat and press Page Up, as a keyboard reader does. */
-  async pageUpMessages() {
-    // By coordinates: while an answer streams, nothing in the chat holds still for click()
+  /** Press a key with the focus on a link in the chat, as a keyboard reader does. */
+  async pressKeyInMessages(key) {
+    await this.messageList.getByRole('link', { name: 'A source' }).evaluate((el) => el.focus({ preventScroll: true }));
+    await this.page.keyboard.press(key);
+  }
+
+  /**
+   * Drag the chat's scrollbar up, as the page sees it: a press in the chat, then the chat moving.
+   * (Headless browsers hide scrollbars, so there is none to drag.)
+   */
+  async dragScrollbarUp() {
+    await this.messageList.evaluate(async (el) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, buttons: 1 }));
+      for (let i = 0; i < 5; i += 1) {
+        el.scrollTo({ top: el.scrollTop - 60, behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+      }
+    });
+  }
+
+  /**
+   * With one finger, drag the chat up and then back down past where that leaves it at the end,
+   * without lifting in between. Chromium only (needs real touch input).
+   */
+  async touchUpThenDown() {
     const { x, y, width, height } = await this.messageList.boundingBox();
-    await this.page.mouse.click(x + width / 2, y + height / 3);
-    await this.page.keyboard.press('PageUp');
+    const point = (fraction) => [{ x: x + width / 2, y: y + height * fraction }];
+    const cdp = await this.page.context().newCDPSession(this.page);
+    const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await send('touchStart', point(0.6));
+    for (const f of [0.5, 0.4, 0.3, 0.2, 0.3, 0.4, 0.5, 0.58]) await send('touchMove', point(f));
+    await send('touchEnd', []);
   }
 
   /** Press the button while the chat still glides up: one more glide step lands in the same frame. */
