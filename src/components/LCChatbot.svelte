@@ -4639,6 +4639,8 @@
   .message.user .message-content {
     /* Answers fill the window's width; the user's own bubble keeps the Figma 560px cap. */
     max-width: 560px;
+    /* Hug the prompt's text, so a long location pin below doesn't stretch a short prompt. */
+    align-self: flex-end;
     padding: 12px 16px;
     font-size: var(--lc-font-size);
     word-wrap: break-word;
@@ -4742,8 +4744,10 @@
     transform: translateY(0);
     transition: transform 0.15s ease;
     /* Figma: max width = chat bubble width (560px), but never exceed the
-       available message column so long refs truncate instead of overflowing. */
+       available message column so long refs truncate instead of overflowing.
+       min-width: 0 lets this grid item shrink below its content to do so. */
     max-width: min(560px, 100%);
+    min-width: 0;
   }
 
   .message-content:hover ~ .message-meta-row .message-meta:not(:has(.retry-btn)) ~ .message-location-tag,
