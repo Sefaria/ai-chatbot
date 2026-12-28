@@ -70,7 +70,7 @@ fi
 echo "Installing Python dependencies..."
 source server/venv/bin/activate
 pip install --upgrade pip -q
-pip install -r server/requirements.txt -q
+pip install -r server/requirements-dev.txt -q
 echo -e "${GREEN}✓${NC} Python dependencies installed"
 
 if [ ! -f "server/.env" ]; then

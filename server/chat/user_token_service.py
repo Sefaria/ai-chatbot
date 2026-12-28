@@ -74,7 +74,11 @@ def decrypt_chatbot_user_identity(
     token: str,
     secret: str,
     now: datetime | None = None,
+    audience: str | None = None,
 ) -> ChatbotUserIdentity:
+    """Decrypt a Sefaria token. `audience` must match the token's `aud` claim: chat tokens carry
+    none, so a token Sefaria scoped to one purpose (an account-deletion call) is refused everywhere
+    else, and a chat token is refused where a scoped one is required."""
     if not secret:
         raise UserTokenError("missing secret")
 
@@ -104,6 +108,9 @@ def decrypt_chatbot_user_identity(
 
     if len(str(user_id)) > MAX_USER_ID_LENGTH:
         raise UserTokenError("user id too long")
+
+    if payload.get("aud") != audience:
+        raise UserTokenError("wrong audience")
 
     expires_at = _parse_expiration(expiration)
     if (now or timezone.now()) > expires_at:

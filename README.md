@@ -18,7 +18,7 @@ Recommended local run flow:
 cd server
 python3.11 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 # set up postgres and update .env with your DB credentials and API keys
 python manage.py migrate
