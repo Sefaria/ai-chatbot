@@ -15,7 +15,7 @@ echo "$(basename "$0") $*" >> "$CALLS"
 echo "mode=$DEEP_RESEARCH_MODE" >> "$CALLS"
 echo "checks=$DEEP_RESEARCH_SHOW_CHECKS project=$DEEP_RESEARCH_BRAINTRUST_PROJECT" >> "$CALLS"
 case "$*" in *migrate*) exit 0 ;; esac
-trap 'echo "$(basename "$0") stopped" >> "$CALLS"; exit 0' TERM
+trap 'trap "" TERM; echo "$(basename "$0") stopped" >> "$CALLS"; exit 0' TERM
 while :; do sleep 0.05; done
 """
 
@@ -86,6 +86,37 @@ def test_the_named_preview_also_runs_the_worker_and_stops_both(serve, branch):
     assert "mode=all" in lines and "mode=" not in lines
     assert "checks=true project=Deep Research" in lines
     assert {"gunicorn stopped", "python stopped"} <= set(lines)
+
+
+@pytest.mark.parametrize("setting", ["staff", " Staff "])
+def test_the_wallet_setting_adds_a_second_worker_after_one_migration(serve, setting):
+    process, calls = serve(COOLIFY_BRANCH="pull/398/head", DEEP_RESEARCH_WALLET=setting)
+    wait_for(calls, "gunicorn chatbot_server.wsgi")
+    wait_for(calls, "python manage.py run_research_worker\n")
+    wait_for(calls, "python manage.py run_research_worker --wallet\n")
+    time.sleep(0.2)
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=5)
+
+    lines = calls.read_text().splitlines()
+    started = [line for line in lines if line.startswith("python manage.py")]
+    assert started[0] == "python manage.py migrate research --noinput"
+    assert sorted(started[1:]) == [
+        "python manage.py run_research_worker",
+        "python manage.py run_research_worker --wallet",
+    ]
+    assert lines.count("python stopped") == 2 and "gunicorn stopped" in lines
+
+
+@pytest.mark.parametrize("setting", ["", "off", "all"])
+def test_no_wallet_worker_without_the_staff_setting(serve, setting):
+    process, calls = serve(COOLIFY_BRANCH="pull/398/head", DEEP_RESEARCH_WALLET=setting)
+    wait_for(calls, "python manage.py run_research_worker")
+    time.sleep(0.2)
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=5)
+
+    assert "--wallet" not in calls.read_text()
 
 
 def test_research_migrations_pull_in_no_other_app():

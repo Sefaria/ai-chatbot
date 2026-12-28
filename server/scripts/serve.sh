@@ -5,6 +5,9 @@
 # preview of this one pull request deep research is on for everyone signed in, its tables are
 # migrated, and the worker runs beside the web server. One only: previews share their database, and each
 # worker would take the others' runs. Production runs the worker as a process of its own.
+#
+# With DEEP_RESEARCH_WALLET=staff a second worker runs there too, for the runs on the person's own
+# AI account, so that one that waits for its page holds up no other research.
 PREVIEW_PR=398
 
 web() {
@@ -32,29 +35,56 @@ wait_for() {
     return "$ended"
 }
 
-# Only the research app's own tables: other previews use this database.
+# Run a command so that a TERM reaches it, and wait until it has ended: it gives its run back.
+run() {
+    [ -n "$stopping" ] && return
+    "$@" &
+    child=$!
+    wait_for "$child"
+}
+
+# Keep one worker running; --wallet: the one for runs on the person's own account.
 worker() {
     stopping=
     child=
     trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM
     while [ -z "$stopping" ]; do
-        if python manage.py migrate research --noinput && [ -z "$stopping" ]; then
-            python manage.py run_research_worker &
-            child=$!
-            wait_for "$child" # after a signal too, so that it can give its run back
-        fi
+        run python manage.py run_research_worker "$@"
         [ -n "$stopping" ] && break
-        echo "research worker ended; starting it again in 10 seconds"
-        sleep 10 &
-        child=$!
-        wait "$child"
+        echo "research worker $* ended; starting it again in 10 seconds"
+        run sleep 10
+    done
+}
+
+# The tables first, once, and then the workers.
+workers() {
+    stopping=
+    child=
+    started=
+    trap 'stopping=1; [ -z "$child$started" ] || kill -TERM $child $started 2>/dev/null' TERM
+    # Only the research app's own tables: other previews use this database.
+    until [ -n "$stopping" ] || run python manage.py migrate research --noinput; do
+        echo "research migration failed; trying again in 10 seconds"
+        run sleep 10
+    done
+    child=
+    [ -n "$stopping" ] && return
+    worker &
+    started=$!
+    # As the settings read it
+    if [ "$(printf %s "$DEEP_RESEARCH_WALLET" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = staff ]; then
+        worker --wallet &
+        started="$started $!"
+    fi
+    for pid in $started; do
+        wait_for "$pid"
     done
 }
 
 echo "research worker: on, for the preview of pull request $PREVIEW_PR, mode $DEEP_RESEARCH_MODE"
 web "$@" &
 web_pid=$!
-worker &
+workers &
 worker_pid=$!
 trap 'kill -TERM "$web_pid" "$worker_pid" 2>/dev/null' TERM INT
 wait_for "$web_pid"
