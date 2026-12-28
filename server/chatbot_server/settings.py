@@ -356,6 +356,28 @@ DEEP_RESEARCH_SITE_COST_PER_DAY_USD = Decimal(
     os.environ.get("DEEP_RESEARCH_SITE_COST_PER_DAY_USD", "90")
 )
 DEEP_RESEARCH_MAX_ACTIVE_RUNS = int(os.environ.get("DEEP_RESEARCH_MAX_ACTIVE_RUNS", "2"))
+# A research on the person's own AI account, through the wallet in their browser: off | staff.
+# Staff only, also when DEEP_RESEARCH_MODE is all. There is no "all".
+DEEP_RESEARCH_WALLET = os.environ.get("DEEP_RESEARCH_WALLET", "off").strip().lower()
+# The run ends with a partial report when the person's page was not heard from for this long
+DEEP_RESEARCH_WALLET_PAGE_WAIT_SECONDS = int(
+    os.environ.get("DEEP_RESEARCH_WALLET_PAGE_WAIT_SECONDS", "300")
+)
+# Another browser tab may take over a run's turns when the one that had them was quiet this long
+DEEP_RESEARCH_WALLET_QUIET_SECONDS = int(os.environ.get("DEEP_RESEARCH_WALLET_QUIET_SECONDS", "90"))
+# Tokens of one run, input (cached included) and output, and of one answer
+DEEP_RESEARCH_WALLET_MAX_TOKENS = int(os.environ.get("DEEP_RESEARCH_WALLET_MAX_TOKENS", "10000000"))
+DEEP_RESEARCH_WALLET_MAX_OUTPUT_TOKENS = int(
+    os.environ.get("DEEP_RESEARCH_WALLET_MAX_OUTPUT_TOKENS", "64000")
+)
+# Past this size of the conversation the report is asked for; the wallet takes 8M characters
+DEEP_RESEARCH_WALLET_MAX_CONVERSATION_CHARS = int(
+    os.environ.get("DEEP_RESEARCH_WALLET_MAX_CONVERSATION_CHARS", "2000000")
+)
+# Wallet runs at once; they count in no other limit of runs at once or of dollars
+DEEP_RESEARCH_WALLET_MAX_ACTIVE_RUNS = int(
+    os.environ.get("DEEP_RESEARCH_WALLET_MAX_ACTIVE_RUNS", "1")
+)
 # The usual shortest and longest time of a research, in minutes: shown with a plan and while it
 # runs, never as more than the limit above
 DEEP_RESEARCH_USUAL_MINUTES = tuple(

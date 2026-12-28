@@ -11,5 +11,8 @@ urlpatterns = [
     path("runs/<str:run_id>/start", views.start, name="research_start"),
     path("runs/<str:run_id>/sheet", views.source_sheet, name="research_source_sheet"),
     path("runs/<str:run_id>/stop", views.stop, name="research_stop"),
+    path("runs/<str:run_id>/turn", views.take_turn, name="research_take_turn"),
+    path("runs/<str:run_id>/turn/alive", views.page_alive, name="research_page_alive"),
+    path("runs/<str:run_id>/turn/answer", views.answer_turn, name="research_answer_turn"),
     path("active", views.active, name="research_active"),
 ]

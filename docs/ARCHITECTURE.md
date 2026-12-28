@@ -309,7 +309,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
 - One deep research to a chat: `runs` answers 409 `already_researched` in a conversation that has a
   run with status `done`. A run that ended any other way may be researched again.
-- Endpoints: `capability`, `preferences`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
+- Endpoints: `capability`, `preferences`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`,
+  `runs/<id>/turn|turn/alive|turn/answer` (below), `active`. The exact
   run object per status is in `server/research/tests/fixtures/contract/`.
 - A quote item must be word for word in the passage it cites. One that is almost so (a prefix
   letter, plene spelling, an abbreviation written out) is replaced by the passage's own words. An
@@ -403,7 +404,8 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
 - Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
   passage opened), `ResearchTrace` (the process of a
   recorded run), `ResearchPreference` (each
-  person's choice of where to search) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
+  person's choice of where to search), `ResearchRelayTurn` (the model turns of a wallet run) and
+  `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
 - The planner also names the run (`title`, "" if it gave none). Each source carries its book's
   Sefaria primary category (`category`): the `sefaria` backend's read gives it, otherwise
   `category.py` asks once per book beside the read, for at most 3 s, and "" stands for unknown.
@@ -412,6 +414,53 @@ Postgres run table -> worker (manage.py run_research_worker) -> model + read-onl
   `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report
   message stays.
 - A later turn of the conversation is given the report, up to 40,000 characters.
+
+### On the person's own AI account (`loop/relay.py`, `src/lib/researchWallet.js`)
+
+A trial for staff. The research stays on the server, with the same tools, ledger and report
+checks; only its model turns go to the person's account, through their page and the
+[AI Wallet](https://tensorpass.app) browser extension (`window.aiwallet`, no package in the
+widget). Planning and the guardrail stay on our key.
+
+```text
+worker --wallet -> stores a turn (ResearchRelayTurn) -> the page takes it (runs/<id>/turn)
+page -> wallet.request('chat') on the person's account -> runs/<id>/turn/answer
+worker --wallet -> runs the tools the answer asks for -> stores the next turn
+```
+
+- `DEEP_RESEARCH_WALLET=off|staff`, off by default. There is no `all`: staff means
+  `DEEP_RESEARCH_STAFF_USER_IDS`, also when `DEEP_RESEARCH_MODE` is `all`. For anyone else
+  `capability` has no `wallet` key and the turn addresses answer 404.
+- The plan card names the account and, under the button, says that a Claude plan login used this
+  way goes against Anthropic's terms. The server takes the account's name at the start; an
+  answer from another account ends the run. The check is the page's, so it is no guarantee.
+- The messages of each address are in `server/research/tests/wallet_fixtures.py`. One browser
+  tab holds a run's turns; another may take over once it was quiet for 90 s.
+- The page must stay open. One that is not heard from for
+  `DEEP_RESEARCH_WALLET_PAGE_WAIT_SECONDS` (300) ends the run (`page_gone`). A long model answer
+  does not, as the page says it is there every 10 s. The other two ends of its own are
+  `wallet_limit` (the account's or the run's token limit) and `wallet_error`. With passages read
+  the report is partial, else the run failed.
+- Its limits are tokens, not dollars: `DEEP_RESEARCH_WALLET_MAX_TOKENS` (10M) a run. Time and
+  tool calls are as for any run. Wallet runs count in `DEEP_RESEARCH_WALLET_MAX_ACTIVE_RUNS` (1)
+  and in no other limit of runs at once or of dollars; they do count in the daily runs.
+- Only `run_research_worker --wallet` takes them, so that one that waits for its page holds up
+  no other research. It needs no Anthropic key. With the setting off, a normal worker ends
+  whatever wallet runs are left, without a model.
+- The stored turns hold the whole conversation with the model. They are deleted when the run
+  ends, is deleted or is purged. Nothing of a wallet run goes to Braintrust, its plan included.
+- What the account's provider receives: the research prompt, the question, the plan, the notes
+  and every passage read, under that account's own terms.
+
+**Turn it on** in the preview of the pull request that `server/scripts/serve.sh` names: set
+`DEEP_RESEARCH_WALLET=staff` and the testers' ids in `DEEP_RESEARCH_STAFF_USER_IDS`, and
+redeploy. `serve.sh` then migrates once and runs both workers. **Turn it off:** remove
+`DEEP_RESEARCH_WALLET` (or set `off`) and redeploy.
+
+**A tester** installs AI Wallet, connects one account and gives the site that account, not Auto.
+The wallet allows a site 2,000,000 tokens a day by default, which one research will usually pass:
+in the wallet's Settings, raise the daily token limit to 50,000,000 (10,000,000 at least). There
+too, a longer automatic lock (up to 4 hours) saves unlocking it during a long research.
 
 ### Record of runs (`research/record.py`)
 
@@ -467,7 +516,7 @@ exception is the preview of the pull request named by `PREVIEW_PR` in `server/sc
 research is on there for everyone signed in (`DEEP_RESEARCH_MODE` overrides that), and the worker
 runs beside the web server. There `capability` shows the check of search by meaning, and runs are recorded in the
 Braintrust project "Deep Research", each with its process. It first migrates the `research` app alone, because all previews share
-one database.
+one database. With `DEEP_RESEARCH_WALLET=staff` it runs a second worker there, `--wallet`.
 
 ## Directory Structure
 
