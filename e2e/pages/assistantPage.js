@@ -591,6 +591,20 @@ export class AssistantPage {
       .getByRole('button', { name: t(`assistant.research.${key}`), exact: true });
   }
 
+  // A research on the person's own AI account
+
+  /** Start on the account the wallet names. */
+  ownAccountButton(account) {
+    return this.research.getByRole('button', {
+      name: t('assistant.research.wallet.start').replace('{account}', account), exact: true
+    });
+  }
+
+  /** A line about the person's own account, with its name filled in. */
+  walletText(key, account = 'Claude') {
+    return this.research.getByText(t(`assistant.research.wallet.${key}`).replace('{account}', account));
+  }
+
   get planEditor() {
     return this.research.getByRole('textbox', { name: t('assistant.research.edit.label') });
   }
