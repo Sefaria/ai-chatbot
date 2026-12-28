@@ -36,3 +36,8 @@ installed (`server/venv` is used when there) and Postgres at `DB_HOST`/`DB_PORT`
 127.0.0.1:55442, `DB_USER`/`DB_PASSWORD` test/test), with a user that may create databases. It
 makes and drops its own database. Without Postgres it is skipped; `RESEARCH_LIVE=required`
 (set in CI) makes that a failure.
+
+`e2e/research-wallet-live.spec.js` does the same for a research on the person's own AI account,
+with the second worker (`--wallet`) and a pretend wallet (`e2e/support/fakeWallet.js`): no real
+wallet, account or model. One test closes the tab and waits 20 s for the run to end. The widget's
+side alone is `e2e/research-wallet.spec.js`, against a mocked server.
