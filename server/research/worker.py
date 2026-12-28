@@ -5,6 +5,10 @@ true: done, partial, stopped or failed.
 A claim is a lease that a heartbeat renews. A run whose lease ran out is taken up once more
 from its ledger and notes, within its original limits; after a second crash it ends with what
 was checked. A stop beats any result that arrives after it.
+
+A run on the person's own AI account is taken by a worker of its own (`wallet=True`), so that
+it never holds up another. Its research has no model of ours to fall back on. A normal worker
+takes one only while the setting is off, and ends it without a model.
 """
 
 import asyncio
@@ -28,9 +32,10 @@ from chat.models import ChatMessage, ChatSession, ConversationSummary
 from . import lead, record, states
 from .agent import ResearchAgent, add_event
 from .backends import backend_factory as chosen_backend
-from .budget import Budget
+from .budget import Budget, TokenBudget
 from .ledger import Ledger
-from .loop.base import LoopResult, ModelLoop
+from .loop.base import LoopResult, ModelLoop, Usage
+from .loop.relay import RelayLoop
 from .models import ResearchRun, ResearchWorker
 from .planner import make_plan
 from .report import Report, parse_finding, partial, to_markdown
@@ -52,6 +57,14 @@ _FAILED_TEXT = {
     "he": "לא ניתן היה להשלים את המחקר.",
 }
 _SUMMARY_CHARS = 1500
+_WALLET_ENDS = (states.PAGE_GONE, states.WALLET_LIMIT, states.WALLET_ERROR)
+
+
+def _model_of(run: ResearchRun) -> str:
+    """The model of ours that led the run; "" when the person's account did the research."""
+    if run.provider == ResearchRun.WALLET:
+        return ""
+    return run.model or settings.DEEP_RESEARCH_MODEL
 
 
 class Watch:
@@ -108,9 +121,13 @@ class Watch:
 
 
 class Worker:
-    def __init__(self, loop: ModelLoop, backend_factory=None):
+    def __init__(self, loop: ModelLoop | None, backend_factory=None, wallet: bool = False):
         """`backend_factory` makes a run's library from its base URL. One with a check()
-        says when there is none to research in; by default the settings choose it."""
+        says when there is none to research in; by default the settings choose it.
+
+        A `wallet` worker takes only the runs on the person's own account, and needs no `loop`.
+        """
+        self.wallet = wallet
         self.id = f"worker-{uuid.uuid4().hex[:12]}"
         self.loop = loop
         self.backend_factory = backend_factory or chosen_backend()
@@ -175,7 +192,7 @@ class Worker:
         self.shutting_down = True
 
     def heartbeat(self) -> None:
-        row = {"seen_at": timezone.now()}
+        row = {"seen_at": timezone.now(), "kind": ResearchRun.WALLET if self.wallet else ""}
         if self.meaning:
             row |= {"meaning_check": self.meaning, "meaning_checked_at": self._meaning_checked}
         ResearchWorker.objects.update_or_create(worker_id=self.id, defaults=row)
@@ -225,12 +242,20 @@ class Worker:
             with contextlib.suppress(states.WrongState):
                 states.move(run_id, S.EXPIRED)
 
+    def _takes(self) -> Q:
+        """Which runs are this worker's."""
+        theirs = Q(provider=ResearchRun.WALLET)
+        if self.wallet:
+            return theirs
+        # With the setting off no wallet worker may be there, so any worker ends them
+        return ~theirs if settings.DEEP_RESEARCH_WALLET == "staff" else Q()
+
     @transaction.atomic
     def claim(self, statuses: tuple = _WORKABLE) -> ResearchRun | None:
         free = Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=timezone.now())
         run = (
             ResearchRun.objects.select_for_update(skip_locked=True)
-            .filter(free, status__in=statuses)
+            .filter(free, self._takes(), status__in=statuses)
             .order_by("created_at")
             .first()
         )
@@ -254,7 +279,11 @@ class Worker:
 
     def _loop_for(self, run: ResearchRun, budget: Budget, stage: str) -> ModelLoop:
         """The loop of the run's lead model; which another takes over if it refuses. Each is
-        watched when the run is recorded (trace.py)."""
+        watched when the run is recorded (trace.py).
+
+        The research of a wallet run has the person's account and nothing else."""
+        if stage == "research" and run.provider == ResearchRun.WALLET:
+            return RelayLoop(run.pk, run.account, budget)
         if not run.model:
             return traced(self.loop, run, stage)
         loop = traced(self.loop.with_model(run.model), run, stage)
@@ -331,14 +360,18 @@ class Worker:
             )
 
     async def _research(self, run: ResearchRun) -> None:
-        budget = Budget(run)
+        wallet = run.provider == ResearchRun.WALLET
+        budget = TokenBudget(run) if wallet else Budget(run)
         watch = Watch(self, run, budget)
         backend = self.backend_factory(run.sefaria_base_url)
         agent = ResearchAgent(run, backend, self._loop_for(run, budget, "research"), budget)
-        result = None
+        off = wallet and settings.DEEP_RESEARCH_WALLET != "staff"
+        # With the setting off the account may not be asked: the run ends as if it could not answer
+        result = LoopResult("", states.WALLET_ERROR, Usage()) if off else None
         try:
             # A third claim means two crashes: end with what there is, without a model.
-            if run.status == S.RUNNING and run.attempt <= MAX_ATTEMPTS and not budget.exceeded():
+            again = run.attempt <= MAX_ATTEMPTS and not budget.exceeded()
+            if run.status == S.RUNNING and again and not off:
                 try:
                     async with watch.watching():
                         if not watch.should_stop():
@@ -366,6 +399,8 @@ class Worker:
             return agent.limit_hit
         if watch.reason in ("time_limit", "cost_limit"):
             return watch.reason
+        if result and result.ended in _WALLET_ENDS:
+            return result.ended
         ended = {"max_turns": "tool_limit", "budget": "cost_limit"}
         return agent.limit_hit or (result and ended.get(result.ended)) or budget.exceeded()
 
@@ -384,6 +419,8 @@ class Worker:
         ledger = Ledger(run)
         report, draft = agent.report, agent.draft
         notes = [parse_finding(note) for note in run.notes]
+        # What a partial report says of itself: an account or a page that went is no limit
+        why = "failed" if limit in (states.PAGE_GONE, states.WALLET_ERROR) else "limit"
 
         if run.status == S.STOPPING and draft:  # checked before the stop
             to, reason, report = S.STOPPED, "user", draft
@@ -392,12 +429,14 @@ class Worker:
             to, reason, report = S.STOPPED, "user", partial(ledger, notes, "stopped")
         elif report:
             to, reason = (S.PARTIAL, limit) if limit else (S.DONE, "")
-            report.partial, report.partial_reason = bool(limit), "limit" if limit else None
+            report.partial, report.partial_reason = bool(limit), why if limit else None
         elif draft:  # never handed in: shown, and the run is not done
             to, reason, report = S.PARTIAL, limit or "error", draft
-            report.partial, report.partial_reason = True, "limit" if limit else "failed"
+            report.partial, report.partial_reason = True, why if limit else "failed"
+        elif limit in _WALLET_ENDS and not ledger.count():
+            to, reason, report = S.FAILED, limit, None
         elif limit:
-            to, reason, report = S.PARTIAL, limit, partial(ledger, notes, "limit")
+            to, reason, report = S.PARTIAL, limit, partial(ledger, notes, why)
         elif ledger.count():
             to, reason, report = S.PARTIAL, "error", partial(ledger, notes, "failed")
         else:
@@ -422,7 +461,7 @@ class Worker:
             run.id,
             to,
             reason,
-            run.model or settings.DEEP_RESEARCH_MODEL,
+            _model_of(run) or run.provider,
             ledger.count(),
             run.tool_calls,
             run.cost_usd,
@@ -448,7 +487,7 @@ class Worker:
             message_kind=REPORT_KIND,
             status=ChatMessage.Status.SUCCESS if report else ChatMessage.Status.FAILED,
             tool_calls_count=run.tool_calls,
-            model_name=run.model or settings.DEEP_RESEARCH_MODEL,
+            model_name=_model_of(run),
             total_cost_usd=run.cost_usd,
         )
         if question:

@@ -356,5 +356,6 @@ class TracedLoop:
 
 
 def traced(loop, run: ResearchRun, stage: str):
-    """`loop`, watched when the run is to be recorded."""
-    return TracedLoop(loop, Trace(run, stage)) if run.trace else loop
+    """`loop`, watched when the run is to be recorded. Nothing of a wallet run is."""
+    recorded = run.trace and run.provider != ResearchRun.WALLET
+    return TracedLoop(loop, Trace(run, stage)) if recorded else loop
