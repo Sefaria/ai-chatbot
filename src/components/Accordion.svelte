@@ -1,7 +1,8 @@
 <script>
   import { _ } from 'svelte-i18n';
 
-  let { kind, expanded = false, onToggle, children } = $props();
+  // `title` replaces the two built-in show/hide titles.
+  let { kind, title, expanded = false, onToggle, children } = $props();
 
   const titleKey = $derived(
     kind === 'topics'
@@ -15,10 +16,10 @@
 </script>
 
 <div class="lc-accordion">
-  <button class="lc-accordion-header" aria-expanded={expanded} onclick={toggle}
+  <button class="lc-accordion-header" class:titled={title} aria-expanded={expanded} onclick={toggle}
     data-feature-name={kind === 'thought' ? 'thinking_steps_toggle' : undefined}
     data-element-shown-name={kind === 'thought' ? 'thinking_steps_toggle_shown' : undefined}>
-    <span class="lc-accordion-title">{$_(titleKey)}</span>
+    <span class="lc-accordion-title">{title ?? $_(titleKey)}</span>
     <svg class="lc-accordion-chevron" class:expanded width="18" height="18" viewBox="0 0 24 24"
       fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
       <path d="m6 9 6 6 6-6"/>
@@ -40,5 +41,5 @@
   .lc-accordion-chevron { transition: transform 0.15s ease; flex: none; }
   .lc-accordion-chevron.expanded { transform: rotate(180deg); }
   .lc-accordion-slot { display: flex; flex-direction: column; gap: 0; margin-top: 8px; }
-  :global(.interface-hebrew) .lc-accordion-header { flex-direction: row-reverse; }
+  :global(.interface-hebrew) .lc-accordion-header:not(.titled) { flex-direction: row-reverse; }
 </style>

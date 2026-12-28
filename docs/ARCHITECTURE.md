@@ -77,6 +77,10 @@ sequenceDiagram
 ```
 
 
+With deep research on, a turn in a conversation that has a research report also carries the owner's
+latest one (`research/history.py`, capped), as a data section of the agent's system prompt after the
+core prompt; the guardrail does not see it.
+
 ## Agent Architecture (`server/chat/V2/agent/`)
 
 ### Why the split exists
@@ -220,6 +224,7 @@ Defined in `server/chat/urls.py`.
 | `/api/history/conversations` (and `/<session_id>`) | GET, PATCH, DELETE | Saved conversations; same token requirement as `/api/history` |
 | `/api/admin/reload-prompts` | POST | Prompt cache invalidation; requires header `X-Admin-Token` equal to `ADMIN_API_TOKEN` (403 when missing, wrong or the env var is unset) |
 | `/api/health` | GET | Health endpoint |
+| `/api/v2/research/...` | POST | Deep research (see below); 404 when off or not allowed |
 
 ### Streaming final SSE message payload (shape)
 
@@ -270,6 +275,199 @@ Defined in `server/chat/urls.py`.
   }
 }
 ```
+
+## Dictation (`src/lib/dictation.js`, `DictationButton.svelte`)
+
+A microphone beside Send writes speech into the text box, in ordinary chat and deep research
+alike; it never sends. It uses the browser's own speech recognition, so it shows only where the
+browser has it, and the sound may go to the browser's maker (a one-time line says so). Nothing is
+recorded, sent to our server or logged by the widget.
+
+While it listens, a small wave of bars shows the voice (`VoiceWave.svelte`). Desktop Chrome and
+Edge measure its loudness with a second stream of their own (`src/lib/voiceLevel.js`), closed
+with the listening. Phones, tablets and Safari do not open one, since it can silence
+recognition there: their wave moves with the recognizer's own events. It listens in the interface language.
+It shows only to someone the server offers deep research to (the state that shows the Deep
+research chip), and then in ordinary chat too. A host can set the attribute `dictation="true"`
+to show it without research, or `dictation="false"` to hide it. A change of user closes the
+microphone.
+
+## Deep Research (`server/research/`)
+
+A large question, researched over many steps, with a report whose quotes are checked in code.
+Off by default: `DEEP_RESEARCH_MODE=off|staff|all`, decided on the server from the verified token.
+When a signed-in user opens the panel, the widget sends one capability request, also when the flag is off.
+
+```text
+widget -> /api/v2/research/ (POST, records what the person asked for)
+       <- polls the run every 2 s
+Postgres run table -> worker (manage.py run_research_worker) -> model + read-only library tools
+                   -> report checked against the passages opened -> ChatMessage in history
+```
+
+- A run goes `planning` -> `needs_answer`? -> `plan_ready` -> `queued` -> `running` and ends
+  `done`, `partial`, `stopped`, `failed`, `cancelled` or `expired`. `states.py` makes every move.
+- One deep research to a chat: `runs` answers 409 `already_researched` in a conversation that has a
+  run with status `done`. A run that ended any other way may be researched again.
+- Endpoints: `capability`, `preferences`, `runs`, `runs/<id>`, `runs/<id>/answer|start|stop`, `active`. The exact
+  run object per status is in `server/research/tests/fixtures/contract/`.
+- A quote item must be word for word in the passage it cites. One that is almost so (a prefix
+  letter, plene spelling, an abbreviation written out) is replaced by the passage's own words. An
+  added or dropped word, another word, a changed negation, or two places that fit about equally
+  well remove it, as does anything further off. Quoted words inside a claim must be exact.
+- A report with problems gets one repair: the model sends only the corrected items, by id, with
+  `correct_report`, and the whole report is checked again. If time or money runs out meanwhile,
+  the first report stands without what failed. Research stops early enough to leave
+  `DEEP_RESEARCH_REPORT_RESERVE_SECONDS` (900) and money for this. A report of the wrong shape
+  may be sent three times.
+- The money kept is the larger of `DEEP_RESEARCH_REPORT_RESERVE_USD` (3) and what the newest
+  message's context (input, cache read and cache write) costs at its model's cache-write price,
+  plus $1.5 (`REPORT_USD`, `budget.py`) for the report and one correction: after the prompt cache
+  expired, writing the report costs the whole conversation again. At 850K tokens that is $5.75 on
+  Opus 5.6 and $3.63 on Sonnet 5.6. A shortened conversation or another model lowers it with its
+  next message. Before the first message, and without a price, the setting alone counts. It is
+  never more than half the run's limit, so that a run with a small limit still does research.
+- The limits are a safety net a normal run should not reach: 5400 s, 600 tool calls and $12 a
+  run, $90 a day for the site, 2 runs at once. The time shown with a plan and behind the progress
+  bar is the usual one, `DEEP_RESEARCH_USUAL_MINUTES` (10,40), capped by the limit. The model is
+  told none of these numbers.
+- The CLI would shorten a 1M model's conversation near 400K tokens, to save money. A research
+  sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 900000 (`loop/claude_sdk.py`), so that it is shortened
+  only near 867K, where one turn of 128K still fits. The CLI caps the value at a smaller model's
+  window.
+- A plan is 3 to 7 steps (8 after editing), each one string: a title, then a "- " line for each
+  question under it. `plan_report` (`planReport`) says what the report will contain. The planner
+  may first take 4 quick looks into the library, which write no step and take no tool call.
+- Before its report the model calls `review` (no tool call is counted): the answer says what was
+  opened for each line of the plan, what was opened and is in no note, and which works the
+  searches found and nothing was opened from. The first report sent without one is sent back once;
+  what holds of it is kept as a draft, not handed in. A Stop gives the person the draft. A shutdown
+  gives a run with only a draft back, to be resumed; any other end of it (a limit, an error, a
+  refusal, no second report) is `partial` with that reason and shows the draft. A turn that ends
+  without a report is answered with "go on", at most twice.
+- The person's words and the run's notes reach the planner and the research between tags
+  (`tags.py`); a closing tag inside them is defused. What is stored and shown is not changed.
+- The planner thinks at `medium`; research at `DEEP_RESEARCH_EFFORT` (`high`). A turn may write
+  128,000 tokens.
+- The worker holds a lease with a heartbeat. After a crash a run is resumed once. Time, tool
+  calls, dollars, daily runs and runs at once are limited in code.
+- The library is behind a small interface (`backends/base.py`: find, browse, read, links,
+  resolve), chosen by `DEEP_RESEARCH_BACKEND`. The worker refuses an unknown value at startup and
+  never uses one backend in the other's place.
+  - `pageindex` (default): the [sefaria-pageindex](https://github.com/Sefaria/sefaria-pageindex)
+    service, an MCP server over streamable HTTP at `PAGEINDEX_MCP_URL`, with `PAGEINDEX_TOKEN` in
+    the Authorization header only. A run keeps a small pool of connections, one for each call while
+    it lasts; a call that does not get through is retried on another within 60 s (the service restarts daily), then the model is told the
+    library could not answer. Calls, answer size (1 MB) and calls at once are bounded.
+  - `sefaria`: the Sefaria API.
+- In a Hebrew research `read` gives the source-language text only, and English for a passage or
+  segment with no source; its `translation` input adds the translation. The cut counts what is
+  given, and the ledger holds what was shown. An English research reads both.
+- The lead model (`lead.py`) plans, researches and writes. `DEEP_RESEARCH_MODEL` is Opus 5.6 by
+  default. `DEEP_RESEARCH_MODEL_CHOICES` (Opus 5.6 and Sonnet 5.6; none when it is set but empty,
+  or when only another model is set) lists what a person may choose in `preferences`, that default
+  among them. A run takes the choice when it is created, for its plan, and again when it is
+  started (`ResearchRun.model`); it does not go back to a model refused while planning. The worker
+  refuses to start while a listed model has no price. An Opus whose first call the API refuses
+  (400, 403, 404) gives way to Sonnet, once. A model that refuses a task (`stop_reason: refusal`)
+  gives way to the other of the two, once, with a new task message that holds the notes and the
+  passages opened; refused again, the run ends with what the notes hold. A refusal while a
+  handed-in report waits for its correction starts nothing again: that report is the result.
+  The run and the report's stats say which model led. The models the CLI falls back to by itself
+  are priced in `model_pricing.json`.
+- What a run searches with is the person's choice (`sources.py`, table `ResearchPreference`, all
+  on by default): `pageindex` (the backend's word search, under either backend), `semantic`,
+  `topics` and `dictionaries`; one of the first two stays on. It is copied to the run
+  (`search_sources`) when the run is started; empty means all. Reading, browsing, links and
+  resolving always come from the backend, so the worker needs it in every case.
+  - `find` asks the enabled searches at once and merges them by reciprocal rank (k = 60), one
+    line per ref, at most 30 (25 asked of the word search, 15 of search by meaning). Beside another, the word search has 8 s. Search by meaning
+    (`/api/knn-search`) has 14 s a try, and one second try after a timeout, 502, 503 or 504 when
+    the run has time for it; the other's results are held meanwhile. One that is slow or fails is
+    named in the answer and the other stands, and the event says why (`searches[].failed`:
+    `no_key`, `refused`, `slow`, `failed`). It needs `SEFARIA_API_KEY`. It can be held to one
+    book (by its exact Sefaria title), not to a category.
+  - The worker makes one search by meaning when it starts, and every 10 minutes while that does
+    not work; the result is on its `ResearchWorker` row. `capability` shows it as `semanticCheck`
+    to staff, and to all who may research where `DEEP_RESEARCH_SHOW_CHECKS=true` (previews).
+  - `topic` and `dictionary` (`search.py`) exist only when switched on, and the prompt names
+    them only then. Their answers are leads: only a passage that was read can be cited.
+- `read` gives up to 52,000 characters of a passage. `links` counts the commentaries by work,
+  lets them take turns in what it lists, and takes a `work` to list one. `resolve` offers close
+  names when there is no such ref.
+- While there is no address, or the service does not answer or refuses the token, the worker
+  logs why, takes no run that needs the library and does not count as available, so research
+  shows as unavailable. A stopped run is still ended.
+- PageIndex gives no version titles: a passage has its Hebrew or Aramaic and its English text,
+  reports leave the version out, and a translation found in it is labelled as from the library.
+- Tables: `ResearchRun`, `ResearchEvent` (visible steps), `ResearchSource` (full text of each
+  passage opened), `ResearchTrace` (the process of a
+  recorded run), `ResearchPreference` (each
+  person's choice of where to search) and `ResearchWorker` (heartbeat). The question and report are `ChatMessage` rows.
+- The planner also names the run (`title`, "" if it gave none). Each source carries its book's
+  Sefaria primary category (`category`): the `sefaria` backend's read gives it, otherwise
+  `category.py` asks once per book beside the read, for at most 3 s, and "" stands for unknown.
+- History carries `researchRunId` on a run's messages and `researchStatus` on list rows. Deleting
+  a conversation deletes its research; the emptied run row stays for the daily limits.
+  `manage.py purge_research` removes runs older than `RESEARCH_RETENTION_DAYS`; the report
+  message stays.
+- A later turn of the conversation is given the report, up to 40,000 characters.
+
+### Record of runs (`research/record.py`)
+
+`DEEP_RESEARCH_BRAINTRUST_PROJECT` (empty, the default: off) names a Braintrust project that gets
+one trace for each run created while it is set, after the run has ended in any way: the question,
+the plan as proposed and as started, model, sources, every step, the refs of the passages opened
+(not their text), the report, what the checks replaced or removed, cost, tokens, time, stop
+reason, commit, and whether a follow-up was asked or a source sheet made (the trace is then sent
+again, also when that happens while it is being sent). The person appears by the hashed id chat uses. Copying and downloading are not recorded.
+Under each trace's root span is the run's **process**, to find what to optimise (`trace.py`, table
+`ResearchTrace`): a child span for each turn of the model (tokens by kind, with cache writes by 5
+min and 1 h when the API says, cost by the pricing file, stop reason, text, thinking text if any,
+the tools it called), each tool call of the planner and the research (whole input, the first 4,000
+characters of the answer, error, duration; for `find` the seconds and hits of each search), each
+compaction of the context (tokens before and after, estimated cost) and each model loop (model,
+effort, limits, how it ended, refusal category, the provider's cost, "go on" reminders). A tool span
+sits under the turn that asked for it, when that can be told. A turn's context is as full as its
+input, cache read and cache write together. A turn cut off by a stop has an estimated output
+(`estimated`). A recorded run asks the API for summarized thinking, which goes to the turn's row and
+nowhere else; other runs ask as before. Braintrust adds up the tokens and cost of all spans, so the
+root span's metrics hold only what no child has (the guardrail, a provider's higher figure); the
+run's whole cost and tokens are in its metadata. Spans are sent in requests of about 3 MB, with ids
+made from the run and the row's `seq`, so sending again replaces them. Rows are written only for a
+run that is to be recorded, beside the work and after each call has answered: a write that fails is
+logged (type only) and the research goes on. Writing shares the worker's database thread, so the
+database cuts off a statement of it after 2 s and the end of a loop waits at most 5 s for its rows.
+So production, with the setting empty, keeps no process.
+
+The worker sends it beside its work, each request limited to 10 s; a failure is logged (type and
+status only) and tried again. It needs `BRAINTRUST_API_KEY`, and `BRAINTRUST_LOGGING_ENABLED=false`
+turns it off too. Otherwise research text goes to no trace: the model loop and the guardrail run
+outside tracing.
+
+**Production:** leave the setting empty until a privacy decision is made. It sends what people
+ask and are answered to a third party, where it outlives `purge_research`. Deleting a
+conversation deletes its `ResearchTrace` rows at once and takes its root and child spans back from
+Braintrust, but the latter only while the setting is still on. `purge_research` removes the rows
+with their runs and takes nothing back from Braintrust; while the setting is on it keeps the empty
+row of a deleted run until its spans are taken back.
+
+`manage.py export_research_runs [--days N] [--no-trace]` writes the same records, of every run
+still in the database (90 days), as JSON lines, each with its process under `trace` unless
+`--no-trace`. It holds research text: keep the file as such.
+
+**Production needs, beyond the web server:** a separate long-running worker process from the same
+image, with the same database and keys and a writable temporary folder, and a daily
+`purge_research` job. The worker also needs `PAGEINDEX_MCP_URL` and `PAGEINDEX_TOKEN` (a secret)
+and network access to that service, or `DEEP_RESEARCH_BACKEND=sefaria`. Without a live worker
+the widget shows research as unavailable.
+
+**A Coolify PR preview** is one container, normally with only gunicorn and no `migrate`. The
+exception is the preview of the pull request named by `PREVIEW_PR` in `server/scripts/serve.sh`:
+research is on there for everyone signed in (`DEEP_RESEARCH_MODE` overrides that), and the worker
+runs beside the web server. There `capability` shows the check of search by meaning, and runs are recorded in the
+Braintrust project "Deep Research", each with its process. It first migrates the `research` app alone, because all previews share
+one database.
 
 ## Directory Structure
 

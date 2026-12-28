@@ -76,6 +76,7 @@ cleanup() {
     echo
     echo -e "${BLUE}Shutting down...${NC}"
     [ -n "$BACKEND_PID" ] && kill $BACKEND_PID 2>/dev/null && echo -e "${GREEN}✓${NC} Backend stopped"
+    [ -n "$WORKER_PID" ] && kill $WORKER_PID 2>/dev/null && echo -e "${GREEN}✓${NC} Research worker stopped"
     [ -n "$FRONTEND_PID" ] && kill $FRONTEND_PID 2>/dev/null && echo -e "${GREEN}✓${NC} Frontend stopped"
     exit 0
 }
@@ -115,6 +116,23 @@ if ! kill -0 $BACKEND_PID 2>/dev/null; then
     exit 1
 fi
 echo -e "${GREEN}✓${NC} Backend on http://localhost:8001"
+
+# --- Start Research Worker (only when deep research is on) ---
+RESEARCH_MODE=$(
+    cd server
+    source venv/bin/activate
+    python -c "import chatbot_server.settings as s; print(s.DEEP_RESEARCH_MODE)" 2>> "$LOG_DIR/worker.log"
+)
+if [ -n "$RESEARCH_MODE" ] && [ "$RESEARCH_MODE" != "off" ]; then
+    (
+        cd server
+        source venv/bin/activate
+        export DJANGO_SETTINGS_MODULE=chatbot_server.settings
+        exec python manage.py run_research_worker
+    ) > "$LOG_DIR/worker.log" 2>&1 &
+    WORKER_PID=$!
+    echo -e "${GREEN}✓${NC} Research worker (log: $LOG_DIR/worker.log)"
+fi
 
 # --- Start Frontend ---
 echo -e "${BLUE}Starting frontend...${NC}"

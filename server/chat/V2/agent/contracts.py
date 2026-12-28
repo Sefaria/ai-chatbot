@@ -49,6 +49,8 @@ class MessageContext:
 
     summary_text: str | None = None
     page_url: str | None = None
+    # The conversation's research report, for the agent only (not the guardrail).
+    report_text: str | None = None
     session_id: str | None = None
     origin: str | None = None
     is_staff: bool = False

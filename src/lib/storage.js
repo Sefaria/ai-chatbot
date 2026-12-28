@@ -77,6 +77,7 @@ export const STORAGE_KEYS = {
   ANON_ID: 'anon_id',
   ANON_LIMIT_REACHED: 'anon_limit_reached',
   ANON_RESPONSES_REMAINING: 'anon_responses_remaining',
+  DICTATION_NOTICE: 'dictation_notice',
   // Whether the signed-in user had saved chats last time history loaded, so its search
   // button starts out enabled or disabled before the list arrives
   HAS_CONVERSATIONS: 'has_conversations',

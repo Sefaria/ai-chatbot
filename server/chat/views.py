@@ -18,6 +18,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from research.history import discard_session, mark_conversations, mark_messages
+
 from .auth.auth_service import usable_token_secret
 from .models import ChatMessage, ChatSession
 from .serializers import HistoryMessageSerializer
@@ -312,7 +314,7 @@ def history(request):
 
     return Response(
         {
-            "messages": serializer.data,
+            "messages": mark_messages(serializer.data, session_id, user_id_candidates),
             "hasMore": has_more,
             "session": session_info,
         }
@@ -352,7 +354,9 @@ def conversation_list(request):
 
     return Response(
         {
-            "conversations": [_session_summary(session) for session in sessions],
+            "conversations": mark_conversations(
+                [_session_summary(session) for session in sessions], user_id_candidates
+            ),
             "hasMore": offset + len(sessions) < total,
             "total": total,
             "limit": limit,
@@ -386,9 +390,11 @@ def conversation_detail(request, session_id: str):
         session.title = title
         session.title_updated_at = timezone.now()
         session.save(update_fields=["title", "title_updated_at"])
-        return Response({"conversation": _session_summary(session)})
+        [conversation] = mark_conversations([_session_summary(session)], user_id_candidates)
+        return Response({"conversation": conversation})
 
     if request.method == "DELETE":
+        discard_session(session.session_id)
         now = timezone.now()
         session.is_deleted = True
         session.deleted_at = now
@@ -401,10 +407,11 @@ def conversation_detail(request, session_id: str):
         session_id=session.session_id,
     ).order_by("server_timestamp")
     serializer = HistoryMessageSerializer(messages, many=True)
+    [conversation] = mark_conversations([_session_summary(session)], user_id_candidates)
     return Response(
         {
-            "conversation": _session_summary(session),
-            "messages": serializer.data,
+            "conversation": conversation,
+            "messages": mark_messages(serializer.data, session.session_id, user_id_candidates),
             "session": {
                 "turnCount": session.turn_count,
                 "totalTokens": (session.total_input_tokens or 0)

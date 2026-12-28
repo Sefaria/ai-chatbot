@@ -1,0 +1,39 @@
+{
+  "primary_category": "Talmud",
+  "ref": "Berakhot 2a",
+  "heRef": "ברכות ב׳ א",
+  "textDepth": 2,
+  "sections": [
+    "2a"
+  ],
+  "toSections": [
+    "2a"
+  ],
+  "sectionRef": "Berakhot 2a",
+  "versions": [
+    {
+      "versionTitle": "William Davidson Edition - Vocalized Aramaic",
+      "language": "he",
+      "actualLanguage": "he",
+      "languageFamilyName": "hebrew",
+      "direction": "rtl",
+      "text": [
+        "<big><strong>מֵאֵימָתַי</strong></big> קוֹרִין אֶת שְׁמַע בָּעֲרָבִין? מִשָּׁעָה שֶׁהַכֹּהֲנִים נִכְנָסִים לֶאֱכוֹל בִּתְרוּמָתָן. עַד סוֹף הָאַשְׁמוּרָה הָרִאשׁוֹנָה. דִּבְרֵי רַבִּי אֱלִיעֶזֶר.",
+        "וַחֲכָמִים אוֹמְרִים: עַד חֲצוֹת.",
+        "רַבָּן גַּמְלִיאֵל אוֹמֵר עַד שֶׁיַּעֲלֶה עַמּוּד הַשַּׁחַר."
+      ]
+    },
+    {
+      "versionTitle": "Example translation",
+      "language": "en",
+      "actualLanguage": "en",
+      "languageFamilyName": "english",
+      "direction": "ltr",
+      "text": [
+        "<b>From when</b> is the evening <i>Shema</i> recited? Until the first watch ends.",
+        "And the Sages say: Until midnight.",
+        "Rabban Gamliel says: Until dawn.<sup class=\"footnote-marker\">a</sup><i class=\"footnote\"><b>a word </b>A note with <i>nested</i> italics.</i>"
+      ]
+    }
+  ]
+}

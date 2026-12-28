@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "chatbot_server.test_settings"
 python_files = ["test_*.py", "*_test.py"]
-testpaths = ["chat", "mcp_auth", "."]
+testpaths = ["chat", "mcp_auth", "research", "."]
 addopts = "-v --tb=short"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -32,4 +32,4 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["chat", "chatbot_server"]
+known-first-party = ["chat", "chatbot_server", "research"]
