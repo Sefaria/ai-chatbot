@@ -173,6 +173,52 @@ test('after a reload the same tab picks the run up again, from its first message
   expect((await wallet.chats())[0].params.messages).toEqual(MESSAGES);
 });
 
+test('a second tab with the same stored id is another page to the server', async ({ page, context }) => {
+  const { wallet, server } = await answering(page, context);
+  const { clientId } = server.bodies('turn')[0];
+  // As the browser's Duplicate tab: a window opened by the page starts with its sessionStorage
+  const [copy] = await Promise.all([
+    context.waitForEvent('page'),
+    page.evaluate(() => { window.open('about:blank'); })
+  ]);
+  const second = await fakeWallet(copy);
+  server.errors.turn = { status: 409, json: { error: 'held_elsewhere' } };
+  const asked = server.bodies('turn').length;
+  await copy.goto(page.url());
+  await new AssistantPage(copy).open();
+  await expect.poll(() => server.bodies('turn').length).toBeGreaterThan(asked);
+  expect(server.bodies('turn')[asked].clientId).not.toBe(clientId);
+  expect(await second.chats()).toEqual([]);
+  expect(await wallet.chats()).toHaveLength(1);
+});
+
+test('after a reload with the panel closed the run is still answered', async ({ page, context }) => {
+  const { wallet, server, assistant } = await answering(page, context);
+  const { clientId } = server.bodies('turn')[0];
+  await assistant.close();
+  await page.reload();
+  await expect.poll(async () => (await wallet.chats()).length).toBe(1);
+  await expect(assistant.panel).toBeHidden();
+  expect(server.bodies('turn').at(-1).clientId).toBe(clientId);
+});
+
+test('while the model answers the page says it is still there, and drops a call that is over', async ({ page, context }) => {
+  // The time runs as usual, and can be moved on
+  await page.clock.install();
+  const { wallet, server } = await answering(page, context);
+  const { clientId } = server.bodies('turn')[0];
+  await page.clock.runFor(11_000);
+  await expect.poll(() => server.bodies('turn/alive').length).toBeGreaterThan(0);
+  expect(server.bodies('turn/alive')[0]).toEqual(expect.objectContaining({ clientId }));
+  expect((await wallet.chats())[0].aborted).toBe(false);
+
+  // The server now waits on another turn
+  server.turn = turnOf(2, NEXT);
+  await page.clock.runFor(11_000);
+  await expect.poll(async () => (await wallet.chats())[0].aborted).toBe(true);
+  expect(server.bodies('turn/answer')).toEqual([]);
+});
+
 test('a locked wallet keeps the turn and waits for a click', async ({ page, context }) => {
   const { assistant, wallet, server } = await setUp(page, context);
   server.turn = turnOf(1, MESSAGES);

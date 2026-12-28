@@ -6,6 +6,8 @@
 
 // How long the wallet has to announce itself before it counts as not installed
 const ANNOUNCE_WAIT_MS = 300;
+// How long to wait for a page that is going away to let go of its id
+const HOLD_WAIT_MS = 500;
 // How often the server hears that the page is there while the model answers
 const ALIVE_MS = 10_000;
 // Between two looks for a turn: the first, and the most
@@ -53,12 +55,33 @@ function store(key, value) {
   }
 }
 
-let ownId = null;
-function clientId() {
-  ownId ??= stored(CLIENT_KEY) || globalThis.crypto?.randomUUID?.() || `tab-${Math.random().toString(36).slice(2, 14)}`;
-  store(CLIENT_KEY, ownId);
-  return ownId;
+const newId = () => globalThis.crypto?.randomUUID?.() || `tab-${Math.random().toString(36).slice(2, 14)}`;
+
+/** False when another live page has this id. Held until this page goes. */
+function hold(id) {
+  if (!navigator.locks) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    // A short wait: after a reload the old page may not have let go yet
+    navigator.locks.request(`${CLIENT_KEY}:${id}`, { signal: AbortSignal.timeout(HOLD_WAIT_MS) }, () => {
+      resolve(true);
+      return new Promise(() => {});
+    }).catch(() => resolve(false));
+  });
 }
+
+// A duplicated tab starts with a copy of sessionStorage, so the stored id may be another's
+async function claimId() {
+  let id = stored(CLIENT_KEY) || newId();
+  if (!(await hold(id))) {
+    id = newId();
+    await hold(id);
+  }
+  store(CLIENT_KEY, id);
+  return id;
+}
+
+let ownId = null;
+const clientId = () => (ownId ??= claimId());
 
 /** The wallet runs this tab answers, to go on with after a reload, whatever chat is open then. */
 export function rememberedRuns() {
@@ -118,7 +141,7 @@ function errorOf({ code, status }) {
  */
 export function driveWalletRun({ api, runId, onState, onEnd }) {
   const stopped = new AbortController();
-  const client = clientId();
+  let client = null;
   let wallet = null;
   // The messages of the conversation, as the server sent them
   let held = { conversation: '', messages: [] };
@@ -210,6 +233,7 @@ export function driveWalletRun({ api, runId, onState, onEnd }) {
     wallet = await findWallet();
     // A browser with no wallet must not hold the run: it would keep it from ending
     if (!wallet) return onState('missing');
+    client = await clientId();
     // Unlocked in the wallet itself, with no click here
     const unlisten = wallet.onLink?.((link) => { if (link.connected) resume?.(); });
     let wait = LOOK_MS;

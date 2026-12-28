@@ -46,6 +46,7 @@
   import DictationButton from './DictationButton.svelte';
   import { createResearch } from '../lib/researchSession.svelte.js';
   import { historyStatusKey, viewOf } from '../lib/research.js';
+  import { rememberedRuns } from '../lib/researchWallet.js';
   import { hasMap } from '../lib/researchMap.js';
   import { setLocale, _, getThinkingMessageKeys, getThinkingLabelKey } from '../i18n/index.js';
   import { get } from 'svelte/store';
@@ -666,7 +667,8 @@
     untrack(() => research.setUser(user));
   });
   $effect(() => {
-    if (isOpen && userId && apiBaseUrl) untrack(() => research.loadCapability());
+    // A run on the person's own account is answered by this page, open panel or not
+    if ((isOpen || rememberedRuns().length) && userId && apiBaseUrl) untrack(() => research.loadCapability());
   });
   $effect(() => research.follow());
   $effect(() => research.destroy);
