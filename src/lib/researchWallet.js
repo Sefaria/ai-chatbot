@@ -57,9 +57,10 @@ function store(key, value) {
 
 const newId = () => globalThis.crypto?.randomUUID?.() || `tab-${Math.random().toString(36).slice(2, 14)}`;
 
-/** False when another live page has this id. Held until this page goes. */
+/** False when another live page has this id, or when that cannot be known. Held until this page goes. */
 function hold(id) {
-  if (!navigator.locks) return Promise.resolve(true);
+  // Without locks each page load gets an id of its own: a reload then waits for the server's quiet time
+  if (!navigator.locks) return Promise.resolve(false);
   return new Promise((resolve) => {
     // A short wait: after a reload the old page may not have let go yet
     navigator.locks.request(`${CLIENT_KEY}:${id}`, { signal: AbortSignal.timeout(HOLD_WAIT_MS) }, () => {

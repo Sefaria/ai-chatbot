@@ -220,3 +220,15 @@ def test_the_wallet_option_needs_no_model_of_ours(wallet_on):
 
     assert seen == [(True, None)] and not make_loop.called
     assert not ResearchWorker.objects.exists()
+
+
+def test_wallet_worker_sends_no_records():
+    """The normal worker sends them; two senders would send each run twice."""
+    with patch("research.worker.record.sweep") as sweep:
+        one = wallet_worker()
+        one.record_in_background()
+        assert one.recorder is None
+        normal = worker()
+        normal.record_in_background()
+        normal.recorder.join(5)
+    assert sweep.call_count == 1

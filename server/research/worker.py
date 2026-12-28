@@ -141,7 +141,10 @@ class Worker:
         self._recorded_at: float | None = None
 
     def record_in_background(self) -> None:
-        """Send the records of ended runs (record.py) beside the work, never in its way."""
+        """Send the records of ended runs (record.py) beside the work, never in its way.
+        Not from the wallet worker: its own runs have none, and the normal worker sends the rest."""
+        if self.wallet:
+            return
         now = time.monotonic()
         if (self._recorded_at is not None and now - self._recorded_at < RECORD_SECONDS) or (
             self.recorder and self.recorder.is_alive()

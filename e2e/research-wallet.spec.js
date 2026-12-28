@@ -173,24 +173,27 @@ test('after a reload the same tab picks the run up again, from its first message
   expect((await wallet.chats())[0].params.messages).toEqual(MESSAGES);
 });
 
-test('a second tab with the same stored id is another page to the server', async ({ page, context }) => {
-  const { wallet, server } = await answering(page, context);
-  const { clientId } = server.bodies('turn')[0];
-  // As the browser's Duplicate tab: a window opened by the page starts with its sessionStorage
-  const [copy] = await Promise.all([
-    context.waitForEvent('page'),
-    page.evaluate(() => { window.open('about:blank'); })
-  ]);
-  const second = await fakeWallet(copy);
-  server.errors.turn = { status: 409, json: { error: 'held_elsewhere' } };
-  const asked = server.bodies('turn').length;
-  await copy.goto(page.url());
-  await new AssistantPage(copy).open();
-  await expect.poll(() => server.bodies('turn').length).toBeGreaterThan(asked);
-  expect(server.bodies('turn')[asked].clientId).not.toBe(clientId);
-  expect(await second.chats()).toEqual([]);
-  expect(await wallet.chats()).toHaveLength(1);
-});
+for (const locks of [true, false]) {
+  test(`a second tab with the same stored id is another page to the server, ${locks ? 'with' : 'without'} web locks`, async ({ page, context }) => {
+    if (!locks) await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }));
+    const { wallet, server } = await answering(page, context);
+    const { clientId } = server.bodies('turn')[0];
+    // As the browser's Duplicate tab: a window opened by the page starts with its sessionStorage
+    const [copy] = await Promise.all([
+      context.waitForEvent('page'),
+      page.evaluate(() => { window.open('about:blank'); })
+    ]);
+    const second = await fakeWallet(copy);
+    server.errors.turn = { status: 409, json: { error: 'held_elsewhere' } };
+    const asked = server.bodies('turn').length;
+    await copy.goto(page.url());
+    await new AssistantPage(copy).open();
+    await expect.poll(() => server.bodies('turn').length).toBeGreaterThan(asked);
+    expect(server.bodies('turn')[asked].clientId).not.toBe(clientId);
+    expect(await second.chats()).toEqual([]);
+    expect(await wallet.chats()).toHaveLength(1);
+  });
+}
 
 test('after a reload with the panel closed the run is still answered', async ({ page, context }) => {
   const { wallet, server, assistant } = await answering(page, context);
