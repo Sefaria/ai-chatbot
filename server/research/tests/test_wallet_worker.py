@@ -1,5 +1,6 @@
 """Wallet runs through the worker: which worker takes them and how they end, on Postgres."""
 
+import logging
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -212,6 +213,8 @@ def test_the_wallet_option_needs_no_model_of_ours(wallet_on):
         patch.object(Worker, "run_forever", run_forever),
         patch("research.management.commands.run_research_worker.make_loop") as make_loop,
         patch("research.management.commands.run_research_worker.signal.signal"),
+        # The command quiets the HTTP client's log, which would stay so for later tests
+        patch.object(logging.getLogger("httpx"), "setLevel"),
     ):
         call_command("run_research_worker", "--wallet")
 
