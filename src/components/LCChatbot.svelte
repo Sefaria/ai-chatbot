@@ -2775,7 +2775,7 @@
             {/if}
           </div>
           <HeaderButton className="close-btn" onClick={closePanel} title={$_('assistant.header.close.tooltip')}>
-            <img src="{staticIconsBaseUrl}/minus.svg" alt="" width="18" height="18" />
+            <img src="{staticIconsBaseUrl}/x.svg" alt="" width="18" height="18" />
           </HeaderButton>
         </div>
       </header>
