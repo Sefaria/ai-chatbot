@@ -1,12 +1,16 @@
-"""The real server and worker for the browser test, e2e/research-live-server.spec.js.
+"""The real server and workers for the browser tests, e2e/research-live-server.spec.js and
+e2e/research-wallet-live.spec.js.
 
 The model is scripted (RESEARCH_LOOP=scripted), and the Sefaria and guardrail calls are
 replaced at their clients, so nothing leaves the machine. From server/:
 
-    python -m research.tests.live_server create|serve PORT|worker|drop
+    python -m research.tests.live_server create|serve PORT|worker|wallet-worker|state|script|drop
 
 DB_NAME names a database of its own: `create` makes it and `drop` removes it. `create`
-prints the user token, and exits 3 when there is no Postgres to use.
+prints the user token, and exits 3 when there is no Postgres to use. The person of that token
+is staff, so may research on their own account; `wallet-worker` takes those runs. `state` prints
+what the database holds of the runs and their turns, and `script` the research steps, which the
+pretend wallet of a test answers with.
 """
 
 import json
@@ -78,6 +82,9 @@ def configure() -> None:
         DJANGO_SETTINGS_MODULE="chatbot_server.settings",
         DJANGO_DEBUG="True",
         DEEP_RESEARCH_MODE="all",
+        DEEP_RESEARCH_WALLET="staff",
+        DEEP_RESEARCH_STAFF_USER_IDS=SEFARIA_ID,
+        DEEP_RESEARCH_WALLET_PAGE_WAIT_SECONDS=os.environ.get("LIVE_PAGE_WAIT_SECONDS", "300"),
         RESEARCH_LOOP="scripted",
         DEEP_RESEARCH_BACKEND="sefaria",  # its client is what is stubbed below
         RESEARCH_SCRIPT=str(script),
@@ -143,7 +150,19 @@ def stub_outside_calls() -> None:
     guardrail_gate.get_guardrail_service = Allow
 
 
+def state() -> dict:
+    from research.models import ResearchRelayTurn, ResearchRun
+
+    runs = ResearchRun.objects.order_by("created_at")
+    fields = ("provider", "status", "stop_reason", "sources_read")
+    return {"turns": ResearchRelayTurn.objects.count(), "runs": list(runs.values(*fields))}
+
+
 def main(command: str, port: str = "") -> None:
+    if command == "script":
+        print(json.dumps([step for step in SCRIPT["research"] if "tool" in step]))
+        return
+
     if command in ("create", "drop"):
         database(command)
     if command == "drop":
@@ -161,11 +180,14 @@ def main(command: str, port: str = "") -> None:
         call_command("migrate", verbosity=0)
         print(token(SEFARIA_ID))
         return
+    if command == "state":
+        print(json.dumps(state()))
+        return
     stub_outside_calls()
     if command == "serve":
         call_command("runserver", f"127.0.0.1:{port}", use_reloader=False)
     else:
-        call_command("run_research_worker")
+        call_command("run_research_worker", wallet=command == "wallet-worker")
 
 
 if __name__ == "__main__":
