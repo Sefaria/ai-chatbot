@@ -4,6 +4,8 @@ What one run may still spend: dollars, seconds and tool calls, all enforced here
 Cost and tool calls are written to the run as they happen, so they hold through a stop, a
 timeout or a crash. Research stops short of each limit, keeping a reserve for the report; the
 reserve of money grows with what the research's conversation holds.
+
+A wallet run is paid by the person's account: TokenBudget counts its tokens, and no dollars.
 """
 
 from decimal import Decimal
@@ -15,6 +17,7 @@ from django.utils import timezone
 
 from chat.V2.pricing import compute_cost
 
+from . import states
 from .loop.base import Usage
 from .models import ResearchRun
 
@@ -162,4 +165,44 @@ class Budget:
         self.run.tool_calls += 1
         rows = ResearchRun.objects.filter(pk=self.run.pk)
         await sync_to_async(rows.update)(tool_calls=self.run.tool_calls)
+        return None
+
+
+class TokenBudget(Budget):
+    """The budget of a wallet run: tokens in place of dollars. The model has no price here,
+    and the run's cost stays what the plan and the content filter cost."""
+
+    def __init__(self, run: ResearchRun):
+        super().__init__(run)
+        self.full = False  # the conversation reached its size limit: no more research
+        self._sent = 0  # tokens of the newest turn's input, which the report sends again
+
+    @property
+    def tokens(self) -> int:
+        """Of the whole run: input, the cached part included, and output."""
+        return sum(self._tokens().values())
+
+    @property
+    def used_up(self) -> bool:
+        return self.tokens >= settings.DEEP_RESEARCH_WALLET_MAX_TOKENS
+
+    async def on_usage(self, message_id: str, model: str, usage: Usage) -> None:
+        self._usage[message_id] = usage
+        self._sent = usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens
+        await self._save()
+
+    def exceeded(self) -> str | None:
+        """The time limit only. The loop ends itself at the token limit, after it ran the
+        tools of the answer that reached it: that answer is already paid for."""
+        return "time_limit" if self._seconds_left() <= 0 else None
+
+    def refusal(self) -> str | None:
+        limit = settings.DEEP_RESEARCH_WALLET_MAX_TOKENS
+        reserve = min(self._sent + settings.DEEP_RESEARCH_WALLET_MAX_OUTPUT_TOKENS, limit / 2)
+        if self.run.tool_calls >= self.run.limit_tool_calls:
+            return "tool_limit"
+        if self._seconds_left() <= self._reserve_seconds():
+            return "time_limit"
+        if self.full or limit - self.tokens <= reserve:
+            return states.WALLET_LIMIT
         return None
