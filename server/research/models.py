@@ -35,6 +35,10 @@ class ResearchRun(models.Model):
         Status.STOPPING,
     )
 
+    # `provider` of a run whose model turns the person's own AI account answers, and `kind` of
+    # the worker that takes such runs
+    WALLET = "wallet"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # Owner, as chat stores it: never the raw Sefaria user id.
     user_id = models.CharField(max_length=100)
@@ -84,6 +88,14 @@ class ResearchRun(models.Model):
     # The highest seq of a trace row ever written: how many child spans there may be to
     # take back, also once the rows are gone
     trace_seq = models.PositiveIntegerField(default=0)
+
+    # Who answers the model turns of the research: "" is Sefaria's key, WALLET the person's
+    # account, named `account` by their wallet when they started it
+    provider = models.CharField(max_length=10, blank=True, default="")
+    account = models.CharField(max_length=60, blank=True, default="")
+    # The browser tab that answers the turns (its clientId), and when it was last heard from
+    page_client = models.CharField(max_length=64, blank=True, default="")
+    page_seen_at = models.DateTimeField(null=True, blank=True)
 
     # Worker lease
     lease_owner = models.CharField(max_length=100, blank=True, default="")
@@ -191,6 +203,43 @@ class ResearchTrace(models.Model):
         ]
 
 
+class ResearchRelayTurn(models.Model):
+    """One model turn of a wallet run, waiting for the person's page to answer it.
+
+    Holds the conversation as it is sent to the person's account. Written through
+    states.add_turn and deleted when the run ends.
+    """
+
+    class State(models.TextChoices):
+        OPEN = "open"
+        CLAIMED = "claimed"
+        ANSWERED = "answered"
+        CANCELLED = "cancelled"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # The database's own cascade, as ResearchTrace has (migration 0007)
+    run = models.ForeignKey(
+        ResearchRun, on_delete=models.CASCADE, related_name="relay_turns", db_constraint=False
+    )
+    seq = models.PositiveIntegerField()
+    # One start of the model loop: its turns' messages_added, in order, are the conversation
+    conversation = models.CharField(max_length=36)
+    messages_added = models.JSONField(default=list)
+    tools = models.JSONField(default=list)
+    options = models.JSONField(default=dict)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.OPEN)
+    claimed_by = models.CharField(max_length=64, blank=True, default="")
+    response = models.JSONField(null=True, blank=True)
+    error = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["run", "seq"], name="research_relay_turn_run_seq")
+        ]
+
+
 class ResearchPreference(models.Model):
     """What a person's next research runs search with."""
 
@@ -205,6 +254,8 @@ class ResearchWorker(models.Model):
 
     worker_id = models.CharField(max_length=100, unique=True)
     seen_at = models.DateTimeField()
+    # "" takes normal runs, ResearchRun.WALLET only wallet runs
+    kind = models.CharField(max_length=10, blank=True, default="")
     # What this worker's last check of search by meaning came to (search.why_silent, or "ok")
     meaning_check = models.CharField(max_length=20, blank=True, default="")
     meaning_checked_at = models.DateTimeField(null=True, blank=True)

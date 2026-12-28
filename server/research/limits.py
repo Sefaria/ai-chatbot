@@ -56,12 +56,21 @@ def check_user_limit(owner_ids: list[str]) -> None:
         raise LimitReached("daily_limit")
 
 
-def check_capacity(cost_limit: Decimal, run_id=None) -> None:
+def check_capacity(cost_limit: Decimal, run_id=None, wallet: bool = False) -> None:
     """Refuse when another run would pass the runs-at-once or the site's daily dollar limit.
 
     `run_id` is an existing run being made active again; `cost_limit` is its own limit.
+    A `wallet` run is paid by the person's account: it counts in the limit of wallet runs at
+    once and in no other.
     """
-    others = ResearchRun.objects.exclude(pk=run_id)
+    if wallet:
+        running = ResearchRun.objects.exclude(pk=run_id).filter(
+            status__in=ACTIVE, provider=ResearchRun.WALLET
+        )
+        if running.count() >= settings.DEEP_RESEARCH_WALLET_MAX_ACTIVE_RUNS:
+            raise LimitReached("busy")
+        return
+    others = ResearchRun.objects.exclude(pk=run_id).exclude(provider=ResearchRun.WALLET)
     active = others.filter(status__in=ACTIVE)
     if active.count() >= settings.DEEP_RESEARCH_MAX_ACTIVE_RUNS:
         raise LimitReached("busy")
@@ -86,8 +95,18 @@ def _live_workers():
     return ResearchWorker.objects.filter(seen_at__gt=since)
 
 
-def worker_available() -> bool:
-    return _live_workers().exists()
+def worker_available(kind: str = "") -> bool:
+    """Whether a worker of this kind is live: "" for normal runs, ResearchRun.WALLET."""
+    return _live_workers().filter(kind=kind).exists()
+
+
+def page_gone(run_id) -> bool:
+    """Whether the page of a running wallet run was quiet for too long to wait any more.
+    A page not heard from since the run started is given the same time from the start."""
+    row = ResearchRun.objects.filter(pk=run_id).values_list("page_seen_at", "started_at").first()
+    seen = max(filter(None, row or ()), default=None)
+    wait = timedelta(seconds=settings.DEEP_RESEARCH_WALLET_PAGE_WAIT_SECONDS)
+    return seen is None or timezone.now() - seen >= wait
 
 
 def meaning_check() -> str:

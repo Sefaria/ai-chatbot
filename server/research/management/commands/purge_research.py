@@ -1,4 +1,4 @@
-"""manage.py purge_research: delete old runs, with their events, passages and trace rows.
+"""manage.py purge_research: delete old runs, with their events, passages, trace rows and turns.
 
 The question and the report are chat messages, and stay.
 """
@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from ... import record
-from ...models import ResearchRun
+from ...models import ResearchRelayTurn, ResearchRun
 
 
 class Command(BaseCommand):
@@ -19,6 +19,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         before = timezone.now() - timedelta(days=settings.RESEARCH_RETENTION_DAYS)
         old = ResearchRun.objects.filter(created_at__lt=before)
+        ResearchRelayTurn.objects.filter(run__in=old).delete()  # of a run kept below too
         if record.on():
             # Emptied already; kept until what was sent of it is taken back (record.sweep)
             old = old.exclude(trace=record.DELETE)
