@@ -12,6 +12,7 @@ import {
   withResearchRuns
 } from './research.js';
 import { hasMap } from './researchMap.js';
+import { driveWalletRun, findWallet, forgetRun, rememberedRuns, rememberRun } from './researchWallet.js';
 
 const SOURCES_ANNOUNCE_MS = 30_000;
 // While another click is making a source sheet: how often to ask, and for how long
@@ -48,6 +49,14 @@ export function createResearch(host) {
   // Counts changes of user: an answer to the previous user's request is dropped
   let epoch = 0;
   const pollers = new Map();
+  // The person's own AI account: whether its wallet is here, and the account it names
+  let own = $state({ found: null, account: null });
+  let ownWallet = null;
+  let unlisten = null;
+  // For each wallet run this page answers: what it does, and its driver. Apart from the
+  // pollers, which stop when another chat is opened; these go on
+  let relay = $state({});
+  const drivers = new Map();
   const looked = new Set();
 
   const api = () => researchApi(...host.api());
@@ -85,6 +94,8 @@ export function createResearch(host) {
     if (first) return;
     epoch += 1;
     stopPolling();
+    stopDriving();
+    relay = {};
     capability = null;
     modeSession = null;
     runs = {};
@@ -116,6 +127,8 @@ export function createResearch(host) {
         capability = result;
         saved = { sources: result.sources, model: result.model };
         asked = { ...saved };
+        // Staff only. A run this tab answered before a reload goes on, whatever chat is open
+        if (result.wallet) rememberedRuns().forEach(drive);
       }
     } catch {
       // Not offered
@@ -154,9 +167,73 @@ export function createResearch(host) {
     if (shown && changed) host.keepFocus(() => { runs[runId] = seen; });
     else runs[runId] = seen;
 
+    if (run.provider === 'wallet') {
+      if (run.status === 'queued' || run.status === 'running') drive(runId);
+      else undrive(runId);
+    }
+
     const arrived = changed && previous && viewOf(run).kind === 'report';
     if (arrived && !seen.restored) host.showReport(run.sessionId);
     return run;
+  }
+
+  function drive(runId) {
+    if (drivers.has(runId)) return;
+    rememberRun(runId);
+    drivers.set(runId, driveWalletRun({
+      api: api(),
+      runId,
+      onState: (state) => {
+        if (relay[runId] === state) return;
+        relay[runId] = state;
+        if (state === 'locked' && runs[runId]?.run.sessionId === host.sessionId()) announce('locked');
+      },
+      onEnd: () => undrive(runId)
+    }));
+  }
+
+  function undrive(runId) {
+    drivers.get(runId)?.stop();
+    drivers.delete(runId);
+    forgetRun(runId);
+    delete relay[runId];
+  }
+
+  /** Without forgetting them: after a reload they go on. */
+  function stopDriving() {
+    drivers.forEach((driver) => driver.stop());
+    drivers.clear();
+    unlisten?.();
+    unlisten = ownWallet = null;
+    own = { found: null, account: null };
+  }
+
+  /** Ask the wallet which account it would use. It opens nothing and sends nothing of ours. */
+  async function lookForWallet() {
+    const mine = epoch;
+    const wallet = await findWallet();
+    if (mine !== epoch) return;
+    own.found = !!wallet;
+    if (!wallet) return;
+    if (ownWallet !== wallet) {
+      unlisten?.();
+      ownWallet = wallet;
+      unlisten = wallet.onLink?.((link) => { own.account = link.connected ? link.providerName : null; });
+    }
+    const link = await wallet.request('status').catch(() => null);
+    if (mine === epoch) own.account = link?.connected ? link.providerName : null;
+  }
+
+  /** From a click only: the account the wallet now uses here, or null when it gave none. */
+  async function connectWallet() {
+    try {
+      // First thing in the click, as the wallet opens its window only then
+      const link = await ownWallet.request('connect');
+      own.account = link?.connected ? link.providerName : null;
+      return own.account;
+    } catch {
+      return null;
+    }
   }
 
   /** Poll the unfinished runs of the open conversation, and only those. */
@@ -370,7 +447,18 @@ export function createResearch(host) {
     follow,
     /** The saved report as an ordinary answer, when its run can't be shown. */
     asShown: (item) => (item.saved && (!capability || runs[item.runId]?.gone) ? item.saved : item),
-    destroy: stopPolling,
+    destroy() {
+      stopPolling();
+      stopDriving();
+    },
+
+    /** Start on one's own account: offered by the server, to staff only. Else null. */
+    get wallet() { return capability?.wallet?.available ? own : null; },
+    lookForWallet,
+    connectWallet,
+    /** What this page does for a wallet run, or null. */
+    walletState: (runId) => relay[runId] ?? null,
+    unlockWallet: (runId) => drivers.get(runId)?.unlock(),
 
     /** Send was pressed. True when research took the text (or the box is closed to it). */
     send(text, locale) {

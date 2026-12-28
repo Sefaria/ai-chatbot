@@ -21,6 +21,8 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
     errors: {},
     run: null,
     ids: null,
+    /** The model turn that waits for the page of a wallet run (`turn` sends it), or null */
+    turn: null,
     /** What a request's answer changes the run to: create, answer, start, stop. A name or [name, changes] */
     after: { create: 'plan_ready', answer: 'plan_ready', start: 'running', stop: 'stopping' },
 
@@ -38,7 +40,8 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
   await context.route('**/api/v2/research/**', (route) => {
     const path = new URL(route.request().url()).pathname.split('/api/v2/research/')[1];
     const body = route.request().postDataJSON();
-    const action = path === 'runs' ? 'create' : path.split('/')[2] ?? path.split('/')[0];
+    const [first, , ...rest] = path.split('/');
+    const action = path === 'runs' ? 'create' : rest.join('/') || (path.includes('/') ? 'runs' : first);
     server.requests.push([action === 'runs' ? 'status' : action, body]);
 
     const error = server.errors[action === 'runs' ? 'status' : action];
@@ -53,6 +56,24 @@ export async function mockResearchServer(context, { capability = {} } = {}) {
       }
       if (body.model) capability.model = body.model;
       return route.fulfill({ json: { sources: capability.sources, models: capability.models, model: capability.model } });
+    }
+    // A wallet run's page, as wallet_fixtures.py has these messages
+    if (action === 'turn') {
+      const { status, account } = server.run;
+      let turn = null;
+      if (server.turn) {
+        const { conversation, messages } = server.turn;
+        const from = body.conversation === conversation && body.have <= messages.length ? body.have : 0;
+        turn = { ...server.turn, from, messages: messages.slice(from) };
+      }
+      return route.fulfill({ json: { status, account, turn } });
+    }
+    if (action === 'turn/alive') {
+      return route.fulfill({ json: { status: server.run.status, turn: server.turn?.id ?? null } });
+    }
+    if (action === 'turn/answer') {
+      server.turn = null;
+      return route.fulfill({ json: server.run });
     }
     if (action === 'create') {
       server.ids = { sessionId: body.sessionId, messageId: body.messageId, question: body.text };

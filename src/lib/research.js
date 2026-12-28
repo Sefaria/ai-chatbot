@@ -45,6 +45,10 @@ export function researchApi(apiBaseUrl, userId) {
     start: (runId, changes = {}) => post(`runs/${runId}/start`, changes),
     stop: (runId) => post(`runs/${runId}/stop`),
     sheet: (runId) => post(`runs/${runId}/sheet`),
+    // A run on the person's own account: the page answers its model turns
+    turn: (runId, body) => post(`runs/${runId}/turn`, body),
+    alive: (runId, body) => post(`runs/${runId}/turn/alive`, body),
+    answerTurn: (runId, body) => post(`runs/${runId}/turn/answer`, body),
     active: (sessionId) => post('active', { sessionId })
   };
 }
@@ -116,10 +120,13 @@ const KINDS = {
 };
 
 const LIMITS = ['time_limit', 'tool_limit', 'cost_limit'];
+// Why only a run on the person's own account ends
+export const WALLET_REASONS = ['page_gone', 'wallet_limit', 'wallet_error'];
 
 /** Why a report is partial, by the name of its `partial.*` string: which limit, when that is known. */
 function bannerOf({ report, stopReason }) {
   if (!report?.partial) return null;
+  if (WALLET_REASONS.includes(stopReason)) return stopReason;
   return report.partial_reason === 'limit' && LIMITS.includes(stopReason) ? stopReason : report.partial_reason;
 }
 
