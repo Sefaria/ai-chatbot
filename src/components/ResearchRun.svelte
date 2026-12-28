@@ -1,6 +1,8 @@
 <script>
   import { _, locale } from '../i18n/index.js';
-  import { clock, distinct, firstLine, modelName, readSoFar, stepOf, viewOf } from '../lib/research.js';
+  import {
+    clock, distinct, firstLine, modelName, readSoFar, stepOf, viewOf, WALLET_REASONS
+  } from '../lib/research.js';
   import { hasMap } from '../lib/researchMap.js';
   import Accordion from './Accordion.svelte';
   import ProgressTrail from './ProgressTrail.svelte';
@@ -22,6 +24,10 @@
   let run = $derived(entry && !entry.gone ? entry.run : null);
   let view = $derived(run && viewOf(run));
   let kind = $derived(view?.kind);
+  // A run on the person's own account, and what this page does for it
+  let onWallet = $derived(run?.provider === 'wallet');
+  let walletState = $derived(onWallet ? research.walletState(run.id) : null);
+  let walletReason = $derived(run && WALLET_REASONS.includes(run.stopReason) ? run.stopReason : null);
 
   let allSteps = $state(false);
   let showPlan = $state(false);
@@ -91,6 +97,25 @@
   <h3 class="research-busy" tabindex="-1" data-research-heading><ResearchIcon name="spinner" size={16} />{$_(key)}</h3>
 {/snippet}
 
+<!-- What the page does for a run on the person's own account, and that it must stay open -->
+{#snippet own()}
+  {#if walletState === 'locked'}
+    <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_('assistant.research.wallet.locked')}</span></p>
+    <div class="research-actions">
+      <button type="button" class="research-btn primary" onclick={() => research.unlockWallet(run.id)}>
+        {$_('assistant.research.wallet.unlock')}
+      </button>
+    </div>
+  {:else if walletState === 'answering'}
+    <p class="research-meta">{$_('assistant.research.wallet.waiting', { values: { account: run.account } })}</p>
+  {:else if walletState === 'elsewhere'}
+    {@render info('assistant.research.wallet.elsewhere')}
+  {:else if walletState === 'missing'}
+    {@render info('assistant.research.wallet.away')}
+  {/if}
+  <p class="research-meta">{$_('assistant.research.wallet.keepopen')}</p>
+{/snippet}
+
 {#snippet again(primary)}
   <!-- Not in a chat that has had its research since -->
   {#if !research.researched}
@@ -151,12 +176,13 @@
       {@render heading('assistant.research.plan.title')}
       <ResearchPlan {run} total={research.total} sources={research.sources} onSource={research.setSource}
         models={research.models} onModel={research.setModel} onStart={(changes) => research.start(run.id, changes)}
-        onCancel={() => research.stop(run.id)} />
+        onCancel={() => research.stop(run.id)} wallet={research.wallet} onWalletLook={research.lookForWallet}
+        onConnect={research.connectWallet} />
     {:else if kind === 'queued'}
       {@render heading('assistant.research.queued.title', false)}
       {#if now - entry.queuedSince > QUEUED_SLOW_MS}<p class="research-meta">{$_('assistant.research.queued.slow')}</p>{/if}
       {#if entry.offline}{@render info('assistant.research.offline')}{/if}
-      <p class="research-meta">{$_('assistant.research.leave')}</p>
+      {#if onWallet}{@render own()}{:else}<p class="research-meta">{$_('assistant.research.leave')}</p>{/if}
     {:else if kind === 'running'}
       {@render heading('assistant.research.running.title')}
       <div class="research-time" aria-hidden="true">
@@ -178,7 +204,7 @@
         </Accordion>
       {/if}
       {@render plan()}
-      <p class="research-meta">{$_('assistant.research.leave')}</p>
+      {#if onWallet}{@render own()}{:else}<p class="research-meta">{$_('assistant.research.leave')}</p>{/if}
     {:else if kind === 'stopping'}
       {@render heading('assistant.research.stopping.title', false)}
       {@render shelf()}
@@ -196,7 +222,7 @@
     {:else if kind === 'failed'}
       <div class="research-failed">{@render heading('assistant.research.failed.title', false)}</div>
       <p>
-        {$_('assistant.research.failed.body')}
+        {$_(walletReason ? `assistant.research.wallet.failed.${walletReason}` : 'assistant.research.failed.body')}
         <!-- The server counts a failed run only once it has read something -->
         {#if run.sourcesRead === 0}{$_('assistant.research.failed.notcounted')}{/if}
       </p>

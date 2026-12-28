@@ -1,13 +1,17 @@
 <script>
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { _ } from '../i18n/index.js';
   import { leadModel, parsePlan, planText, splitStep } from '../lib/research.js';
   import ResearchChoice from './ResearchChoice.svelte';
   import ResearchIcon from './ResearchIcon.svelte';
 
   // `onStart(changes)` resolves to an error code, or null. `changes` is { plan, plan_report } of
-  // an edited plan, and nothing when it is unchanged.
-  let { run, total, sources = null, onSource, models = null, onModel, onStart, onCancel } = $props();
+  // an edited plan, and for a start on one's own account { provider, account } too; nothing when
+  // there is neither. `wallet`: null unless that is offered, else { found, account }.
+  let {
+    run, total, sources = null, onSource, models = null, onModel, onStart, onCancel,
+    wallet = null, onWalletLook, onConnect
+  } = $props();
   let id = $props.id();
   let editId = `${id}-edit`;
   let reportId = `${id}-report`;
@@ -29,6 +33,15 @@
   let report = $derived((run.planReport ?? '').split('\n').filter(Boolean));
   // A server with no such field would drop what is typed there
   let takesReport = $derived(run.planReport !== undefined);
+
+  // "Auto" is no one account, so there is none to name
+  let account = $derived(wallet?.account && wallet.account !== 'Auto' ? wallet.account : null);
+  let offered = $derived(!!wallet);
+  let accountNotice = $state('');
+
+  $effect(() => {
+    if (offered) untrack(() => onWalletLook());
+  });
 
   // A limit that was passed is said as it is typed; an empty plan only once it is sent
   let passed = $derived.by(() => {
@@ -77,8 +90,21 @@
     discard();
   }
 
+  /** The account's button: it names one, so it starts on that one, or asks for it first. */
+  async function startOwn() {
+    if (starting) return;
+    accountNotice = '';
+    const named = account;
+    const now = await onConnect();
+    if (!now) accountNotice = 'assistant.research.wallet.notconnected';
+    else if (now === 'Auto') accountNotice = 'assistant.research.wallet.auto';
+    // Connected just now, or changed: the person reads the name and presses again
+    else if (named && now !== named) accountNotice = 'assistant.research.wallet.changed';
+    else if (named) await start({ provider: 'wallet', account: named });
+  }
+
   // aria-disabled, not disabled: focus stays on the button until the block goes
-  async function start() {
+  async function start(own) {
     if (starting) return;
     let changes;
     if (editing) {
@@ -92,7 +118,7 @@
     }
     starting = true;
     notice = '';
-    const code = await onStart(changes);
+    const code = await onStart(own ? { ...changes, ...own } : changes);
     starting = false;
     if (code === 'not_allowed_question') {
       if (!editing) edit();
@@ -176,7 +202,7 @@
     <p class="research-info"><ResearchIcon name="info" size={16} /><span>{$_(notice, { values: { total } })}</span></p>
   {/if}
   <div class="research-actions">
-    <button type="button" class="research-btn primary" aria-disabled={starting || undefined} onclick={start}>
+    <button type="button" class="research-btn primary" aria-disabled={starting || undefined} onclick={() => start()}>
       {$_(editing ? 'assistant.research.edit.start' : 'assistant.research.plan.start')}
     </button>
     {#if editing}
@@ -188,10 +214,29 @@
       <button type="button" class="research-link" onclick={onCancel}>{$_('assistant.research.plan.cancel')}</button>
     {/if}
   </div>
+  {#if wallet?.found === false}
+    <p class="research-meta">{$_('assistant.research.wallet.missing')}</p>
+  {:else if wallet?.found}
+    <div class="own">
+      <button type="button" class="research-btn" aria-disabled={starting || undefined}
+        aria-describedby={`${id}-terms`} onclick={startOwn}>
+        {account ? $_('assistant.research.wallet.start', { values: { account } }) : $_('assistant.research.wallet.connect')}
+      </button>
+      <p class="research-meta" role="status">
+        {accountNotice ? $_(accountNotice, { values: { account } }) : ''}
+      </p>
+      <p id={`${id}-terms`} class="research-meta">
+        {#if account}{$_('assistant.research.wallet.pays', { values: { account } })}{/if}
+        {$_('assistant.research.wallet.terms')}
+      </p>
+    </div>
+  {/if}
 </div>
 
 <style>
   .research-plan { display: flex; flex-direction: column; gap: var(--spacing-large); }
+  .own { display: flex; flex-direction: column; gap: var(--spacing-xsmall); }
+  .own p:empty { display: none; }
   /* Start is the main thing here: a row of its own */
   .research-actions > .primary { flex: 1 0 100%; }
   .outline { display: flex; flex-direction: column; }
