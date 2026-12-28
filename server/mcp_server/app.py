@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.middleware import Middleware as MCPMiddleware
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -43,7 +44,8 @@ from chat.V2.agent.tool_executor import SefariaToolExecutor
 from chat.V2.agent.tool_schemas import get_tools_for_surface
 from mcp_auth import access_tokens
 
-from .tool import SefariaTool, UserSefariaTool
+from . import metrics
+from .tool import SefariaTool, UserSefariaTool, request_labels
 
 logger = logging.getLogger("mcp_server")
 
@@ -157,6 +159,23 @@ def port() -> int:
     return _env_int("SEFARIA_MCP_PORT", DEFAULT_PORT)
 
 
+class CountInitialize(MCPMiddleware):
+    """Count handshakes by the client app they declare (clientInfo.name), never by person."""
+
+    async def on_initialize(self, context, call_next):
+        info = getattr(getattr(context.message, "params", None), "client_info", None)
+        surface = request_labels()["surface"]
+        client = metrics.client_label(getattr(info, "name", None))
+        metrics.labels(metrics.initialize_total, client=client, surface=surface).inc()
+        return await call_next(context)
+
+
+def _new_server(name: str, **kwargs) -> FastMCP:
+    mcp = FastMCP(name, version=server_version(), **kwargs)
+    mcp.add_middleware(CountInitialize())
+    return mcp
+
+
 def build_mcp_executor() -> SefariaToolExecutor:
     """The executor for the MCP process. Its client sends MCP_SEFARIA_API_KEY, never SEFARIA_API_KEY."""
     return SefariaToolExecutor(client=SefariaClient(api_key=_get_mcp_sefaria_api_key()))
@@ -165,7 +184,7 @@ def build_mcp_executor() -> SefariaToolExecutor:
 def build_server(executor: SefariaToolExecutor | None = None) -> FastMCP:
     """Build the FastMCP server with every tool marked for the MCP surface."""
     executor = executor or build_mcp_executor()
-    mcp = FastMCP(SERVER_NAME, version=server_version())
+    mcp = _new_server(SERVER_NAME)
 
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
@@ -206,7 +225,7 @@ def build_user_server(executor: SefariaToolExecutor, auth_settings: dict[str, st
     auth = _signed_in_auth(
         auth_settings, auth_settings["resource"], access_tokens.SCOPE, "Sefaria (your account)"
     )
-    mcp = FastMCP(SERVER_NAME, version=server_version(), auth=auth)
+    mcp = _new_server(SERVER_NAME, auth=auth)
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
     _add_user_tools(mcp, USER_SURFACE, auth_settings)
@@ -221,12 +240,7 @@ def build_admin_server(auth_settings: dict[str, str]) -> FastMCP:
         access_tokens.ADMIN_SCOPE,
         "Sefaria staff tools",
     )
-    mcp = FastMCP(
-        f"{SERVER_NAME} (staff)",
-        version=server_version(),
-        instructions=ADMIN_INSTRUCTIONS,
-        auth=auth,
-    )
+    mcp = _new_server(f"{SERVER_NAME} (staff)", instructions=ADMIN_INSTRUCTIONS, auth=auth)
     _add_user_tools(mcp, ADMIN_SURFACE, auth_settings)
     return mcp
 
