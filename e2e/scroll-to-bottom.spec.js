@@ -70,6 +70,44 @@ test('sending a question from further up hides it', async ({ page, context }) =>
   await expect(assistant.userMessages.last()).toBeInViewport();
 });
 
+for (const [where, viewport] of [
+  ['on desktop', { width: 1280, height: 800 }],
+  ['on a phone', { width: 390, height: 800 }],
+]) {
+  test(`doesn't flash when a question is sent from the end, ${where}`, async ({ page, context }) => {
+    await page.setViewportSize(viewport);
+    await streamAnswerSlowly(page, { paragraphs: 20, intervalMs: 20, statuses: 100 }); // 2s of thinking
+    const assistant = await opened(page, context);
+    await assistant.ask('First question');
+    await expect(assistant.sendButton).toBeVisible();
+    await expect(assistant.textBox).toBeEnabled();
+    await assistant.scrollMessagesToDistanceFromEnd(0);
+    await expect(assistant.scrollToBottomButton).toBeHidden();
+
+    await assistant.watchForScrollToBottomButton();
+    await assistant.send('What does the commentary say about this verse? '.repeat(7).trim());
+    await expect(assistant.userMessages).toHaveCount(2);
+    await page.waitForTimeout(1500); // past the scroll to the question, still thinking
+    expect(await assistant.wasScrollToBottomButtonSeen()).toBe(false);
+  });
+}
+
+test("holding Enter on it doesn't send the draft in the text box", async ({ page, context }) => {
+  const assistant = await opened(page, context);
+  await assistant.ask('First question');
+  await assistant.textBox.fill('Half a quest');
+  await assistant.scrollMessagesToTop();
+
+  await assistant.scrollToBottomButton.focus();
+  await page.keyboard.down('Enter');
+  await expect(assistant.textBox).toBeFocused();
+  await page.keyboard.down('Enter'); // held down: repeats
+  await page.keyboard.up('Enter');
+  await page.waitForTimeout(300);
+  await expect(assistant.textBox).toHaveValue('Half a quest');
+  await expect(assistant.userMessages).toHaveCount(1);
+});
+
 test('goes away when a new chat empties the list', async ({ page, context }) => {
   const assistant = await opened(page, context);
   await assistant.ask('First question');
@@ -110,7 +148,7 @@ test('works on a phone without moving focus to the text box', async ({ page, con
   await page.setViewportSize({ width: 390, height: 800 });
   const assistant = await opened(page, context);
   await assistant.ask('First question');
-  await assistant.scrollMessagesToTop();
+  await assistant.wheelMessages(-5000); // as a reader: scrolling by script doesn't stop the scroll to the question just sent
 
   await assistant.scrollToBottomButton.click();
   await expect.poll(() => assistant.isScrolledToEnd()).toBe(true);
@@ -123,7 +161,7 @@ test('in a narrow window, a key pressed during the glide after a click wins', as
   const assistant = await opened(page, context);
   await assistant.ask('First question');
   await assistant.ask('Second question');
-  await assistant.scrollMessagesToTop();
+  await assistant.wheelMessages(-5000);
   await assistant.scrollToBottomButton.click();
   await page.waitForTimeout(300); // into the glide, before its last correction
   await assistant.pressKeyInMessages('PageUp');
@@ -184,6 +222,13 @@ test.describe('while an answer streams', () => {
       await expect(assistant.scrollToBottomButton).toBeHidden();
       await assistant.wheelMessages(30);
       await assistant.scrollToBottomButton.click({ timeout: 3000 });
+    });
+  });
+
+  test('switching windows with a shortcut keeps following', async ({ page, context }) => {
+    await followsThrough(page, context, async (assistant) => {
+      await expect(assistant.scrollToBottomButton).toBeHidden();
+      await page.keyboard.press('Meta');
     });
   });
 

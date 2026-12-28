@@ -266,6 +266,9 @@
   // streaming answer leaves the scroll position alone) until the reader does anything in the chat or it ends
   let followStream = false;
   const SCROLL_TO_BOTTOM_THRESHOLD = 100;
+  // Running while the chat scrolls to a question just sent: the button would only flash meanwhile
+  let sendScrollTimer = null;
+  const SEND_SCROLL_MS = 1000;
   // Per latency UX spec: on final response the top edge of the response package
   // is scrolled to sit 80px below the container top, clearing the package's top margin/padding.
   const RESPONSE_PACKAGE_TOP_OFFSET = 80;
@@ -1569,7 +1572,19 @@
   }
 
   function updateScrollToBottomBtn() {
-    if (messageListRef) showScrollToBottomBtn = distanceFromBottom() > SCROLL_TO_BOTTOM_THRESHOLD;
+    if (messageListRef) showScrollToBottomBtn = !sendScrollTimer && distanceFromBottom() > SCROLL_TO_BOTTOM_THRESHOLD;
+  }
+
+  function startSendScroll() {
+    clearTimeout(sendScrollTimer);
+    sendScrollTimer = setTimeout(endSendScroll, SEND_SCROLL_MS);
+    updateScrollToBottomBtn();
+  }
+
+  function endSendScroll() {
+    clearTimeout(sendScrollTimer);
+    sendScrollTimer = null;
+    updateScrollToBottomBtn();
   }
 
   /** Returns the scrollTop value that places el's top edge at the container's top edge. */
@@ -1705,6 +1720,7 @@
 
     messages = withStoppedTurns([...messages, userMessage]);
     saveMessagesToStorage();
+    startSendScroll();
     // Phones: the emptied text box shrinks right after, which would cut a smooth scroll short
     if (isFullscreen) pinChatToBottom(() => messageListRef);
     else scrollToBottom();
@@ -2202,7 +2218,8 @@
   function handleKeydown(e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      // Held down: may have been pressed on a control that then moved focus here (the scroll-to-bottom button)
+      if (!e.repeat) handleSend();
     }
   }
 
@@ -2277,6 +2294,13 @@
   function stopFollowing() {
     if (followStream) autoScrollEnabled = false; // before the text starts: the scrolls to the loading steps
     followStream = false;
+    if (sendScrollTimer) endSendScroll();
+  }
+
+  function handlePanelKeydown(e) {
+    // Not a modifier on its own (Cmd+Tab to another window) or a key held down (Enter on the button)
+    if (e.target === inputRef || e.repeat || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+    stopFollowing();
   }
 
   // Genuine user-scroll intent is detected via explicit input events (wheel/touch)
@@ -2689,7 +2713,7 @@
     <!-- Chat Panel -->
     <div
       bind:this={panelRef}
-      onkeydown={(e) => { if (e.target !== inputRef) stopFollowing(); }}
+      onkeydown={handlePanelKeydown}
       class="lc-chatbot-panel"
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}

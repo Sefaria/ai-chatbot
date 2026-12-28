@@ -375,6 +375,21 @@ export class AssistantPage {
     return this.messageList.evaluate((el) => el.scrollTop);
   }
 
+  /** Note whether the scroll-to-bottom button shows at any moment from now on, however briefly. */
+  async watchForScrollToBottomButton() {
+    await this.messageList.evaluate((el, label) => {
+      const root = el.getRootNode();
+      window.scrollButtonSeen = false;
+      const check = () => { window.scrollButtonSeen ||= !!root.querySelector(`[aria-label="${label}"]`); };
+      check();
+      new MutationObserver(check).observe(root, { childList: true, subtree: true });
+    }, t('assistant.messages.scrollToBottom'));
+  }
+
+  async wasScrollToBottomButtonSeen() {
+    return this.page.evaluate(() => window.scrollButtonSeen);
+  }
+
   /** Turn the mouse wheel over the chat (negative: up), as a reader does. */
   async wheelMessages(deltaY) {
     await this.messageList.hover();
