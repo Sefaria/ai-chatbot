@@ -8,6 +8,7 @@ import functools
 import logging
 import re
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -25,15 +26,18 @@ from chat.V2.services.session_service import SessionOwnershipError
 from chat.V2.views import _authenticate_actor_or_response
 
 from . import lead, limits, planner, record, sheet, sources, states
-from .access import research_allowed
-from .models import ResearchRun
+from .access import research_allowed, wallet_allowed
+from .models import ResearchRelayTurn, ResearchRun
 from .serializers import (
     ActiveSerializer,
     AnswerSerializer,
+    ClientSerializer,
     CreateRunSerializer,
     PreferenceSerializer,
     RunStatusSerializer,
     StartSerializer,
+    TurnAnswerSerializer,
+    TurnSerializer,
     run_payload,
 )
 
@@ -49,6 +53,7 @@ ERROR_STATUS = {
     "busy": 429,
     "sheet_failed": 502,
     "sheet_pending": 409,
+    "held_elsewhere": 409,
 }
 
 
@@ -60,6 +65,10 @@ class NotFound(Exception):
     """Unknown, or someone else's: the answer must not tell which."""
 
 
+class HeldElsewhere(Exception):
+    """Another browser tab answers this run's turns."""
+
+
 def _error(code: str) -> Response:
     return Response({"error": code}, status=ERROR_STATUS[code])
 
@@ -68,10 +77,11 @@ def _invalid(serializer) -> Response:
     return Response({"error": "Invalid request", "details": serializer.errors}, status=400)
 
 
-def research_endpoint(body_serializer=None):
+def research_endpoint(body_serializer=None, wallet_only: bool = False):
     """A POST endpoint for an allowed user: handler(actor, data, **url_args) -> Response.
 
-    Anyone else gets the same 404, whatever the rest of the body holds.
+    Anyone else gets the same 404, whatever the rest of the body holds. `wallet_only`: for
+    those who may research on their own account.
     """
 
     def decorator(handler):
@@ -85,7 +95,7 @@ def research_endpoint(body_serializer=None):
             actor = _authenticate_actor_or_response(request, identity.validated_data)
             if isinstance(actor, Response):
                 return actor
-            if not research_allowed(actor):
+            if not research_allowed(actor) or (wallet_only and not wallet_allowed(actor)):
                 return _error("research_unavailable")
 
             data = {}
@@ -100,6 +110,8 @@ def research_endpoint(body_serializer=None):
                 return _error("not_found")
             except states.WrongState:
                 return _error("wrong_state")
+            except HeldElsewhere:
+                return _error("held_elsewhere")
             except AlreadyResearched:
                 return _error("already_researched")
             except sheet.SheetFailed:
@@ -130,7 +142,8 @@ def _own_run(actor, run_id: str) -> ResearchRun:
 
 
 def _run_response(actor, run: ResearchRun, after: int = 0, status: int = 200) -> Response:
-    return Response(run_payload(run, actor.user_id_candidates, after), status=status)
+    body = run_payload(run, actor.user_id_candidates, after, wallet=wallet_allowed(actor))
+    return Response(body, status=status)
 
 
 def _question_language(text: str) -> str:
@@ -144,9 +157,13 @@ def capability(actor, data):
     staff = actor.sefaria_user_id in settings.DEEP_RESEARCH_STAFF_USER_IDS
     shown = settings.DEEP_RESEARCH_SHOW_CHECKS or staff
     check = limits.meaning_check() if shown else ""
+    wallet = {}
+    if wallet_allowed(actor):
+        wallet = {"wallet": {"available": limits.worker_available(ResearchRun.WALLET)}}
     return Response(
         {
             **({"semanticCheck": check} if check else {}),
+            **wallet,
             "enabled": True,
             "available": limits.worker_available(),
             "runs_left": limits.runs_left(actor.user_id_candidates),
@@ -273,20 +290,24 @@ def run_status(actor, data, run_id):
     return _run_response(actor, _own_run(actor, run_id), after=data["after"])
 
 
+def _on_wallet(run: ResearchRun) -> bool:
+    return run.provider == ResearchRun.WALLET
+
+
 def _reactivate(run: ResearchRun, to: str, **fields) -> ResearchRun:
     """Hand a run that was waiting for the person back to the worker, if there is room."""
     with transaction.atomic():
         limits.lock()
         run = states.move(run.id, to, **fields)
         # Raising here rolls the move back.
-        limits.check_capacity(run.limit_cost_usd, run_id=run.id)
+        limits.check_capacity(run.limit_cost_usd, run_id=run.id, wallet=_on_wallet(run))
     return run
 
 
-def _guard(run: ResearchRun, text: str, context: str) -> None:
+def _guard(run: ResearchRun, text: str, context: str, wallet: bool = False) -> None:
     """The guardrail on a run's own text, charged to the run whatever happens next."""
     # Not worth paying for when there is no room; _reactivate asks again under the lock
-    limits.check_capacity(run.limit_cost_usd, run_id=run.id)
+    limits.check_capacity(run.limit_cost_usd, run_id=run.id, wallet=wallet)
     try:
         cost = planner.guard(text, context=context)
     except planner.Refused as exc:
@@ -314,6 +335,14 @@ def answer(actor, data, run_id):
 
 @research_endpoint(StartSerializer)
 def start(actor, data, run_id):
+    provider, account = data.pop("provider", ""), data.pop("account", "")
+    if provider or account:
+        if not wallet_allowed(actor):
+            return _error("research_unavailable")
+        # "Auto" is no one account, so the one that answers could not be checked
+        if provider != ResearchRun.WALLET or account in ("", "Auto"):
+            return Response({"error": "Invalid request"}, status=400)
+    wallet = bool(provider)
     run = _own_run(actor, run_id)
     if run.status != ResearchRun.Status.PLAN_READY:
         raise states.WrongState
@@ -323,12 +352,27 @@ def start(actor, data, run_id):
         edited = [*edited, data["plan_report"]]
     if edited:
         context = f"Research question: {run.question}\nThe person edited the research plan."
-        _guard(run, "\n".join(edited), context)
+        _guard(run, "\n".join(edited), context, wallet)
     with transaction.atomic():  # the choice as it is at the start, for the whole research
         chosen = list(sources.preference(actor.user_id_candidates))
         model = lead.at_start(run, actor.user_id_candidates)
         fields = {"search_sources": chosen, **model, **data}
+        if wallet:
+            # Nothing of a wallet run is recorded, its plan included: take off the mark it
+            # was created with. Nothing was sent yet, as the run has not ended.
+            fields.update(
+                provider=provider,
+                account=account,
+                model="",
+                model_fallback_from="",
+                trace="",
+                trace_seq=0,
+                page_client="",
+                page_seen_at=timezone.now(),
+            )
         run = _reactivate(run, ResearchRun.Status.QUEUED, **fields)
+        if wallet:
+            run.trace_rows.all().delete()
     return _run_response(actor, run)
 
 
@@ -345,6 +389,94 @@ def stop(actor, data, run_id):
     return _run_response(actor, states.stop(_own_run(actor, run_id).id))
 
 
+def _wallet_run(actor, run_id: str) -> ResearchRun:
+    """The person's own wallet run, under its row lock."""
+    run = states.locked(_own_run(actor, run_id).pk)
+    if not run.question:  # deleted since it was looked up
+        raise NotFound
+    if not _on_wallet(run):
+        raise states.WrongState
+    return run
+
+
+def _hold(run: ResearchRun, client: str) -> None:
+    """One tab answers a run's turns. Another takes over only once that one went quiet.
+    The caller holds the run's lock."""
+    quiet = timezone.now() - timedelta(seconds=settings.DEEP_RESEARCH_WALLET_QUIET_SECONDS)
+    held = run.page_client not in ("", client)
+    if held and run.page_seen_at and run.page_seen_at > quiet:
+        raise HeldElsewhere
+    seen = {"page_client": client, "page_seen_at": timezone.now()}
+    ResearchRun.objects.filter(pk=run.pk).update(**seen)
+
+
+@research_endpoint(TurnSerializer, wallet_only=True)
+def take_turn(actor, data, run_id):
+    """The turn that waits, with the messages the page does not hold yet."""
+    with transaction.atomic():
+        run = _wallet_run(actor, run_id)
+        body = {"status": run.status, "account": run.account, "turn": None}
+        if run.status not in ResearchRun.UNFINISHED:
+            return Response(body)
+        _hold(run, data["clientId"])
+        waiting = (ResearchRelayTurn.State.OPEN, ResearchRelayTurn.State.CLAIMED)
+        turn = run.relay_turns.filter(state__in=waiting).order_by("-seq").first()
+        if run.status != ResearchRun.Status.RUNNING or not turn:
+            return Response(body)
+        turn.state, turn.claimed_by = ResearchRelayTurn.State.CLAIMED, data["clientId"]
+        turn.save(update_fields=["state", "claimed_by"])
+        rows = run.relay_turns.filter(conversation=turn.conversation, seq__lte=turn.seq)
+        rows = rows.order_by("seq").values_list("messages_added", flat=True)
+        messages = [message for added in rows for message in added]
+    start = data["have"]
+    if data["conversation"] != turn.conversation or start > len(messages):
+        start = 0
+    body["turn"] = {
+        "id": str(turn.id),
+        "seq": turn.seq,
+        "conversation": turn.conversation,
+        "from": start,
+        "messages": messages[start:],
+        "tools": turn.tools,
+        "options": turn.options,
+    }
+    return Response(body)
+
+
+@research_endpoint(ClientSerializer, wallet_only=True)
+def page_alive(actor, data, run_id):
+    """The page is still there, while the model answers or the worker works."""
+    with transaction.atomic():
+        run = _wallet_run(actor, run_id)
+        turn = None
+        if run.status in ResearchRun.UNFINISHED:
+            _hold(run, data["clientId"])
+            waiting = (ResearchRelayTurn.State.OPEN, ResearchRelayTurn.State.CLAIMED)
+            rows = run.relay_turns.filter(state__in=waiting).order_by("-seq")
+            turn = rows.values_list("id", flat=True).first()
+    return Response({"status": run.status, "turn": str(turn) if turn else None})
+
+
+@research_endpoint(TurnAnswerSerializer, wallet_only=True)
+def answer_turn(actor, data, run_id):
+    """What the account answered, or why it did not. Once, by the tab that took the turn."""
+    with transaction.atomic():
+        run = _wallet_run(actor, run_id)
+        if run.status != ResearchRun.Status.RUNNING:
+            raise states.WrongState
+        _hold(run, data["clientId"])  # a refusal below takes this back
+        claimed = ResearchRelayTurn.State.CLAIMED
+        turn = run.relay_turns.filter(pk=data["turn"], state=claimed).first()
+        if not turn:
+            raise states.WrongState
+        if turn.claimed_by != data["clientId"]:
+            raise HeldElsewhere
+        turn.state = ResearchRelayTurn.State.ANSWERED
+        turn.response, turn.error = data.get("response"), data.get("error")
+        turn.save(update_fields=["state", "response", "error"])
+    return _run_response(actor, _own_run(actor, run_id))
+
+
 @research_endpoint(ActiveSerializer)
 def active(actor, data):
     session = ChatSession.objects.filter(session_id=data["sessionId"]).first()
@@ -355,4 +487,6 @@ def active(actor, data):
         user_id__in=actor.user_id_candidates,
         status__in=ResearchRun.UNFINISHED,
     ).first()
-    return Response({"run": run_payload(run, actor.user_id_candidates) if run else None})
+    wallet = wallet_allowed(actor)
+    owner_ids = actor.user_id_candidates
+    return Response({"run": run_payload(run, owner_ids, wallet=wallet) if run else None})

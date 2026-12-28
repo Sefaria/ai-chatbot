@@ -15,12 +15,14 @@ from uuid import UUID
 import pytest
 from rest_framework.test import APIClient
 
-from research.models import ResearchEvent, ResearchRun
+from research import states
+from research.models import ResearchEvent, ResearchRelayTurn, ResearchRun
 from research.tests.helpers import make_run, token
 
 FIXTURES = Path(__file__).parent / "fixtures" / "contract"
 NOW = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
 RUN_ID = UUID("11111111-1111-4111-8111-111111111111")
+TURN_ID = UUID("22222222-2222-4222-8222-222222222222")
 STATUSES = ResearchRun.Status.values
 
 PLAN = [
@@ -152,10 +154,10 @@ RUNS = {
 
 def test_there_is_an_example_for_every_status():
     assert set(RUNS) == set(STATUSES)
-    assert {p.stem for p in FIXTURES.glob("*.json")} == set(STATUSES)
+    assert {p.stem for p in FIXTURES.glob("*.json")} == {*STATUSES, "running_wallet"}
 
 
-def get_run(status):
+def get_run(status, waiting_turn=False, **more):
     """Build a run in `status` and fetch it through the API, at the time NOW."""
     fields, events = RUNS[status]
     with patch("django.utils.timezone.now", return_value=NOW):
@@ -165,9 +167,13 @@ def get_run(status):
             message_id="msg_example",
             status=status,
             **fields,
+            **more,
         )
         for seq, (type_, args) in enumerate(events, start=1):
             ResearchEvent.objects.create(run=run, seq=seq, type=type_, args=args)
+        if waiting_turn:
+            turn = states.add_turn(run.id, "c1", [{"role": "user", "content": "Go"}], [], {})
+            ResearchRelayTurn.objects.filter(pk=turn.pk).update(id=TURN_ID)
         response = APIClient().post(
             f"/api/v2/research/runs/{RUN_ID}",
             data={"userId": token(expires_at=NOW + timedelta(hours=1))},
@@ -185,3 +191,13 @@ def test_contract(research_on, status):
     expected = json.loads((FIXTURES / f"{status}.json").read_text(encoding="utf-8"))
 
     assert get_run(status) == expected
+
+
+@pytest.mark.django_db
+def test_contract_of_a_wallet_run(research_on):
+    research_on.DEEP_RESEARCH_MAX_COST_USD = Decimal("2")
+    research_on.DEEP_RESEARCH_WALLET = "staff"
+
+    expected = json.loads((FIXTURES / "running_wallet.json").read_text(encoding="utf-8"))
+
+    assert get_run("running", waiting_turn=True, provider="wallet", account="Claude") == expected
