@@ -1,12 +1,15 @@
-"""A small client for Sefaria Social's Claude-asset routes, used by ``save_asset``.
+"""Where ``save_asset`` sends a file: Sefaria Social (the default), or Sefaria itself.
+
+``SAVE_ASSETS_TO=sefaria`` posts to Sefaria's ``/api/assets`` with the user's 5-minute ``mcp``
+token, as the sheet tools do. Both answer in the same shape, so the rest of the tool is shared.
 
 Social identifies the user by an identity token Sefaria issues (RS256, verified against
 Sefaria's JWKS). The MCP gets one by trading its 5-minute ``mcp`` token at Sefaria's
 ``POST /api/social/token``; Sefaria marks it ``via: "mcp"`` and Social accepts such a token
 only on ``POST /api/v1/claude-assets`` and ``/import`` (sefaria-social spec 064).
 
-Contract coded against: sefaria-social spec 060 (draft, PR Sefaria/sefaria-social#42). Neither
-the token nor the HTML body is ever logged.
+Contracts coded against: sefaria-social spec 060, and Sefaria-Project's ``library_assets`` app.
+Neither the token nor the HTML body is ever logged.
 """
 
 from __future__ import annotations
@@ -30,6 +33,23 @@ def social_api_base() -> str | None:
     return base or None
 
 
+def saves_to_sefaria() -> bool:
+    """``SAVE_ASSETS_TO``: ``social`` (the default) or ``sefaria``."""
+    target = (os.environ.get("SAVE_ASSETS_TO") or "social").strip().lower()
+    if target not in ("social", "sefaria"):
+        raise ValueError(
+            "Saving to Sefaria is not set up correctly on this server (SAVE_ASSETS_TO)."
+        )
+    return target == "sefaria"
+
+
+@dataclass
+class Destination:
+    name: str
+    url: str
+    headers: dict[str, str]
+
+
 @dataclass
 class SocialResponse:
     status: int
@@ -48,14 +68,12 @@ def _json_or_text(response: httpx.Response) -> Any:
 
 
 async def post_asset(
-    base: str, token: str, payload: dict[str, Any], *, http: httpx.AsyncClient
+    to: Destination, payload: dict[str, Any], *, http: httpx.AsyncClient
 ) -> SocialResponse:
-    """``POST {base}/api/v1/claude-assets``. Raises ValueError when Social cannot be reached."""
+    """Post one save or dry run. Raises ValueError when the destination cannot be reached."""
     try:
         response = await http.post(
-            f"{base}{SAVE_PATH}",
-            json=payload,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            to.url, json=payload, headers={**to.headers, "Accept": "application/json"}
         )
     except httpx.HTTPError as exc:
         logger.warning(
@@ -64,7 +82,7 @@ async def post_asset(
             type(exc).__name__,
         )
         raise ValueError(
-            f"Sefaria Social could not be reached ({type(exc).__name__}). Nothing was saved; "
+            f"{to.name} could not be reached ({type(exc).__name__}). Nothing was saved; "
             "try again in a minute."
         ) from exc
     logger.info(

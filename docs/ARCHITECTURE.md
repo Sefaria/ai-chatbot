@@ -226,6 +226,10 @@ MCP client ──save_asset──► chatbot-mcp (/mcp/user, access token with s
    → asset link (the version's contentUrl), reader link (/<ref>?a2=<id>@<version>&link=2-1, the reader-next form)
 ```
 
+With `SAVE_ASSETS_TO=sefaria` steps 1 to 3 become two posts to `{Sefaria}/api/assets` (the
+Sefaria-Project app `library_assets`) with the `mcp` token itself; the bodies and answers are the
+same, and the asset link becomes `/api/assets/<id>/open`.
+
 Social's refusals (422 `asset.invalid` with `problems`, 429, 503, 404, 401/403) are passed
 back as text. Code: `server/claude_assets/`; contract: sefaria-social specs 060 and 064.
 
