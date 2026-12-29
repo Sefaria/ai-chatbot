@@ -4707,7 +4707,7 @@
   /* A failed prompt's Retry sits below the pin, at the bubble's edge. */
   .message.user .retry-btn {
     justify-self: end;
-    margin-top: 4px;
+    margin-top: var(--spacing-xsmall);
     transition: transform 0.15s ease;
   }
 
