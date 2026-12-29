@@ -2347,6 +2347,18 @@
     dispatchEvent('launcher_visibility', { hidden });
   }
 
+  // The ✕ on the pill hides it at once; the dialog then says where the assistant went, and its
+  // switch undoes it.
+  function hideFromLauncher() {
+    setLauncherHidden(true);
+    showFloatingButtonModal = true;
+  }
+
+  // The pill that had the focus is gone, so move it into the dialog (Escape closes it)
+  function focusWhenOverPage(node) {
+    if (!isOpen) node.focus();
+  }
+
   // Log-in and sign-up links that return the visitor to the page they were on
   function accountUrl(path) {
     return `${sefariaBase()}/${path}?next=${encodeURIComponent(location.pathname + location.search)}`;
@@ -2607,6 +2619,41 @@
 
 </script>
 
+{#snippet floatingButtonModal()}
+  {#if showFloatingButtonModal}
+    <!-- Ask button settings: reuses the feedback modal's card. In the panel, or over
+         the page when the pill's own ✕ opened it -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="feedback-modal-overlay" class:over-page={!isOpen} onclick={(e) => { if (e.target === e.currentTarget) showFloatingButtonModal = false; }} onkeydown={(e) => e.key === 'Escape' && (showFloatingButtonModal = false)}>
+      <div class="feedback-modal floating-button-modal" role="dialog" aria-labelledby="lc-floating-button-modal-title">
+        <h3 class="feedback-modal-title" id="lc-floating-button-modal-title">{$_('assistant.floating_button_modal.title')}</h3>
+        <label class="floating-button-toggle">
+          <span>{$_('assistant.floating_button_modal.toggle')}</span>
+          <input
+            type="checkbox"
+            use:focusWhenOverPage
+            role="switch"
+            aria-label={launcherHidden
+              ? $_('assistant.floating_button_modal.toggle_show_aria')
+              : $_('assistant.floating_button_modal.toggle_hide_aria')}
+            checked={!launcherHidden}
+            onchange={(e) => setLauncherHidden(!e.currentTarget.checked)}
+          />
+        </label>
+        <p class="floating-button-modal-text">{$_('assistant.floating_button_modal.description')}</p>
+        <p class="floating-button-modal-text">
+          {#each floatingButtonNoteParts as part}{#if part.link}<a href={part.link.href()}>{$_(part.link.key)}</a>{:else}{part.text}{/if}{/each}
+        </p>
+        <div class="feedback-modal-actions">
+          <button class="feedback-modal-btn submit" onclick={() => { showFloatingButtonModal = false; }}>
+            {$_('assistant.floating_button_modal.done')}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <!-- Design system tokens (see src/lib/designSystem.js), as text, never as HTML. A preview, when the
      host asks for one, comes after the bundled tokens and overrides them. -->
 <svelte:element this={'style'} data-design-system>{designSystemCss}</svelte:element>
@@ -2626,8 +2673,9 @@
   <span class="sr-only" aria-live="polite">{responseReady ? $_('assistant.header.response_ready_announcement') : ''}</span>
   {#if !isOpen}
     {#if !launcherHidden}
-      <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} />
+      <AskLauncher label={launcherLabel} ready={responseReady} onclick={() => askFromLauncher()} onhide={hideFromLauncher} />
     {/if}
+    {@render floatingButtonModal()}
   {:else}
     <!-- Chat Panel -->
     <div
@@ -3301,36 +3349,7 @@
           </div>
         </div>
       {/if}
-      {#if showFloatingButtonModal}
-        <!-- Ask button settings: reuses the feedback modal's card -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="feedback-modal-overlay" onclick={(e) => { if (e.target === e.currentTarget) showFloatingButtonModal = false; }} onkeydown={(e) => e.key === 'Escape' && (showFloatingButtonModal = false)}>
-          <div class="feedback-modal floating-button-modal" role="dialog" aria-labelledby="lc-floating-button-modal-title">
-            <h3 class="feedback-modal-title" id="lc-floating-button-modal-title">{$_('assistant.floating_button_modal.title')}</h3>
-            <label class="floating-button-toggle">
-              <span>{$_('assistant.floating_button_modal.toggle')}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={launcherHidden
-                  ? $_('assistant.floating_button_modal.toggle_show_aria')
-                  : $_('assistant.floating_button_modal.toggle_hide_aria')}
-                checked={!launcherHidden}
-                onchange={(e) => setLauncherHidden(!e.currentTarget.checked)}
-              />
-            </label>
-            <p class="floating-button-modal-text">{$_('assistant.floating_button_modal.description')}</p>
-            <p class="floating-button-modal-text">
-              {#each floatingButtonNoteParts as part}{#if part.link}<a href={part.link.href()}>{$_(part.link.key)}</a>{:else}{part.text}{/if}{/each}
-            </p>
-            <div class="feedback-modal-actions">
-              <button class="feedback-modal-btn submit" onclick={() => { showFloatingButtonModal = false; }}>
-                {$_('assistant.floating_button_modal.done')}
-              </button>
-            </div>
-          </div>
-        </div>
-      {/if}
+      {@render floatingButtonModal()}
       {#if deletingConversation}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="feedback-modal-overlay delete-modal-overlay" onclick={() => { deletingConversation = null; }}>
@@ -5499,6 +5518,18 @@
       opacity: 1;
       transform: translateY(0);
     }
+  }
+
+  .feedback-modal-overlay.over-page {
+    position: fixed;
+    inset: 0;
+    border-radius: 0;
+  }
+
+  /* Short windows: the dialog scrolls rather than running off the page */
+  .over-page .floating-button-modal {
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
   }
 
   .floating-button-modal .feedback-modal-title {
