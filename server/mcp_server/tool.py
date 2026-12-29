@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import require_scopes
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.tools.base import Tool, ToolResult
 from jsonschema import Draft202012Validator
@@ -20,7 +21,10 @@ from mcp.types import TextContent, ToolAnnotations
 from chat.V2.agent.contracts import MessageContext
 from chat.V2.agent.sefaria_client import SefariaClient, _get_mcp_sefaria_api_key
 from chat.V2.agent.tool_executor import SefariaToolExecutor
-from mcp_auth import sefaria_tokens
+from chat.V2.agent.tool_executor import ToolResult as ExecutorResult
+from mcp_auth import access_tokens, sefaria_tokens
+from wiki.client import WikiClient
+from wiki.tools import HANDLERS as WIKI_HANDLERS
 
 from . import metrics
 
@@ -117,6 +121,15 @@ class SefariaTool(Tool):
             labels(metrics.tool_payload_bytes, tool_name=self.name).observe(payload_bytes)
 
 
+def _signed_in_user(token_secret: str) -> tuple[str, str]:
+    """The user the verified access token names, and a fresh 5-minute ``mcp`` token for them."""
+    access_token = get_access_token()
+    user_id = (access_token.claims or {}).get("sefaria_user_id") if access_token else None
+    if not user_id:
+        raise ToolError("Sign in with your Sefaria account to use this tool.")
+    return str(user_id), sefaria_tokens.mint(int(user_id), token_secret)
+
+
 class UserSefariaTool(SefariaTool):
     """A tool that acts as the signed-in user on /mcp/user and /mcp/admin.
 
@@ -134,21 +147,53 @@ class UserSefariaTool(SefariaTool):
         return tool
 
     async def _execute(self, arguments: dict[str, Any]):
-        access_token = get_access_token()
-        user_id = (access_token.claims or {}).get("sefaria_user_id") if access_token else None
-        if not user_id:
-            raise ToolError("Sign in with your Sefaria account to use this tool.")
-
+        user_id, session_token = _signed_in_user(self.token_secret)
         # The MCP process sends only MCP_SEFARIA_API_KEY, never SEFARIA_API_KEY.
         client = SefariaClient(api_key=_get_mcp_sefaria_api_key())
         executor = SefariaToolExecutor(client=client)
         executor.set_message_context(
-            MessageContext(
-                sefaria_user_id=str(user_id),
-                encrypted_user_token=sefaria_tokens.mint(int(user_id), self.token_secret),
-            )
+            MessageContext(sefaria_user_id=user_id, encrypted_user_token=session_token)
         )
         try:
             return await executor.execute(self.name, arguments)
+        finally:
+            await client.close()
+
+
+class WikiTool(SefariaTool):
+    """A tool that calls the Wiki for Torah instead of the Sefaria API.
+
+    Without ``token_secret`` it reads what is shared, as anyone. With it, it acts as the signed-in
+    user: their ``mcp`` token is traded at Sefaria for a wiki token on every call, so a closed
+    account stops working at once, and the wiki never receives a Sefaria credential.
+    """
+
+    wiki_url: Any = None
+    token_secret: Any = None
+
+    @classmethod
+    def from_schema(
+        cls, schema: dict[str, Any], *, wiki_url: str, token_secret: str | None = None
+    ) -> WikiTool:
+        tool = super().from_schema(schema, None)
+        tool.wiki_url = wiki_url
+        tool.token_secret = token_secret
+        if token_secret:
+            # Hidden from tools/list, and refused, for a sign-in that did not grant the permission.
+            tool.auth = require_scopes(access_tokens.WIKI_SCOPE)
+        return tool
+
+    async def _execute(self, arguments: dict[str, Any]) -> ExecutorResult:
+        token = await self._wiki_token() if self.token_secret else None
+        answer = await WIKI_HANDLERS[self.name](WikiClient(self.wiki_url, token), arguments)
+        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+        return ExecutorResult(content=[{"type": "text", "text": text}])
+
+    async def _wiki_token(self) -> str:
+        user_id, session_token = _signed_in_user(self.token_secret)
+        client = SefariaClient(api_key=_get_mcp_sefaria_api_key())
+        client.set_user_session(user_id, session_token)
+        try:
+            return await client.get_wiki_token()
         finally:
             await client.close()

@@ -9,6 +9,9 @@
   {% else %}
   <li>List and read your source sheets</li>
   <li>Create new source sheets in your account</li>
+  {% if wiki %}
+  <li>Read, save, edit and delete your skills and findings in the Wiki for Torah</li>
+  {% endif %}
   {% endif %}
 </ul>
 <p>After you approve, you'll return to <strong>{{ redirect_host }}</strong>. Only approve if you started this from an app you trust.</p>

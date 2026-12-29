@@ -584,3 +584,78 @@ def test_binding_cookie_is_lax_over_plain_http():
     cookie = next(c for name, c in response.cookies.items() if name.startswith("mcp_oauth_"))
     assert cookie["samesite"] == "Lax"
     assert not cookie["secure"]
+
+
+# ---------------------------------------------------------------------------
+# The optional `wiki` scope on /mcp/user
+# ---------------------------------------------------------------------------
+
+WIKI_LINE = "Read, save, edit and delete your skills and findings in the Wiki for Torah"
+
+
+@pytest.fixture
+def wiki_on(monkeypatch):
+    monkeypatch.setenv("WIKI_API_URL", "https://wiki.test")
+
+
+def _flow_with_scope(scope):
+    api, browser = Client(), Client()
+    cid = client_id(api)
+    state = sefaria_state(authorize(browser, cid, scope=scope))
+    assert sefaria_posts_back(browser, state).status_code == 302
+    page = browser.get("/oauth/consent", {"request": state}).content.decode()
+    body = exchange(api, cid, code_from(approve(browser, state))).json()
+    return api, cid, page, body
+
+
+@pytest.mark.parametrize("scope", ["sheets wiki", "wiki sheets", None])
+def test_wiki_scope_is_granted_and_shown_on_consent(wiki_on, scope):
+    api, cid, page, body = _flow_with_scope(scope)
+    assert WIKI_LINE in page
+    assert body["scope"] == "sheets wiki"
+    refreshed = refresh(api, cid, body["refresh_token"]).json()
+    for token in (body["access_token"], refreshed["access_token"]):
+        claims = jwt.decode(token, SIGNING_KEY, algorithms=["HS256"], audience=RESOURCE)
+        assert claims["scope"] == "sheets wiki"
+
+
+def test_sheets_only_sign_in_does_not_get_the_wiki(wiki_on):
+    _, _, page, body = _flow_with_scope("sheets")
+    assert WIKI_LINE not in page
+    assert body["scope"] == "sheets"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"scope": "wiki"},
+        {"scope": "sheets wiki admin"},
+        {"scope": "admin wiki", "resource": ADMIN_RESOURCE},
+    ],
+)
+def test_wiki_scope_only_comes_with_sheets(wiki_on, overrides):
+    browser = Client()
+    response = authorize(browser, client_id(Client()), **overrides)
+    assert parse_qs(urlsplit(response["Location"]).query)["error"] == ["invalid_scope"]
+
+
+def test_wiki_scope_is_not_offered_while_the_wiki_is_off(monkeypatch):
+    monkeypatch.delenv("WIKI_API_URL", raising=False)
+    assert Client().get("/.well-known/oauth-authorization-server").json()["scopes_supported"] == [
+        "admin",
+        "sheets",
+    ]
+
+
+def test_a_request_for_the_wiki_while_it_is_off_still_signs_in(monkeypatch):
+    # The MCP process asks for the scope as soon as it has WIKI_API_URL; if this one does not have
+    # it (mid-rollout, or a missed variable), people must still be able to use their sheets.
+    monkeypatch.delenv("WIKI_API_URL", raising=False)
+    _, _, page, body = _flow_with_scope("sheets wiki")
+    assert WIKI_LINE not in page
+    assert body["scope"] == "sheets"
+
+
+def test_metadata_lists_the_wiki_scope(wiki_on):
+    body = Client().get("/.well-known/oauth-authorization-server").json()
+    assert body["scopes_supported"] == ["admin", "sheets", "wiki"]

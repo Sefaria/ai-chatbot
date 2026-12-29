@@ -924,6 +924,33 @@ class SefariaClient:
             message += f"\nCurrent version: {json.dumps(data.get('current'), ensure_ascii=False)}"
         raise RuntimeError(message)
 
+    async def get_wiki_token(self) -> str:
+        """Trade the signed-in user's token for a short-lived Wiki for Torah token.
+
+        Messages name no detail of Sefaria's answer; they reach the person using the tool.
+        """
+        _, session_token = self._require_user_session("api/wiki/token")
+        client = await self._get_client()
+        try:
+            response = await client.post(
+                f"{self.base_url}/api/wiki/token",
+                headers={"Accept": "application/json", "X-Session-ID": session_token},
+                follow_redirects=False,
+            )
+            token = response.json().get("token") if response.is_success else None
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            raise RuntimeError("Sefaria did not answer. Try again in a minute.") from exc
+        if isinstance(token, str) and token:
+            return token
+        if response.status_code in (401, 403):
+            raise RuntimeError(
+                "Sefaria did not accept this sign-in. Disconnect and reconnect the Sefaria "
+                "connector, then try again."
+            )
+        if response.status_code == 429:
+            raise RuntimeError("Too many wiki calls at once. Try again in a minute.")
+        raise RuntimeError("The Wiki for Torah is not available on Sefaria right now.")
+
     async def resolve_ref(self, tref: str) -> dict | None:
         """Resolve a tref into {is_ref, url_ref, en, he}, or None.
 
