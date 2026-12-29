@@ -36,7 +36,9 @@
       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
     </svg>
-    <span class="lc-location-ref" use:truncationObserver><bdi>{label}</bdi></span>
+    <!-- dir="auto" here, not via <bdi>: the ellipsis follows this span's own
+         direction, so a Hebrew ref is cut at its end (left), not its start. -->
+    <span class="lc-location-ref" dir="auto" use:truncationObserver>{label}</span>
   </a>
 </Tooltip>
 

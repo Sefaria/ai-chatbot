@@ -2860,7 +2860,7 @@
             {/if}
           </div>
           <HeaderButton className="close-btn" onClick={closePanel} title={$_('assistant.header.close.tooltip')}>
-            <img src="{staticIconsBaseUrl}/minus.svg" alt="" width="18" height="18" />
+            <img src="{staticIconsBaseUrl}/x.svg" alt="" width="18" height="18" />
           </HeaderButton>
         </div>
       </header>
@@ -3197,17 +3197,17 @@
               </div>
               <div class="message-meta-row">
                 <div class="message-meta">
-                  {#if item.status === STATUS_FAILED}
-                    <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
-                      {$_('assistant.messages.retry')}
-                    </button>
-                  {/if}
                   <span class="message-timestamp">{formatMessageTimestamp(item.timestamp)}</span>
                 </div>
                 {#if item.locationRef}
                   <div class="message-location-tag">
                     <LocationTag label={item.locationRef.label} href={item.locationRef.url} onActivate={handleLocationClick} />
                   </div>
+                {/if}
+                {#if item.status === STATUS_FAILED}
+                  <button class="retry-btn" aria-label={$_('assistant.messages.retry')} onclick={() => retryMessage(item.messageId)}>
+                    {$_('assistant.messages.retry')}
+                  </button>
                 {/if}
               </div>
             </div>
@@ -3757,9 +3757,8 @@
   }
 
   /* The phone timestamp is 18px tall, so the pin steps down 4px + 18px to clear it.
-     Same triggers as the desktop rule further down: not the pin itself, nor with Retry. */
-  .mode-fullscreen .message-content:hover ~ .message-meta-row .message-meta:not(:has(.retry-btn)) ~ .message-location-tag,
-  .mode-fullscreen .message-meta:focus-within:not(:has(.retry-btn)) ~ .message-location-tag {
+     Same trigger as the desktop rule further down: the bubble, not the pin itself. */
+  .mode-fullscreen .message-content:hover ~ .message-meta-row .message-meta ~ * {
     transform: translateY(22px);
   }
 
@@ -4690,6 +4689,9 @@
   }
 
   .message.user {
+    /* Figma: the user's bubble and its location pin cap at 560px, but never exceed
+       the message column. */
+    --lc-user-bubble-max-width: min(560px, 100%);
     max-width: 85%;
     align-self: flex-end;
   }
@@ -4738,8 +4740,10 @@
   }
 
   .message.user .message-content {
-    /* Answers fill the window's width; the user's own bubble keeps the Figma 560px cap. */
-    max-width: 560px;
+    /* Answers fill the window's width; the user's own bubble keeps the Figma cap. */
+    max-width: var(--lc-user-bubble-max-width);
+    /* Hug the prompt's text, so a long location pin below doesn't stretch a short prompt. */
+    align-self: flex-end;
     padding: 12px 16px;
     font-size: var(--lc-font-size);
     word-wrap: break-word;
@@ -4770,13 +4774,11 @@
     cursor: pointer;
   }
 
-  /* .message-meta (timestamp/retry row) and .message-location-tag (pin) share
-     this wrapper's single fit-content column, so a left-aligned retry button
-     lines up with the pin's own left edge (right on RTL) instead of the
-     message column's full width — see .message-meta's :has(.retry-btn) rule. */
+  /* The timestamp (.message-meta), pin and Retry stack in this wrapper's single
+     fit-content column, right-aligned under the bubble (left on RTL). */
   .message-meta-row {
     display: grid;
-    grid-template-columns: fit-content(min(560px, 100%));
+    grid-template-columns: fit-content(var(--lc-user-bubble-max-width));
     justify-content: end;
     width: 100%;
   }
@@ -4796,18 +4798,18 @@
      Scoped to user messages only: assistant's .message-meta holds the
      retry button / feedback thumbs, which are never hover-only, so it
      keeps its real (auto) height and reserves space for them normally —
-     otherwise they'd float, unreserved, into the next message below. A
-     user message's retry button is just as permanent, so it gets the same
-     real-height treatment via the :has() rule below. */
+     otherwise they'd float, unreserved, into the next message below. */
   .message.user .message-meta {
     justify-content: flex-end;
     height: 0;
     overflow: visible;
   }
 
-  .message.user .message-meta:has(.retry-btn) {
-    height: auto;
-    justify-content: space-between;
+  /* A failed prompt's Retry sits below the pin, at the bubble's edge. */
+  .message.user .retry-btn {
+    justify-self: end;
+    margin-top: var(--spacing-xsmall);
+    transition: transform 0.15s ease;
   }
 
   .message-timestamp {
@@ -4820,11 +4822,10 @@
   }
 
   /* Hover is scoped to the prompt bubble itself, and :focus-within to the
-     retry/timestamp row specifically (not the whole message) — neither the
-     pin nor its link should be a trigger. Focusing the pin to click or tab
-     to it would otherwise also reveal the timestamp AND (below) shift the
-     pin itself out from under the cursor mid-click, turning one click into
-     two. */
+     .message-meta row specifically (not the whole message) — neither the
+     pin, Retry, nor the pin's link should be a trigger. Focusing them to
+     click or tab would otherwise also reveal the timestamp AND (below) shift
+     them out from under the cursor mid-click, turning one click into two. */
   .message-content:hover ~ .message-meta-row .message-timestamp,
   .message-meta:focus-within .message-timestamp {
     opacity: 1;
@@ -4833,22 +4834,21 @@
   /* Bubble and pin sit flush by default (no reserved timestamp gap). On
      hover the pin transforms down to make room for the timestamp fading in
      above it — a transform doesn't affect layout, so nothing below this
-     message (the next one in the list) ever shifts. Skipped when a retry
-     button is present: that row already reserves real height above, so the
-     pin's natural (untransformed) position already sits below it. */
+     message (the next one in the list) ever shifts. Retry, below the pin,
+     moves with it. */
   .message-location-tag {
     display: flex;
     justify-content: flex-end;
     margin-top: 4px;
     transform: translateY(0);
     transition: transform 0.15s ease;
-    /* Figma: max width = chat bubble width (560px), but never exceed the
-       available message column so long refs truncate instead of overflowing. */
-    max-width: min(560px, 100%);
+    /* Same cap as the bubble, so long refs truncate instead of overflowing.
+       min-width: 0 lets this grid item shrink below its content to do so. */
+    max-width: var(--lc-user-bubble-max-width);
+    min-width: 0;
   }
 
-  .message-content:hover ~ .message-meta-row .message-meta:not(:has(.retry-btn)) ~ .message-location-tag,
-  .message-meta:focus-within:not(:has(.retry-btn)) ~ .message-location-tag {
+  .message-content:hover ~ .message-meta-row .message-meta ~ * {
     transform: translateY(18px);
   }
 
