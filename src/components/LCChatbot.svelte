@@ -5200,11 +5200,11 @@
     height: var(--icon-small, 12px);
   }
 
-  /* Phones: the size of the login prompt's sign-up circles (48px), so the circle itself is the touch target and
-     needs no invisible tap area around it; the arrow one icon size up */
+  /* Phones: a 44px circle, so the circle itself is the touch target and needs no invisible tap area around it;
+     the arrow one icon size up */
   .mode-fullscreen .scroll-to-bottom-btn {
-    width: var(--global-dimension-600, 48px);
-    height: var(--global-dimension-600, 48px);
+    width: var(--global-dimension-500, 44px);
+    height: var(--global-dimension-500, 44px);
   }
   .mode-fullscreen .scroll-to-bottom-btn::after { content: none; }
   .mode-fullscreen .scroll-to-bottom-btn svg {
