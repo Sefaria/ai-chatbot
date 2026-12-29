@@ -5169,7 +5169,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    /* 36px (Figma): no design-system size; phones use 48px, below */
+    /* 36px (Figma): no design-system size; phones use 44px, below */
     width: 36px;
     height: 36px;
     border: var(--border-width-thin, 1px) solid var(--lc-border-strong);

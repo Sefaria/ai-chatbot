@@ -45,6 +45,34 @@ test('is a 36px circle centred 12px above the text box', async ({ page, context 
   expect(button.x + button.width / 2).toBeCloseTo(footer.x + footer.width / 2, 0);
 });
 
+test('is centred on the conversation, leaving out a scrollbar beside it', async ({ page, context }) => {
+  const assistant = await opened(page, context);
+  await assistant.ask('First question');
+  await assistant.reserveScrollbarWidth(16);
+  await assistant.scrollMessagesToTop();
+  await expect(assistant.scrollToBottomButton).toBeVisible();
+
+  const list = await box(assistant.messageList);
+  await expect.poll(async () => {
+    const button = await box(assistant.scrollToBottomButton);
+    return button.x + button.width / 2;
+  }).toBeCloseTo(list.x + (list.width - 16) / 2, 0);
+});
+
+test('is a 44px circle on phones', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const assistant = await opened(page, context);
+  await assistant.ask('First question');
+  await assistant.wheelMessages(-5000);
+  await expect(assistant.scrollToBottomButton).toBeVisible();
+
+  const button = await box(assistant.scrollToBottomButton);
+  const footer = await box(assistant.inputFooter);
+  expect(button.width).toBe(44);
+  expect(button.height).toBe(44);
+  expect(footer.y - bottomOf(button)).toBeCloseTo(12, 0);
+});
+
 test('click goes to the latest message, hides the button and keeps keyboard focus', async ({ page, context }) => {
   const assistant = await opened(page, context);
   await assistant.ask('First question');

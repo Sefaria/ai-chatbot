@@ -375,6 +375,14 @@ export class AssistantPage {
     return this.messageList.evaluate((el) => el.scrollTop);
   }
 
+  /**
+   * Take `width` px off the end side of the chat, as an always-on scrollbar does.
+   * (Headless browsers hide scrollbars, so a border stands in for one.)
+   */
+  async reserveScrollbarWidth(width) {
+    await this.messageList.evaluate((el, px) => { el.style.borderInlineEnd = `${px}px solid transparent`; }, width);
+  }
+
   /** Note whether the scroll-to-bottom button shows at any moment from now on, however briefly. */
   async watchForScrollToBottomButton() {
     await this.messageList.evaluate((el, label) => {
