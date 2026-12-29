@@ -1572,7 +1572,10 @@
   }
 
   function updateScrollToBottomBtn() {
-    if (messageListRef) showScrollToBottomBtn = !sendScrollTimer && distanceFromBottom() > SCROLL_TO_BOTTOM_THRESHOLD;
+    if (!messageListRef) return;
+    showScrollToBottomBtn = !sendScrollTimer && distanceFromBottom() > SCROLL_TO_BOTTOM_THRESHOLD;
+    // The button centers in the conversation, like the toast: it leaves the scrollbar's width free on that side
+    if (showScrollToBottomBtn) listScrollbarWidth = messageListRef.offsetWidth - messageListRef.clientWidth;
   }
 
   function startSendScroll() {
@@ -3269,7 +3272,7 @@
       </div>
 
       <!-- Hangs over the bottom of the message list, above whatever sits below it (text box or login prompt) -->
-      <div class="scroll-to-bottom-anchor" style:--toast-space="{showPersonalizationToast || toastLeaving ? toastSpace : 0}px">
+      <div class="scroll-to-bottom-anchor" style:--toast-space="{showPersonalizationToast || toastLeaving ? toastSpace : 0}px" style:--list-scrollbar="{listScrollbarWidth}px">
         {#if showScrollToBottomBtn}
           <button
             type="button"
@@ -5158,19 +5161,22 @@
 
   .scroll-to-bottom-btn {
     position: absolute;
-    bottom: calc(12px + var(--toast-space, 0px));
-    left: 50%;
-    transform: translateX(-50%);
+    bottom: calc(var(--spacing-medium, 12px) + var(--toast-space, 0px));
+    /* Centered in the conversation, not the whole panel: the scrollbar's side (the end side, in both directions)
+       gives up its width, as the personalization toast does, so the two line up */
+    inset-inline: 0 var(--list-scrollbar, 0px);
+    margin-inline: auto;
     display: flex;
     align-items: center;
     justify-content: center;
+    /* 36px (Figma): no design-system size; phones use 48px, below */
     width: 36px;
     height: 36px;
-    border: 1px solid var(--lc-border-strong);
+    border: var(--border-width-thin, 1px) solid var(--lc-border-strong);
     border-radius: 50%;
     background: var(--lc-bg);
     color: var(--lc-primary);
-    box-shadow: 0px 0px 10px 0px rgba(83, 83, 83, 0.04), 0px 1px 2px 0px rgba(31, 31, 31, 0.04), 0px 8px 16px 0px rgba(31, 31, 31, 0.05);
+    box-shadow: var(--shadow-small, 0 8px 16px 0 rgb(31 31 31 / 0.05), 0 1px 2px 0 rgb(31 31 31 / 0.04), 0 0 10px -1px rgb(83 83 83 / 0.04));
     cursor: pointer;
     transition: background 0.15s ease;
   }
@@ -5187,7 +5193,24 @@
     .scroll-to-bottom-btn:hover { background: var(--lc-bg-hover); }
   }
   .scroll-to-bottom-btn:active { background: var(--lc-bg-hover); }
-  .scroll-to-bottom-btn:focus-visible { outline: 2px solid var(--lc-primary); outline-offset: 2px; }
+  .scroll-to-bottom-btn:focus-visible { outline: var(--border-width-thick, 2px) solid var(--lc-primary); outline-offset: var(--spacing-2xsmall, 2px); }
+
+  .scroll-to-bottom-btn svg {
+    width: var(--icon-small, 12px);
+    height: var(--icon-small, 12px);
+  }
+
+  /* Phones: the size of the login prompt's sign-up circles (48px), so the circle itself is the touch target and
+     needs no invisible tap area around it; the arrow one icon size up */
+  .mode-fullscreen .scroll-to-bottom-btn {
+    width: var(--global-dimension-600, 48px);
+    height: var(--global-dimension-600, 48px);
+  }
+  .mode-fullscreen .scroll-to-bottom-btn::after { content: none; }
+  .mode-fullscreen .scroll-to-bottom-btn svg {
+    width: var(--icon-medium, 18px);
+    height: var(--icon-medium, 18px);
+  }
 
   .lc-chatbot-input {
     display: flex;
