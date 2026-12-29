@@ -28,7 +28,7 @@
   import { pushSheetEntry, popSheetEntry, hasSheetEntry, forgetSheetEntry, isOnSheetEntry, adoptSheetEntry } from '../lib/sheetHistory.js';
   import { keyboardViewport } from '../lib/keyboardViewport.svelte.js';
   import { sheetDrag } from '../lib/sheetDrag.js';
-  import { keepAnchorOnResize, pinChatToBottom } from '../lib/chatScroll.js';
+  import { keepAnchorOnResize, observeContentSize, pinChatToBottom } from '../lib/chatScroll.js';
   import { listenToHost, LAUNCHER_LABELS } from '../lib/hostEvents.js';
   import { nudge } from '../lib/nudge.js';
   import AskLauncher from './AskLauncher.svelte';
@@ -261,6 +261,14 @@
 
   // Auto-scroll controller
   let autoScrollEnabled = $state(true);
+  let showScrollToBottomBtn = $state(false);
+  // Set by the scroll-to-bottom button: keep the streaming answer's end in view (otherwise a
+  // streaming answer leaves the scroll position alone) until the reader does anything in the chat or it ends
+  let followStream = false;
+  const SCROLL_TO_BOTTOM_THRESHOLD = 100;
+  // Running while the chat scrolls to a question just sent: the button would only flash meanwhile
+  let sendScrollTimer = null;
+  const SEND_SCROLL_MS = 1000;
   // Per latency UX spec: on final response the top edge of the response package
   // is scrolled to sit 80px below the container top, clearing the package's top margin/padding.
   const RESPONSE_PACKAGE_TOP_OFFSET = 80;
@@ -410,6 +418,8 @@
   // Center the toast in the conversation, not the whole panel: when the list shows a scrollbar (always-on scrollbars,
   // e.g. macOS with a mouse), the toast leaves the scrollbar's width free on that side (Penina, 2026-11-29).
   let listScrollbarWidth = $state(0);
+  // The toast's height plus its gap: the scroll-to-bottom button sits above it
+  let toastSpace = $state(0);
   let toastRef = $state(null);
   // True while the toast plays its outro: the list keeps its padding until the toast is gone
   let toastLeaving = $state(false);
@@ -420,19 +430,23 @@
     // The list reserves the toast's real height (a wrapped Hebrew toast is taller than one line) plus its gap
     const measure = () => {
       listScrollbarWidth = el.offsetWidth - el.clientWidth;
-      if (toast) el.style.setProperty('--p13n-toast-h', `${toast.offsetHeight + (parseFloat(getComputedStyle(toast).bottom) || 0)}px`);
+      if (!toast) return;
+      toastSpace = toast.offsetHeight + (parseFloat(getComputedStyle(toast).bottom) || 0);
+      el.style.setProperty('--p13n-toast-h', `${toastSpace}px`);
     };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    if (toast) observer.observe(toast);
-    for (const child of el.children) observer.observe(child);
-    const mutations = new MutationObserver(() => {
-      measure();
-      for (const child of el.children) observer.observe(child);
+    return observeContentSize(el, measure, toast);
+  });
+  // The end of the chat also moves without a scroll event: an answer streams in, a new chat empties the list
+  $effect(() => {
+    if (!messageListRef) return;
+    return observeContentSize(messageListRef, () => {
+      if (followStream && isCurrentSessionSending) {
+        // Line by line at once: a smooth scroll still running would undo the reader's own scroll up.
+        // Smooth only while still on the way there from the click
+        scrollToBottom({ instant: distanceFromBottom() <= SCROLL_TO_BOTTOM_THRESHOLD });
+      }
+      updateScrollToBottomBtn();
     });
-    mutations.observe(el, { childList: true });
-    return () => { observer.disconnect(); mutations.disconnect(); };
   });
   // Analytics: assistant_element_shown when the toast is on screen in an open panel, once per chat (sessionId). The
   // toast sits outside the message list the automatic element-shown tracking watches, so it is sent from here.
@@ -443,11 +457,19 @@
     track('assistant_element_shown', { feature_name: 'personalization_toast_shown' });
   });
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  // Phones and tablets
+  const isTouchFirst = () => isFullscreen || !!window.matchMedia?.('(pointer: coarse)').matches;
+  // For a control that disappears when used, so keyboard focus isn't lost. On phones and tablets focusing the
+  // text box would open the keyboard over the answer: the panel takes focus instead (also when there is no usable
+  // text box)
+  function focusTextBox() {
+    const target = isTouchFirst() || !inputRef || inputRef.disabled ? panelRef : inputRef;
+    target?.focus({ preventScroll: true });
+  }
   function dismissPersonalizationToast({ focusInput = true } = {}) {
     personalizationToastDismissed = true;
     setStorage(STORAGE_KEYS.PERSONALIZATION_TOAST_DISMISSED, true);
-    // On phones focusing the text box would open the keyboard over the answer: the panel takes focus instead
-    if (focusInput) isFullscreen ? panelRef?.focus({ preventScroll: true }) : inputRef?.focus();
+    if (focusInput) focusTextBox();
   }
   // Feedback modal state
   let showFeedbackModal = $state(false);
@@ -1530,6 +1552,44 @@
     }
   }
 
+  /** Smooth-scroll to the end. By touch, also through a momentum scroll or the chat area resizing. */
+  function glideToEnd() {
+    if (isTouchFirst()) pinChatToBottom(() => messageListRef);
+    else scrollToBottom();
+  }
+
+  // The button hides once the list gets there (updateScrollToBottomBtn), not before: hiding it here
+  // would flash it back on during the smooth scroll
+  function handleScrollToBottomClick() {
+    autoScrollEnabled = true;
+    followStream = isCurrentSessionSending;
+    glideToEnd();
+    focusTextBox();
+  }
+
+  function distanceFromBottom() {
+    return messageListRef.scrollHeight - messageListRef.scrollTop - messageListRef.clientHeight;
+  }
+
+  function updateScrollToBottomBtn() {
+    if (!messageListRef) return;
+    showScrollToBottomBtn = !sendScrollTimer && distanceFromBottom() > SCROLL_TO_BOTTOM_THRESHOLD;
+    // The button centers in the conversation, like the toast: it leaves the scrollbar's width free on that side
+    if (showScrollToBottomBtn) listScrollbarWidth = messageListRef.offsetWidth - messageListRef.clientWidth;
+  }
+
+  function startSendScroll() {
+    clearTimeout(sendScrollTimer);
+    sendScrollTimer = setTimeout(endSendScroll, SEND_SCROLL_MS);
+    updateScrollToBottomBtn();
+  }
+
+  function endSendScroll() {
+    clearTimeout(sendScrollTimer);
+    sendScrollTimer = null;
+    updateScrollToBottomBtn();
+  }
+
   /** Returns the scrollTop value that places el's top edge at the container's top edge. */
   function getScrollTopForElement(el) {
     const containerRect = messageListRef.getBoundingClientRect();
@@ -1567,6 +1627,7 @@
 
   function resetScroll() {
     autoScrollEnabled = true;
+    followStream = false;
   }
 
   async function scrollToLoadingElement() {
@@ -1662,6 +1723,7 @@
 
     messages = withStoppedTurns([...messages, userMessage]);
     saveMessagesToStorage();
+    startSendScroll();
     // Phones: the emptied text box shrinks right after, which would cut a smooth scroll short
     if (isFullscreen) pinChatToBottom(() => messageListRef);
     else scrollToBottom();
@@ -1927,7 +1989,11 @@
         tick().then(() => (toastLeavesScroll = false));
         saveMessagesToStorage();
         // A streamed answer is already in view; jumping to its start would be jarring.
-        if (!didStream) scrollToResponseStart();
+        // Unless the reader asked to follow it: then show its very end (feedback buttons, sources).
+        if (!didStream) {
+          followStream = false;
+          scrollToResponseStart();
+        } else if (followStream) glideToEnd();
       } else {
         setStorage(STORAGE_KEYS.MESSAGES + ':' + sendingSessionId, completedMessages);
       }
@@ -2155,7 +2221,8 @@
   function handleKeydown(e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      // Held down: may have been pressed on a control that then moved focus here (the scroll-to-bottom button)
+      if (!e.repeat) handleSend();
     }
   }
 
@@ -2222,15 +2289,32 @@
     if (el.scrollTop < 50 && hasMoreHistory && !isLoadingHistory) {
       loadMoreHistory();
     }
+    updateScrollToBottomBtn();
+  }
+
+  // Following a streaming answer (followStream) ends on anything the reader does in the chat, so it never
+  // pulls against them. If they fall behind, the scroll-to-bottom button is back to resume it.
+  function stopFollowing() {
+    if (followStream) autoScrollEnabled = false; // before the text starts: the scrolls to the loading steps
+    followStream = false;
+    if (sendScrollTimer) endSendScroll();
+  }
+
+  function handlePanelKeydown(e) {
+    // Not a modifier on its own (Cmd+Tab to another window) or a key held down (Enter on the button)
+    if (e.target === inputRef || e.repeat || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+    stopFollowing();
   }
 
   // Genuine user-scroll intent is detected via explicit input events (wheel/touch)
   // rather than scroll-position drift, which programmatic smooth scrolls trip falsely.
   function handleWheel() {
+    stopFollowing();
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
   function handleTouchMove() {
+    stopFollowing();
     if (isCurrentSessionSending) autoScrollEnabled = false;
   }
 
@@ -2632,6 +2716,7 @@
     <!-- Chat Panel -->
     <div
       bind:this={panelRef}
+      onkeydown={handlePanelKeydown}
       class="lc-chatbot-panel"
       class:resizing={isResizing}
       class:sheet-settling={sheetSettling}
@@ -2988,6 +3073,7 @@
         onscroll={handleScroll}
         onwheel={handleWheel}
         ontouchmove={handleTouchMove}
+        onpointerdown={stopFollowing}
         onclick={handleMessageLinkClick}
         role="log"
         aria-label={$_('assistant.messages.aria')}
@@ -3185,6 +3271,21 @@
         {/if}
       </div>
 
+      <!-- Hangs over the bottom of the message list, above whatever sits below it (text box or login prompt) -->
+      <div class="scroll-to-bottom-anchor" style:--toast-space="{showPersonalizationToast || toastLeaving ? toastSpace : 0}px" style:--list-scrollbar="{listScrollbarWidth}px">
+        {#if showScrollToBottomBtn}
+          <button
+            type="button"
+            class="scroll-to-bottom-btn"
+            onclick={handleScrollToBottomClick}
+            aria-label={$_('assistant.messages.scrollToBottom')}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 0.75V11.25M0.75 6L6 11.25L11.25 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        {/if}
+      </div>
       {#if stopErrors[sessionId]}
         <p class="stop-error" role="alert">{$_('assistant.stop.error')}</p>
       {/if}
@@ -5049,6 +5150,66 @@
     .login-prompt {
       animation: none;
     }
+  }
+
+  /* A zero-height anchor under the message list, as the personalization toast's */
+  .scroll-to-bottom-anchor {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  .scroll-to-bottom-btn {
+    position: absolute;
+    bottom: calc(var(--spacing-medium, 12px) + var(--toast-space, 0px));
+    /* Centered in the conversation, not the whole panel: the scrollbar's side (the end side, in both directions)
+       gives up its width, as the personalization toast does, so the two line up */
+    inset-inline: 0 var(--list-scrollbar, 0px);
+    margin-inline: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* 36px (Figma): no design-system size; phones use 44px, below */
+    width: 36px;
+    height: 36px;
+    border: var(--border-width-thin, 1px) solid var(--lc-border-strong);
+    border-radius: 50%;
+    background: var(--lc-bg);
+    color: var(--lc-primary);
+    box-shadow: var(--shadow-small, 0 8px 16px 0 rgb(31 31 31 / 0.05), 0 1px 2px 0 rgb(31 31 31 / 0.04), 0 0 10px -1px rgb(83 83 83 / 0.04));
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  /* A 44px tap area around the 36px circle (5px past the inside of its border) */
+  .scroll-to-bottom-btn::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+  }
+
+  @media (hover: hover) {
+    .scroll-to-bottom-btn:hover { background: var(--lc-bg-hover); }
+  }
+  .scroll-to-bottom-btn:active { background: var(--lc-bg-hover); }
+  .scroll-to-bottom-btn:focus-visible { outline: var(--border-width-thick, 2px) solid var(--lc-primary); outline-offset: var(--spacing-2xsmall, 2px); }
+
+  .scroll-to-bottom-btn svg {
+    width: var(--icon-small, 12px);
+    height: var(--icon-small, 12px);
+  }
+
+  /* Phones: a 44px circle, so the circle itself is the touch target and needs no invisible tap area around it;
+     the arrow one icon size up */
+  .mode-fullscreen .scroll-to-bottom-btn {
+    width: var(--global-dimension-500, 44px);
+    height: var(--global-dimension-500, 44px);
+  }
+  .mode-fullscreen .scroll-to-bottom-btn::after { content: none; }
+  .mode-fullscreen .scroll-to-bottom-btn svg {
+    width: var(--icon-medium, 18px);
+    height: var(--icon-medium, 18px);
   }
 
   .lc-chatbot-input {

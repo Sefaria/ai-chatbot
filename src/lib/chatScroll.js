@@ -39,6 +39,25 @@ export function keepAnchorOnResize(el, enabled) {
   };
 }
 
+/**
+ * Call `onChange` now and whenever the message list, its messages or `extra` change size, or
+ * messages are added or removed. Returns a function that stops it.
+ */
+export function observeContentSize(el, onChange, extra = null) {
+  const observer = new ResizeObserver(onChange);
+  const observeChildren = () => { for (const child of el.children) observer.observe(child); };
+  const mutations = new MutationObserver(() => {
+    onChange();
+    observeChildren();
+  });
+  onChange();
+  observer.observe(el);
+  if (extra) observer.observe(extra);
+  observeChildren();
+  mutations.observe(el, { childList: true });
+  return () => { observer.disconnect(); mutations.disconnect(); };
+}
+
 // Counts pins, so an earlier one finishing (Send, then Stop within a second) leaves the flag alone
 let pinRun = 0;
 
@@ -60,18 +79,17 @@ export async function pinChatToBottom(getList) {
   void el.offsetHeight; // apply it, which stops the glide
   el.style.overflowY = '';
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  // The reader touching the chat stops the glide to read: don't pull them back down after
+  // The reader touching the chat (or pressing a key in it) stops the glide to read: don't pull them back down after
   let userScrolled = false;
   const noteUserScroll = () => { userScrolled = true; };
-  el.addEventListener('touchstart', noteUserScroll, { passive: true });
-  el.addEventListener('wheel', noteUserScroll, { passive: true });
+  const userInputs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
+  userInputs.forEach((type) => el.addEventListener(type, noteUserScroll, { passive: true }));
   await new Promise(resolve => {
     const done = () => { clearTimeout(timer); el.removeEventListener('scrollend', done); resolve(); };
     const timer = setTimeout(done, 1000); // no scrollend if it was already there
     el.addEventListener('scrollend', done);
   });
-  el.removeEventListener('touchstart', noteUserScroll);
-  el.removeEventListener('wheel', noteUserScroll);
+  userInputs.forEach((type) => el.removeEventListener(type, noteUserScroll));
   if (run !== pinRun) return; // a newer pin owns the flag now
   scrollingToEnd = false;
   // The chat grew or shrank under the scroll (e.g. the keyboard closing): finish the last bit

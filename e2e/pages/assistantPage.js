@@ -310,6 +310,105 @@ export class AssistantPage {
     return this.messageList.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
   }
 
+  async scrollMessagesToTop() {
+    await this.messageList.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+  }
+
+  /** Scroll the chat instantly so its end is `distance` px below the visible part. */
+  async scrollMessagesToDistanceFromEnd(distance) {
+    await this.messageList.evaluate((el, d) => {
+      el.scrollTo({ top: el.scrollHeight - el.clientHeight - d, behavior: 'instant' });
+    }, distance);
+  }
+
+  /**
+   * Press a key with the focus in the chat, as a keyboard reader does. On the question, not a link in
+   * the answer: a streaming answer is redrawn as it grows, which drops the focus.
+   */
+  async pressKeyInMessages(key) {
+    await this.userMessages.last().evaluate((el) => {
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    });
+    await this.page.keyboard.press(key);
+  }
+
+  /**
+   * Drag the chat's scrollbar up, as the page sees it: a press in the chat, a moment's pause, then the chat moving.
+   * (Headless browsers hide scrollbars, so there is none to drag.)
+   */
+  async dragScrollbarUp() {
+    await this.messageList.evaluate(async (el) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, buttons: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      for (let i = 0; i < 5; i += 1) {
+        el.scrollTo({ top: el.scrollTop - 60, behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+      }
+    });
+  }
+
+  /**
+   * With one finger, drag the chat up and then back down past where that leaves it at the end,
+   * without lifting in between. Chromium only (needs real touch input).
+   */
+  async touchUpThenDown() {
+    const { x, y, width, height } = await this.messageList.boundingBox();
+    const point = (fraction) => [{ x: x + width / 2, y: y + height * fraction }];
+    const cdp = await this.page.context().newCDPSession(this.page);
+    const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await send('touchStart', point(0.6));
+    for (const f of [0.5, 0.4, 0.3, 0.2, 0.3, 0.4, 0.5, 0.58]) await send('touchMove', point(f));
+    await send('touchEnd', []);
+  }
+
+  /** Press the button while the chat still glides up: one more glide step lands in the same frame. */
+  async clickScrollToBottomMidGlide() {
+    const list = await this.messageList.elementHandle();
+    await this.scrollToBottomButton.evaluate((button, el) => {
+      button.click();
+      el.scrollTo({ top: el.scrollTop - 15, behavior: 'instant' });
+    }, list);
+  }
+
+  async messagesScrollTop() {
+    return this.messageList.evaluate((el) => el.scrollTop);
+  }
+
+  /**
+   * Take `width` px off the end side of the chat, as an always-on scrollbar does.
+   * (Headless browsers hide scrollbars, so a border stands in for one.)
+   */
+  async reserveScrollbarWidth(width) {
+    await this.messageList.evaluate((el, px) => { el.style.borderInlineEnd = `${px}px solid transparent`; }, width);
+  }
+
+  /** Note whether the scroll-to-bottom button shows at any moment from now on, however briefly. */
+  async watchForScrollToBottomButton() {
+    await this.messageList.evaluate((el, label) => {
+      const root = el.getRootNode();
+      window.scrollButtonSeen = false;
+      const check = () => { window.scrollButtonSeen ||= !!root.querySelector(`[aria-label="${label}"]`); };
+      check();
+      new MutationObserver(check).observe(root, { childList: true, subtree: true });
+    }, t('assistant.messages.scrollToBottom'));
+  }
+
+  async wasScrollToBottomButtonSeen() {
+    return this.page.evaluate(() => window.scrollButtonSeen);
+  }
+
+  /** Turn the mouse wheel over the chat (negative: up), as a reader does. */
+  async wheelMessages(deltaY) {
+    await this.messageList.hover();
+    await this.page.mouse.wheel(0, deltaY);
+  }
+
+  /** The floating "Scroll to latest message" button over the end of the chat. */
+  get scrollToBottomButton() {
+    return this.host.getByRole('button', { name: t('assistant.messages.scrollToBottom'), exact: true });
+  }
+
   // Input
 
   get input() {
