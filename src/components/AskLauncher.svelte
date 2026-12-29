@@ -4,7 +4,8 @@
 
   // label: a host's label (chatbot:launcher) in place of "✦ Ask", or ''.
   // ready: a reply landed while the assistant was closed.
-  let { label = '', ready = false, onclick } = $props();
+  // onhide: the visitor clicked the ✕ on the pill.
+  let { label = '', ready = false, onclick, onhide } = $props();
 
   // When the pill's label changes (Ask ↔ a host label), it grows or shrinks to the new width
   // over 200ms instead of jumping. No motion with reduced motion.
@@ -24,21 +25,31 @@
   }
 </script>
 
-<!-- Launcher: a "✦ Ask" pill in the corner -->
-<!-- The name starts with the visible text, so voice control ("tap Ask") finds it -->
-<button aria-label={label
-          ? (ready ? $_('assistant.floating_button.aria_label_ready', { values: { label } }) : label)
-          : $_(ready ? 'assistant.floating_button.aria_ready' : 'assistant.floating_button.aria')}
-        class="lc-chatbot-ask" class:response-ready={ready}
-        use:animateWidth={label}
-        {onclick}>
-  <!-- ✦ drawn as a shape: as text, its size depends on the host page's font -->
-  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-    <path fill="currentColor" d="M12 0C12.6 6.6 17.4 11.4 24 12C17.4 12.6 12.6 17.4 12 24C11.4 17.4 6.6 12.6 0 12C6.6 11.4 11.4 6.6 12 0Z"/>
-  </svg>
-  <span>{label || $_('assistant.floating_button.label')}</span>
-  {#if ready}<span class="trigger-badge" aria-hidden="true"></span>{/if}
-</button>
+<!-- Launcher: a "✦ Ask" pill in the corner; just the ✦ where space is tight -->
+<div class="launcher">
+  <!-- The name starts with the visible text, so voice control ("tap Ask") finds it -->
+  <button aria-label={label
+            ? (ready ? $_('assistant.floating_button.aria_label_ready', { values: { label } }) : label)
+            : $_(ready ? 'assistant.floating_button.aria_ready' : 'assistant.floating_button.aria')}
+          class="lc-chatbot-ask" class:response-ready={ready} class:has-host-label={!!label}
+          use:animateWidth={label}
+          {onclick}>
+    <!-- ✦ drawn as a shape: as text, its size depends on the host page's font -->
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M12 0C12.6 6.6 17.4 11.4 24 12C17.4 12.6 12.6 17.4 12 24C11.4 17.4 6.6 12.6 0 12C6.6 11.4 11.4 6.6 12 0Z"/>
+    </svg>
+    <span class="ask-label">{label || $_('assistant.floating_button.label')}</span>
+    {#if ready}<span class="trigger-badge" aria-hidden="true"></span>{/if}
+  </button>
+  <!-- Hide the pill, right where it's in the way. Mouse and keyboard only: on touch screens,
+       where nothing hovers, the kebab menu's "Hide Ask button" does it. -->
+  <button class="launcher-hide" aria-label={$_('assistant.menu.hide_floating_button')}
+          data-feature-name="hide_ask_button_dismiss" onclick={onhide}>
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+      <path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M1 1L9 9M9 1L1 9"/>
+    </svg>
+  </button>
+</div>
 
 <style>
   /* LCChatbot's reset, which doesn't reach into this component */
@@ -86,6 +97,54 @@
 
   .lc-chatbot-ask:active {
     background: var(--lc-entry-bg-pressed);
+  }
+
+  /* FULLSCREEN_QUERY (LCChatbot): on phones and in small or zoomed-in windows the pill covers
+     the text being read, so it shrinks to a 44px circle. A host's label still shows in full. */
+  @media (max-width: 600px), (max-height: 500px) {
+    .lc-chatbot-ask:not(.has-host-label) {
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+    }
+
+    .lc-chatbot-ask:not(.has-host-label) .ask-label {
+      display: none;
+    }
+  }
+
+  .launcher {
+    position: relative;
+  }
+
+  /* On the corner opposite the reply badge */
+  .launcher-hide {
+    display: none;
+    position: absolute;
+    top: -10px;
+    inset-inline-end: -10px;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    background: var(--lc-bg);
+    color: var(--lc-text);
+    border: 1px solid var(--core-neutral-gray-300, #ccc);
+    border-radius: 50%;
+    cursor: pointer;
+    opacity: 0;
+  }
+
+  @media (hover: hover) {
+    .launcher-hide {
+      display: flex;
+    }
+
+    .launcher:hover .launcher-hide,
+    .launcher-hide:focus-visible {
+      opacity: 1;
+    }
   }
 
   /* A reply arrived while closed: a badge sits on the launcher, which nudges twice to

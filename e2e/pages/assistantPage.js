@@ -80,6 +80,11 @@ export class AssistantPage {
     return this.host.getByRole('button', { name: t('assistant.floating_button.aria') });
   }
 
+  /** The ✕ on the Ask button, shown while a mouse is over it. */
+  get launcherHideButton() {
+    return this.host.getByRole('button', { name: t('assistant.menu.hide_floating_button'), exact: true });
+  }
+
   async open() {
     if (await this.panel.isVisible()) return;
     await this.trigger.click();
