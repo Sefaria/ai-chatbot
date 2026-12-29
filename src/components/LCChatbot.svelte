@@ -4638,7 +4638,7 @@
 
   .message.user .message-content {
     /* Answers fill the window's width; the user's own bubble keeps the Figma 560px cap. */
-    max-width: 560px;
+    max-width: min(560px, 100%);
     /* Hug the prompt's text, so a long location pin below doesn't stretch a short prompt. */
     align-self: flex-end;
     padding: 12px 16px;
