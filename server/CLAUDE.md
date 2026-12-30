@@ -88,6 +88,7 @@ pytest                                    # Run tests
 | `MCP_OAUTH_ISSUER` | No | OAuth issuer / chat host (default `https://chat.sefaria.org`) |
 | `MCP_USER_RESOURCE_URL` | No | Default `<issuer>/mcp/user` |
 | `MCP_ADMIN_RESOURCE_URL` | No | Staff topic-prompt tools; default beside `MCP_USER_RESOURCE_URL` (`.../mcp/admin`) |
+| `WIKI_API_URL` | No | Origin of the Wiki for Torah (e.g. `https://wiki.example.org`, no path); set it on **both** Django and the MCP process. Unset or malformed: no wiki tools and no `wiki` scope |
 | `SEFARIA_MCP_AUTHORIZE_URL` | No | Sefaria sign-in handoff (default `https://www.sefaria.org/api/mcp/authorize`) |
 
 ## Load Testing

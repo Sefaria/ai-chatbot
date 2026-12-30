@@ -12,10 +12,20 @@ import uuid
 
 import jwt
 
+import wiki
+
 ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL_SECONDS = 15 * 60
-SCOPE = "sheets"  # /mcp/user
+SCOPE = "sheets"  # /mcp/user: on every token for it
+WIKI_SCOPE = "wiki"  # /mcp/user, optional: the person's own Wiki for Torah library
 ADMIN_SCOPE = "admin"  # /mcp/admin
+
+
+def scopes_offered(resource_scope: str) -> tuple[str, ...]:
+    """The scopes a token for this resource may carry: the one naming the resource, then its options."""
+    if resource_scope == SCOPE and wiki.enabled():
+        return (SCOPE, WIKI_SCOPE)
+    return (resource_scope,)
 
 
 def issue(

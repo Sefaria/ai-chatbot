@@ -18,6 +18,9 @@ Every path is also served with a trailing slash (``/mcp/``, ``/mcp/user/``, ...)
   signed-in user is staff on every call. Served whenever ``/mcp/user`` is.
 - ``/.well-known/oauth-protected-resource/mcp/admin``  its RFC 9728 metadata.
 
+With ``WIKI_API_URL`` set, ``/mcp`` and ``/mcp/user`` also serve tools for the Wiki for Torah, and
+``/mcp/user`` offers its optional ``wiki`` scope (see the ``wiki`` package).
+
 The gateway routes only ``/mcp*`` and ``/.well-known/oauth-protected-resource/mcp*`` on
 the chat host to this server; everything else on that host is the Django app.
 """
@@ -27,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastmcp import FastMCP
@@ -38,12 +42,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+import wiki
 from chat.V2.agent.sefaria_client import SefariaClient, _get_mcp_sefaria_api_key
 from chat.V2.agent.tool_executor import SefariaToolExecutor
 from chat.V2.agent.tool_schemas import get_tools_for_surface
 from mcp_auth import access_tokens
+from wiki import tools as wiki_tools
 
-from .tool import SefariaTool, UserSefariaTool
+from .tool import SefariaTool, UserSefariaTool, WikiTool
 
 logger = logging.getLogger("mcp_server")
 
@@ -169,15 +175,32 @@ def build_server(executor: SefariaToolExecutor | None = None) -> FastMCP:
 
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
+    _add_wiki_tools(mcp, wiki_tools.PUBLIC_TOOLS)
 
     return mcp
+
+
+def _add_wiki_tools(
+    mcp: FastMCP, schemas: list[dict[str, Any]], token_secret: str | None = None
+) -> None:
+    """Add Wiki for Torah tools, or none when the wiki is not configured."""
+    wiki_url = wiki.api_url()
+    if wiki_url is None:
+        return
+    for schema in schemas:
+        mcp.add_tool(WikiTool.from_schema(schema, wiki_url=wiki_url, token_secret=token_secret))
 
 
 def _signed_in_auth(
     auth_settings: dict[str, str], resource: str, scope: str, name: str
 ) -> RemoteAuthProvider:
-    """Checks access tokens issued by mcp_auth for this one resource and scope."""
+    """Checks access tokens issued by mcp_auth for this one resource, which must carry ``scope``.
+
+    The resource's optional scopes are advertised too, and the 401 challenge asks for them: Claude
+    requests exactly the challenge's scopes, so one that is only in the metadata is never granted.
+    """
     parts = urlsplit(resource)
+    offered = list(access_tokens.scopes_offered(scope))
     verifier = JWTVerifier(
         public_key=auth_settings["signing_key"],
         algorithm=access_tokens.ALGORITHM,
@@ -189,7 +212,8 @@ def _signed_in_auth(
         token_verifier=verifier,
         authorization_servers=[auth_settings["issuer"]],
         base_url=f"{parts.scheme}://{parts.netloc}",
-        scopes_supported=[scope],
+        scopes_supported=offered,
+        challenge_scopes=offered,
         resource_name=name,
     )
 
@@ -210,6 +234,8 @@ def build_user_server(executor: SefariaToolExecutor, auth_settings: dict[str, st
     for schema in get_tools_for_surface(SURFACE):
         mcp.add_tool(SefariaTool.from_schema(schema, executor))
     _add_user_tools(mcp, USER_SURFACE, auth_settings)
+    _add_wiki_tools(mcp, wiki_tools.PUBLIC_TOOLS)
+    _add_wiki_tools(mcp, wiki_tools.USER_TOOLS, auth_settings["token_secret"])
     return mcp
 
 

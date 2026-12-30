@@ -24,6 +24,8 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+import wiki
+
 from . import access_tokens, sefaria_tokens
 from .models import (
     AUTHORIZATION_CODE_TTL,
@@ -38,7 +40,6 @@ from .models import (
     secret_matches,
 )
 
-SUPPORTED_SCOPES = {access_tokens.SCOPE, access_tokens.ADMIN_SCOPE}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PKCE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 MAX_REDIRECT_URIS = 10
@@ -74,6 +75,27 @@ def resource_for_scope() -> dict[str, str]:
         access_tokens.SCOPE: resource_url(),
         access_tokens.ADMIN_SCOPE: settings.MCP_ADMIN_RESOURCE_URL.rstrip("/"),
     }
+
+
+def supported_scopes() -> list[str]:
+    return sorted(s for scope in resource_for_scope() for s in access_tokens.scopes_offered(scope))
+
+
+def normalize_scope(requested: str, resource_scope: str) -> str | None:
+    """The scope to grant for ``requested``, or None if the resource does not offer it.
+
+    The resource's own scope must be there and always comes first, so the first word of a
+    granted scope names its resource. A request for the wiki while it is off is granted without it
+    (RFC 6749 3.3): the MCP process may be configured before this one, and refusing would stop
+    every sign-in.
+    """
+    offered = access_tokens.scopes_offered(resource_scope)
+    scopes = set(requested.split())
+    if not wiki.enabled():
+        scopes.discard(access_tokens.WIKI_SCOPE)
+    if resource_scope not in scopes or not scopes <= set(offered):
+        return None
+    return " ".join(scope for scope in offered if scope in scopes)
 
 
 def callback_url() -> str:
@@ -207,7 +229,7 @@ def metadata(request: HttpRequest) -> JsonResponse:
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "revocation_endpoint_auth_methods_supported": ["none"],
-            "scopes_supported": sorted(SUPPORTED_SCOPES),
+            "scopes_supported": supported_scopes(),
             "authorization_response_iss_parameter_supported": True,
         }
     )
@@ -262,7 +284,7 @@ def register(request: HttpRequest) -> JsonResponse:
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
-            "scope": " ".join(sorted(SUPPORTED_SCOPES)),
+            "scope": " ".join(supported_scopes()),
         },
         status=201,
     )
@@ -301,18 +323,20 @@ def authorize(request: HttpRequest) -> HttpResponse:
         return fail("invalid_request", "PKCE with code_challenge_method=S256 is required.")
     resources = resource_for_scope()
     # Clients that skip RFC 8707's resource parameter get the resource their scope names.
-    resource = (
-        params.get("resource") or resources.get(params.get("scope", ""), resource_url())
-    ).rstrip("/")
+    requested = params.get("scope", "").split()
+    named = next((resources[scope] for scope in requested if scope in resources), resource_url())
+    resource = (params.get("resource") or named).rstrip("/")
     resource_scope = next((s for s, r in resources.items() if r == resource), None)
     if resource_scope is None:
         return fail(
             "invalid_target",
             f"This server only issues tokens for {' and '.join(sorted(resources.values()))}.",
         )
-    scope = params.get("scope") or resource_scope
-    if scope.split() != [resource_scope]:
-        return fail("invalid_scope", f"{resource} takes the scope {resource_scope!r}.")
+    # A client that names no scope gets all the resource offers; the consent page lists it.
+    offered = " ".join(access_tokens.scopes_offered(resource_scope))
+    scope = normalize_scope(" ".join(requested) or offered, resource_scope)
+    if scope is None:
+        return fail("invalid_scope", f"{resource} takes the scope {offered!r}.")
 
     now = timezone.now()
     AuthorizationRequest.objects.filter(
@@ -403,6 +427,7 @@ def consent(request: HttpRequest) -> HttpResponse:
             {
                 "client_name": auth_request.client.client_name or "An application",
                 "staff_tools": auth_request.scope == access_tokens.ADMIN_SCOPE,
+                "wiki": access_tokens.WIKI_SCOPE in auth_request.scope.split(),
                 "redirect_host": urlsplit(auth_request.redirect_uri).hostname,
                 "request_id": auth_request.id,
                 "consent_token": consent_token,
@@ -445,7 +470,7 @@ def _token_response(grant: Grant, refresh_token: str) -> JsonResponse:
     access_token = access_tokens.issue(
         signing_key=settings.MCP_OAUTH_SIGNING_KEY,
         issuer=issuer(),
-        audience=resource_for_scope()[grant.scope],
+        audience=resource_for_scope()[grant.scope.split()[0]],
         grant_id=str(grant.id),
         sefaria_user_id=grant.sefaria_user_id,
         client_id=grant.client.client_id,
