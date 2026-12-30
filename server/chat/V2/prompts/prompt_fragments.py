@@ -58,6 +58,20 @@ PAGE_CONTEXT_SECTION = (
     "If the context is relevant, use that information in your response."
 )
 
+# The question was spoken in the widget's voice mode, and the answer is read aloud as it
+# streams. Short, so the listener quickly reaches the source and can ask to hear it.
+VOICE_MODE_SECTION = (
+    "Voice mode:\n"
+    "The user asked this out loud on a phone, and your answer is read aloud as you write it. "
+    "These rules override the response length and format rules above:\n"
+    "- Answer in at most two short sentences, about 40 words in all. No titles, headings, "
+    "lists or sign-off.\n"
+    "- Link exactly one source, in the first sentence: the single most relevant verse or short "
+    'passage (not a whole chapter or daf), as <a class="response-link" '
+    'href="https://www.sefaria.org/...">.\n'
+    "- Write nothing before your final answer: no narration of what you are about to do."
+)
+
 
 _REPLY_LANGUAGE_EXCEPTION = (
     " The PROFILE never changes this. Only the INSTRUCTIONS or an outright request in the "
@@ -82,12 +96,13 @@ def build_prompt(
     instructions_text: str | None = None,
     profile_text: str | None = None,
     message_script: str | None = None,
+    voice: bool = False,
 ) -> tuple[str, bool]:
     """Assemble a prompt from a user message, optional system instructions, and context.
 
     Order: core_prompt → personalization chapter → user instructions → user profile → summary →
-    page context → reply language note → user_message. The chapter and the note appear only when at
-    least one block does.
+    page context → voice mode → reply language note → user_message. The chapter and the note
+    appear only when at least one block does; voice mode only for a question asked by voice.
     This follows Anthropic's long-context guidance: place long reference material
     (system instructions, context) first, and the query last — closest to where
     the model generates its response — to maximize instruction recall.
@@ -123,6 +138,8 @@ def build_prompt(
         summary_included = True
     if page_url:
         parts.append(PAGE_CONTEXT_SECTION.format(page_url=page_url))
+    if voice:
+        parts.append(VOICE_MODE_SECTION)
 
     # Last before the conversation: a Profile that says "You write in Hebrew" otherwise turns the
     # answer to an English question into Hebrew.

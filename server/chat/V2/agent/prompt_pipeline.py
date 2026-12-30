@@ -42,6 +42,7 @@ def build_turn_prompt(
         instructions_text=context.instructions_text,
         profile_text=context.profile_text,
         message_script=message_script(latest) if latest else None,
+        voice=context.source == "voice",
     )
     return PromptBuildResult(
         conversation_text=conversation_text,
