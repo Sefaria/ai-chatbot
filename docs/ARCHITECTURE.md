@@ -167,11 +167,67 @@ unsafe or unresolvable links. The public MCP server (`chat.sefaria.org/mcp`) ser
 every agent tool except the Labs-gated ones, plus this one; `test_mcp_server.py`
 pins the exact list.
 
+Skills and findings tools (see "Skills and Findings" below): `search_findings` is on
+`mcp`, `save_finding` only on the signed-in `mcp_user`. Neither is on the agent surface.
+
+`save_asset` (see "Linked assets" below) is on `mcp_user` only, and only for a sign-in that
+granted the optional `assets` OAuth scope (FastMCP hides it otherwise). Not on the agent surface.
+
 Tool runtime behavior:
 
 1. Emits `tool_start` and `tool_end` progress updates.
 2. Records structured tool call metadata (`tool_name`, `tool_input`, preview output, error flag, latency).
 3. Returns normalized content blocks back to the SDK loop.
+
+## Skills and Findings
+
+Plan and decisions: `docs/plans/2026-11-25-skills-store.md`.
+
+**Skills** are Agent Skills directories in `server/skills_catalog/skills/<name>/`
+(`SKILL.md` plus Markdown reference files). `catalog.yaml` (staff-owned) defines the
+methods skills belong to, the authors, and authorization: a skill is served if its author
+is authorized or the skill is listed under `authorized_skills`. `/mcp` and `/mcp/user`
+serve every authorized skill with FastMCP 4.2's `SkillCatalogProvider` (MCP Skills
+extension, SEP-2640: `skills/list`, `skills/get`, `skill://<name>/<file>` resources) and
+`ResourcesAsTools` (`list_resources` / `read_resource` for clients without the
+extension). `skills/list` needs the 2026-07-28 protocol; older clients read the same files
+as resources. `python -m skills_catalog.validate` checks the catalog in CI.
+
+**Findings** (`server/findings/`, Django app) are results learners chose to save:
+
+```text
+MCP client ──save_finding──► chatbot-mcp (/mcp/user, knows the user from the access token)
+   1. validate_refs, then create the learner's sheet in Sefaria as the user (mcp token)
+   2. POST /api/findings  Bearer <5-min write token, aud "findings", MCP_OAUTH_SIGNING_KEY>
+        └► Django: check skill authorized → read the sheet back from Sefaria → owner must be
+           the user → one FindingRef per segment of the sheet's expandedRefs, with the role
+           of the cited source covering it (anchor / position / support)
+Reader sidebar ──GET /api/findings/ref/<section>──► findings anchored there (anchor+position)
+```
+
+Shown publicly: findings not `hidden` whose skill is authorized now. `sync_findings`
+(nightly) follows sheet edits and deletions; `hide_finding` is the staff takedown.
+Browse pages live under `/findings/`.
+
+## Linked assets
+
+Plan: Sefaria-Project `LINKED_PANELS_AND_ASSETS_PLAN.md` (sections 5 to 7). An asset is an
+interactive HTML page made in Claude that opens beside a text in the Sefaria reader, linked
+both ways. The first-party skill `sefaria-linked-asset` (a *system* skill in `catalog.yaml`:
+no method, no findings, may carry `references/shim.js`) teaches the manifest and the linking
+protocol; `/mcp` and `/mcp/user` name it in their server instructions.
+
+```text
+MCP client ──save_asset──► chatbot-mcp (/mcp/user, access token with scope "sheets assets")
+   1. POST {Sefaria}/api/social/token   X-Session-ID: <5-min mcp token>
+        └► Sefaria issues a Social identity token marked via="mcp"
+   2. POST {SOCIAL_API_BASE_URL}/api/v1/claude-assets  {html, assetId?, sourceUrl?, dryRun: true}
+   3. the same without dryRun   (Bearer <Social token>; Social accepts via="mcp" only here)
+   → asset link (the version's contentUrl), reader link (/<ref>?a2=<id>@<version>&link=2-1, the reader-next form)
+```
+
+Social's refusals (422 `asset.invalid` with `problems`, 429, 503, 404, 401/403) are passed
+back as text. Code: `server/claude_assets/`; contract: sefaria-social specs 060 and 064.
 
 ## Observability
 
@@ -220,6 +276,11 @@ Defined in `server/chat/urls.py`.
 | `/api/history/conversations` (and `/<session_id>`) | GET, PATCH, DELETE | Saved conversations; same token requirement as `/api/history` |
 | `/api/admin/reload-prompts` | POST | Prompt cache invalidation; requires header `X-Admin-Token` equal to `ADMIN_API_TOKEN` (403 when missing, wrong or the env var is unset) |
 | `/api/health` | GET | Health endpoint |
+| `/api/findings/ref/<ref>` | GET | Findings anchored at a section or segment (reader sidebar; `?roles=all` adds support) |
+| `/api/findings` | GET / POST | Search (`ref`, `method`, `skill`, `q`, `limit`); POST records a finding (MCP write token) |
+| `/api/findings/<id>` | GET | One finding |
+| `/api/methods` | GET | Methods, their skills and finding counts |
+| `/findings/…` | GET | Browse pages: methods, skills, passages, findings |
 
 ### Streaming final SSE message payload (shape)
 
@@ -307,6 +368,9 @@ server/
 │       ├── logging/
 │       ├── services/
 │       └── summarization/
+├── findings/                           # findings app: models, API, pages, tools, commands
+├── skills_catalog/                     # skills, catalog.yaml, validator
+├── mcp_server/                         # public and signed-in MCP endpoints
 └── chatbot_server/
     └── settings.py
 
