@@ -767,6 +767,10 @@ class SefariaClient:
             "expandedRefs": list(data.get("expandedRefs") or []),
         }
 
+    def mcp_session_token(self, action: str) -> str:
+        """The signed-in user's 5-minute ``mcp`` token, for a Sefaria route that takes it."""
+        return self._require_user_session(action)[1]
+
     async def mint_social_token(self) -> str:
         """A Sefaria Social identity token for the signed-in user (Sefaria marks it via="mcp").
 

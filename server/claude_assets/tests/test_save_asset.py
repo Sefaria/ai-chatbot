@@ -16,6 +16,7 @@ from claude_assets import tools
 
 SOCIAL = "https://social.test"
 TOKEN = "social-identity-token-SECRET"
+MCP_TOKEN = "mcp-session-token-SECRET"
 HTML = (
     "<!doctype html><title>x</title>"
     '<script type="application/json" id="sefaria-asset">'
@@ -38,10 +39,14 @@ SAVED = {
 
 class FakeSefaria:
     user_id = "42"
+    base_url = "https://api.sefaria.test"
 
     def __init__(self, error: Exception | None = None):
         self.error = error
         self.minted = 0
+
+    def mcp_session_token(self, action: str) -> str:
+        return MCP_TOKEN
 
     async def mint_social_token(self) -> str:
         self.minted += 1
@@ -53,6 +58,7 @@ class FakeSefaria:
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
     monkeypatch.setenv("SOCIAL_API_BASE_URL", SOCIAL + "/")
+    monkeypatch.delenv("SAVE_ASSETS_TO", raising=False)
     monkeypatch.setenv("SEFARIA_WEB_URL", "https://www.sefaria.test")
 
 
@@ -236,3 +242,31 @@ async def test_reader_link_without_a_first_ref():
         tools.reader_link("Genesis 1:1", "a1", "v9")
         == "https://www.sefaria.test/Genesis.1.1?a2=a1@v9&link=2-1"
     )
+
+
+async def test_saves_to_sefaria_when_told_to(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("SAVE_ASSETS_TO", "sefaria")
+    monkeypatch.delenv("SOCIAL_API_BASE_URL")
+    sefaria = FakeSefaria()
+    http, seen = social()
+    result = await tools.save_asset(sefaria, {"html": HTML, "asset_id": "4f1c"}, http=http)
+    assert [json.loads(r.content).get("dryRun") for r in seen] == [True, None]
+    for request in seen:
+        assert str(request.url) == "https://api.sefaria.test/api/assets"
+        assert request.headers["X-Session-ID"] == MCP_TOKEN
+        assert "Authorization" not in request.headers
+    assert sefaria.minted == 0
+    assert result["assetUrl"] == "https://www.sefaria.test/api/assets/4f1c/open"
+    assert result["readerUrl"] == "https://www.sefaria.test/Genesis.1.1-5?a2=4f1c@v2&link=2-1"
+    assert "Assets on the owner's Sefaria profile" in result["message"]
+    assert "Social" not in result["message"]
+    assert MCP_TOKEN not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+async def test_an_unknown_destination_is_refused(monkeypatch):
+    monkeypatch.setenv("SAVE_ASSETS_TO", "elsewhere")
+    http, seen = social()
+    with pytest.raises(ValueError, match="SAVE_ASSETS_TO"):
+        await tools.save_asset(FakeSefaria(), {"html": HTML}, http=http)
+    assert seen == []

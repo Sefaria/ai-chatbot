@@ -1,7 +1,8 @@
 """The ``save_asset`` tool, run by the MCP process for the signed-in user. No Django imports.
 
-1. Trade the user's 5-minute ``mcp`` token for a Sefaria Social identity token (Sefaria).
-2. Ask Social to check the file without storing it (``dryRun: true``), so a refused save
+1. Pick where it goes (``SAVE_ASSETS_TO``). For Sefaria Social, trade the user's 5-minute ``mcp``
+   token for a Social identity token; Sefaria itself takes the ``mcp`` token.
+2. Ask there to check the file without storing it (``dryRun: true``), so a refused save
    returns every reason and leaves nothing behind.
 3. Save it for real, and answer with the asset's link and a reader link beside its first ref.
 """
@@ -25,6 +26,11 @@ PUBLISH_NOTE = (
     "Anyone with the link can open it. To show it in the reader's sidebar beside every passage "
     "it covers, the owner publishes it from their Sefaria Social profile, which needs a verified "
     "profile (the blue check)."
+)
+SEFARIA_PUBLISH_NOTE = (
+    "Anyone with the link can open it. It is listed under Assets on the owner's Sefaria profile, "
+    "where they can make it public or private. Showing it in the reader's sidebar beside the "
+    "passages it covers needs a verified author (the blue check)."
 )
 
 
@@ -97,21 +103,36 @@ def _version_of(asset: dict, version: dict) -> dict:
     return version
 
 
+async def _destination(sefaria_client: Any) -> social.Destination:
+    if social.saves_to_sefaria():
+        return social.Destination(
+            "Sefaria",
+            f"{sefaria_client.base_url}/api/assets",
+            {"X-Session-ID": sefaria_client.mcp_session_token("save_asset")},
+        )
+    base = social.social_api_base()
+    return social.Destination(
+        "Sefaria Social",
+        f"{base}{social.SAVE_PATH}",
+        {"Authorization": f"Bearer {await sefaria_client.mint_social_token()}"},
+    )
+
+
 async def save_asset(
     sefaria_client: Any, arguments: dict[str, Any], *, http: httpx.AsyncClient | None = None
 ) -> dict:
-    """Save ``arguments['html']`` to Sefaria Social as the signed-in user."""
+    """Save ``arguments['html']`` as the signed-in user."""
     if not getattr(sefaria_client, "user_id", None):
         raise ValueError("Sign in with your Sefaria account to save assets.")
-    base = social.social_api_base()
-    if not base:
+    to_sefaria = social.saves_to_sefaria()
+    if not to_sefaria and not social.social_api_base():
         raise ValueError(
             "Saving to Sefaria is not set up on this server. Download the file and upload it on "
             "your Sefaria Social profile instead."
         )
     html, asset_id, source_url = _check_arguments(arguments)
 
-    token = await sefaria_client.mint_social_token()
+    to = await _destination(sefaria_client)
     payload: dict[str, Any] = {"html": html}
     if asset_id:
         payload["assetId"] = asset_id
@@ -121,13 +142,13 @@ async def save_asset(
     own = http is None
     http = http or httpx.AsyncClient(timeout=social.TIMEOUT_SECONDS)
     try:
-        dry = await social.post_asset(base, token, {**payload, "dryRun": True}, http=http)
+        dry = await social.post_asset(to, {**payload, "dryRun": True}, http=http)
         if not dry.ok:
             raise ValueError(
                 "The asset was not saved. Fix this and call save_asset again:\n"
                 + social.describe_error(dry)
             )
-        saved = await social.post_asset(base, token, payload, http=http)
+        saved = await social.post_asset(to, payload, http=http)
     finally:
         if own:
             await http.aclose()
@@ -139,11 +160,16 @@ async def save_asset(
     new_id = str(asset.get("id") or asset_id or "")
     if not new_id:
         raise ValueError(
-            "Sefaria Social answered without an asset id; the save may not have completed."
+            f"{to.name} answered without an asset id; the save may not have completed."
         )
     version = _version_of(asset, body.get("version") or {})
     first_ref = _first_ref(body, dry.body)
-    asset_url = version.get("contentUrl") or f"{base}{social.SAVE_PATH}/{quote(new_id)}"
+    if to_sefaria:
+        # The lasting link: it always opens the current version, wherever files are served from.
+        asset_url = f"{sefaria_web_url()}/api/assets/{quote(new_id)}/open"
+    else:
+        asset_url = version.get("contentUrl") or f"{to.url}/{quote(new_id)}"
+    note = SEFARIA_PUBLISH_NOTE if to_sefaria else PUBLISH_NOTE
     reader_url = reader_link(first_ref, new_id, version.get("id"))
     manifest = asset.get("manifest") or {}
     title = asset.get("title") or manifest.get("title") or ""
@@ -168,5 +194,5 @@ async def save_asset(
         "assetUrl": asset_url,
         "readerUrl": reader_url,
         "firstRef": first_ref,
-        "message": f"{message} {PUBLISH_NOTE} To save a new version later, pass asset_id {new_id}.",
+        "message": f"{message} {note} To save a new version later, pass asset_id {new_id}.",
     }
